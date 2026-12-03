@@ -1,0 +1,463 @@
+{
+  "schemaVersion": 1,
+  "units": "mm",
+  "levels": [
+    {
+      "id": "level_ground",
+      "name": "Ground Floor",
+      "index": 0,
+      "elevationMm": 0,
+      "ceilingHeightMm": 2700,
+      "nodes": [
+        {
+          "id": "node_1",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "node_2",
+          "x": 4500,
+          "y": 0
+        },
+        {
+          "id": "node_3",
+          "x": 4500,
+          "y": 2200
+        },
+        {
+          "id": "node_4",
+          "x": 4500,
+          "y": 4500
+        },
+        {
+          "id": "node_5",
+          "x": 3250,
+          "y": 4500
+        },
+        {
+          "id": "node_6",
+          "x": 0,
+          "y": 4500
+        },
+        {
+          "id": "node_7",
+          "x": 9000,
+          "y": 0
+        },
+        {
+          "id": "node_8",
+          "x": 9000,
+          "y": 2200
+        },
+        {
+          "id": "node_9",
+          "x": 6500,
+          "y": 2200
+        },
+        {
+          "id": "node_10",
+          "x": 6500,
+          "y": 4500
+        },
+        {
+          "id": "node_11",
+          "x": 9000,
+          "y": 4500
+        },
+        {
+          "id": "node_12",
+          "x": 3250,
+          "y": 7000
+        },
+        {
+          "id": "node_13",
+          "x": 0,
+          "y": 7000
+        },
+        {
+          "id": "node_14",
+          "x": 6500,
+          "y": 7000
+        }
+      ],
+      "walls": [
+        {
+          "id": "wall_1",
+          "startNodeId": "node_1",
+          "endNodeId": "node_2",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "1"
+          }
+        },
+        {
+          "id": "wall_2",
+          "startNodeId": "node_2",
+          "endNodeId": "node_3",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "2"
+          }
+        },
+        {
+          "id": "wall_3",
+          "startNodeId": "node_3",
+          "endNodeId": "node_4",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "3"
+          }
+        },
+        {
+          "id": "wall_4",
+          "startNodeId": "node_4",
+          "endNodeId": "node_5",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "4"
+          }
+        },
+        {
+          "id": "wall_5",
+          "startNodeId": "node_5",
+          "endNodeId": "node_6",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "5"
+          }
+        },
+        {
+          "id": "wall_6",
+          "startNodeId": "node_6",
+          "endNodeId": "node_1",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "6"
+          }
+        },
+        {
+          "id": "wall_7",
+          "startNodeId": "node_2",
+          "endNodeId": "node_7",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "7"
+          }
+        },
+        {
+          "id": "wall_8",
+          "startNodeId": "node_7",
+          "endNodeId": "node_8",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "8"
+          }
+        },
+        {
+          "id": "wall_9",
+          "startNodeId": "node_8",
+          "endNodeId": "node_9",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "9"
+          }
+        },
+        {
+          "id": "wall_10",
+          "startNodeId": "node_9",
+          "endNodeId": "node_3",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "A"
+          }
+        },
+        {
+          "id": "wall_11",
+          "startNodeId": "node_9",
+          "endNodeId": "node_10",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "B"
+          }
+        },
+        {
+          "id": "wall_12",
+          "startNodeId": "node_10",
+          "endNodeId": "node_4",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "C"
+          }
+        },
+        {
+          "id": "wall_13",
+          "startNodeId": "node_8",
+          "endNodeId": "node_11",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "D"
+          }
+        },
+        {
+          "id": "wall_14",
+          "startNodeId": "node_11",
+          "endNodeId": "node_10",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "E"
+          }
+        },
+        {
+          "id": "wall_15",
+          "startNodeId": "node_5",
+          "endNodeId": "node_12",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "F"
+          }
+        },
+        {
+          "id": "wall_16",
+          "startNodeId": "node_12",
+          "endNodeId": "node_13",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "10"
+          }
+        },
+        {
+          "id": "wall_17",
+          "startNodeId": "node_13",
+          "endNodeId": "node_6",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "11"
+          }
+        },
+        {
+          "id": "wall_18",
+          "startNodeId": "node_10",
+          "endNodeId": "node_14",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "12"
+          }
+        },
+        {
+          "id": "wall_19",
+          "startNodeId": "node_14",
+          "endNodeId": "node_12",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "13"
+          }
+        }
+      ],
+      "openings": [],
+      "rooms": [
+        {
+          "id": "room_1",
+          "type": "living",
+          "label": "Living Room",
+          "polygon": [
+            {
+              "x": 75,
+              "y": 75
+            },
+            {
+              "x": 4425,
+              "y": 75
+            },
+            {
+              "x": 4425,
+              "y": 4425
+            },
+            {
+              "x": 75,
+              "y": 4425
+            }
+          ],
+          "areaSqMm": 18922500,
+          "boundaryWallIds": [
+            "wall_1",
+            "wall_2",
+            "wall_3",
+            "wall_4",
+            "wall_5",
+            "wall_6"
+          ]
+        },
+        {
+          "id": "room_2",
+          "type": "kitchen",
+          "label": "Kitchen",
+          "polygon": [
+            {
+              "x": 4575,
+              "y": 75
+            },
+            {
+              "x": 8925,
+              "y": 75
+            },
+            {
+              "x": 8925,
+              "y": 2125
+            },
+            {
+              "x": 4575,
+              "y": 2125
+            }
+          ],
+          "areaSqMm": 8917500,
+          "boundaryWallIds": ["wall_7", "wall_8", "wall_9", "wall_10", "wall_2"]
+        },
+        {
+          "id": "room_3",
+          "type": "bathroom",
+          "label": "Bathroom",
+          "polygon": [
+            {
+              "x": 4575,
+              "y": 2275
+            },
+            {
+              "x": 6425,
+              "y": 2275
+            },
+            {
+              "x": 6425,
+              "y": 4425
+            },
+            {
+              "x": 4575,
+              "y": 4425
+            }
+          ],
+          "areaSqMm": 3977500,
+          "boundaryWallIds": ["wall_10", "wall_11", "wall_12", "wall_3"]
+        },
+        {
+          "id": "room_4",
+          "type": "dining",
+          "label": "Dining",
+          "polygon": [
+            {
+              "x": 6575,
+              "y": 2275
+            },
+            {
+              "x": 8925,
+              "y": 2275
+            },
+            {
+              "x": 8925,
+              "y": 4425
+            },
+            {
+              "x": 6575,
+              "y": 4425
+            }
+          ],
+          "areaSqMm": 5052500,
+          "boundaryWallIds": ["wall_9", "wall_13", "wall_14", "wall_11"]
+        },
+        {
+          "id": "room_5",
+          "type": "bedroom",
+          "label": "Bedroom",
+          "polygon": [
+            {
+              "x": 75,
+              "y": 4575
+            },
+            {
+              "x": 3175,
+              "y": 4575
+            },
+            {
+              "x": 3175,
+              "y": 6925
+            },
+            {
+              "x": 75,
+              "y": 6925
+            }
+          ],
+          "areaSqMm": 7285000,
+          "boundaryWallIds": ["wall_5", "wall_15", "wall_16", "wall_17"]
+        },
+        {
+          "id": "room_6",
+          "type": "master_bedroom",
+          "label": "Master Bedroom",
+          "polygon": [
+            {
+              "x": 3325,
+              "y": 4575
+            },
+            {
+              "x": 6425,
+              "y": 4575
+            },
+            {
+              "x": 6425,
+              "y": 6925
+            },
+            {
+              "x": 3325,
+              "y": 6925
+            }
+          ],
+          "areaSqMm": 7285000,
+          "boundaryWallIds": [
+            "wall_4",
+            "wall_12",
+            "wall_18",
+            "wall_19",
+            "wall_15"
+          ]
+        }
+      ],
+      "structural": []
+    }
+  ]
+}

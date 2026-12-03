@@ -1,0 +1,261 @@
+import { z } from "zod";
+
+export const FLOORPLAN_SCHEMA_VERSION = 1;
+export const idSchema = z.string().min(1);
+export const mmSchema = z.number();
+export const pointSchema = z.strictObject({ x: mmSchema, y: mmSchema });
+export const wallNodeSchema = pointSchema.extend({ id: idSchema });
+
+export const wallSchema = z.strictObject({
+  id: idSchema,
+  startNodeId: idSchema,
+  endNodeId: idSchema,
+  thicknessMm: mmSchema.positive(),
+  heightMm: mmSchema.positive().optional(),
+  loadBearing: z.boolean().nullable(),
+  source: z.strictObject({
+    kind: z.enum(["dxf", "trace", "scan", "draw"]),
+    ref: z.string().optional(),
+  }),
+});
+
+export const openingSchema = z.strictObject({
+  id: idSchema,
+  wallId: idSchema,
+  kind: z.enum(["door", "window", "arch", "opening"]),
+  offsetMm: mmSchema,
+  widthMm: mmSchema.positive(),
+  heightMm: mmSchema.positive(),
+  sillHeightMm: mmSchema.nonnegative(),
+  swing: z.enum(["left", "right", "double", "sliding"]).optional(),
+});
+
+export const roomTypeSchema = z.enum([
+  "living",
+  "bedroom",
+  "master_bedroom",
+  "kitchen",
+  "dining",
+  "bathroom",
+  "toilet",
+  "balcony",
+  "utility",
+  "study",
+  "pooja",
+  "store",
+  "passage",
+  "staircase",
+  "reception",
+  "cabin",
+  "conference",
+  "workstation",
+  "pantry",
+  "other",
+]);
+const ringSchema = z.array(pointSchema).min(3);
+
+export const roomSchema = z.strictObject({
+  id: idSchema,
+  type: roomTypeSchema.nullable(),
+  label: z.string(),
+  polygon: ringSchema,
+  holes: z.array(ringSchema).optional(),
+  areaSqMm: z.number().nonnegative(),
+  boundaryWallIds: z.array(idSchema),
+});
+
+export const structuralGeometrySchema = z.discriminatedUnion("shape", [
+  z.strictObject({
+    shape: z.literal("rect"),
+    center: pointSchema,
+    widthMm: mmSchema.positive(),
+    depthMm: mmSchema.positive(),
+    rotationDeg: z.number(),
+  }),
+  z.strictObject({
+    shape: z.literal("segment"),
+    a: pointSchema,
+    b: pointSchema,
+    widthMm: mmSchema.positive(),
+    depthMm: mmSchema.positive(),
+  }),
+]);
+
+export const structuralElementSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(["column", "beam"]),
+  geometry: structuralGeometrySchema,
+  elevation: z
+    .strictObject({ bottomMm: mmSchema, topMm: mmSchema })
+    .refine(({ bottomMm, topMm }) => topMm > bottomMm, {
+      path: ["topMm"],
+      message: "Structural top must be above its bottom.",
+    }),
+  status: z.enum(["suggested", "confirmed", "dismissed"]),
+  detectedBy: z.enum(["heuristic", "user", "scan"]),
+  confidence: z.number().min(0).max(1),
+  reason: z.string().optional(),
+});
+
+export const underlaySchema = z.strictObject({
+  assetKey: z.string().min(1),
+  scale: z.number().positive(),
+  origin: pointSchema,
+  rotationDeg: z.number(),
+  opacity: z.number().min(0).max(1),
+});
+
+export const levelSchema = z.strictObject({
+  id: idSchema,
+  name: z.string().min(1),
+  index: z.int(),
+  elevationMm: mmSchema,
+  ceilingHeightMm: mmSchema.positive().nullable(),
+  nodes: z.array(wallNodeSchema),
+  walls: z.array(wallSchema),
+  openings: z.array(openingSchema),
+  rooms: z.array(roomSchema),
+  structural: z.array(structuralElementSchema),
+  underlay: underlaySchema.optional(),
+});
+
+export const floorplanDocumentSchema = z.strictObject({
+  schemaVersion: z.literal(FLOORPLAN_SCHEMA_VERSION),
+  units: z.literal("mm"),
+  levels: z.array(levelSchema).min(1),
+});
+
+export type Mm = z.infer<typeof mmSchema>;
+export type Point = z.infer<typeof pointSchema>;
+export type WallNode = z.infer<typeof wallNodeSchema>;
+export type Wall = z.infer<typeof wallSchema>;
+export type Opening = z.infer<typeof openingSchema>;
+export type RoomType = z.infer<typeof roomTypeSchema>;
+export type Room = z.infer<typeof roomSchema>;
+export type StructuralGeometry = z.infer<typeof structuralGeometrySchema>;
+export type StructuralElement = z.infer<typeof structuralElementSchema>;
+export type Underlay = z.infer<typeof underlaySchema>;
+export type Level = z.infer<typeof levelSchema>;
+export type FloorplanDocument = z.infer<typeof floorplanDocumentSchema>;
+
+export type FloorplanIntegrityIssue = {
+  code: "DUPLICATE_ID" | "MISSING_NODE" | "MISSING_WALL" | "INVALID_UNITS";
+  path: (string | number)[];
+  message: string;
+};
+
+function checkFloorplanIntegrity(
+  document: FloorplanDocument,
+): FloorplanIntegrityIssue[] {
+  const issues: FloorplanIntegrityIssue[] = [];
+  const ids = new Set<string>();
+
+  function recordId(id: string, path: (string | number)[]) {
+    if (ids.has(id)) {
+      issues.push({
+        code: "DUPLICATE_ID",
+        path,
+        message: `Duplicate ID '${id}'.`,
+      });
+    }
+    ids.add(id);
+  }
+
+  if (document.units !== "mm") {
+    issues.push({
+      code: "INVALID_UNITS",
+      path: ["units"],
+      message: "Units must be mm.",
+    });
+  }
+
+  document.levels.forEach((level, levelIndex) => {
+    const path = ["levels", levelIndex];
+    const nodeIds = new Set(level.nodes.map(({ id }) => id));
+    const wallIds = new Set(level.walls.map(({ id }) => id));
+    recordId(level.id, [...path, "id"]);
+
+    for (const group of [
+      "nodes",
+      "walls",
+      "openings",
+      "rooms",
+      "structural",
+    ] as const) {
+      level[group].forEach(({ id }, index) =>
+        recordId(id, [...path, group, index, "id"]),
+      );
+    }
+
+    level.walls.forEach((wall, index) => {
+      for (const field of ["startNodeId", "endNodeId"] as const) {
+        if (!nodeIds.has(wall[field])) {
+          issues.push({
+            code: "MISSING_NODE",
+            path: [...path, "walls", index, field],
+            message: `Node '${wall[field]}' does not exist on this level.`,
+          });
+        }
+      }
+    });
+
+    function checkWall(wallId: string, referencePath: (string | number)[]) {
+      if (!wallIds.has(wallId)) {
+        issues.push({
+          code: "MISSING_WALL",
+          path: [...path, ...referencePath],
+          message: `Wall '${wallId}' does not exist on this level.`,
+        });
+      }
+    }
+
+    level.openings.forEach(({ wallId }, index) =>
+      checkWall(wallId, ["openings", index, "wallId"]),
+    );
+    level.rooms.forEach(({ boundaryWallIds }, roomIndex) => {
+      boundaryWallIds.forEach((id, index) =>
+        checkWall(id, ["rooms", roomIndex, "boundaryWallIds", index]),
+      );
+    });
+  });
+
+  return issues;
+}
+
+export class FloorplanIntegrityError extends Error {
+  constructor(readonly issues: readonly FloorplanIntegrityIssue[]) {
+    super(issues.map(({ message }) => message).join(" "));
+    this.name = "FloorplanIntegrityError";
+  }
+}
+
+export function assertFloorplanIntegrity(document: FloorplanDocument): void {
+  const issues = checkFloorplanIntegrity(document);
+  if (issues.length) throw new FloorplanIntegrityError(issues);
+}
+
+export type FloorplanParseResult =
+  | { success: true; data: FloorplanDocument }
+  | {
+      success: false;
+      error:
+        | { code: "INVALID_FLOORPLAN_SCHEMA"; issues: z.ZodError["issues"] }
+        | {
+            code: "INVALID_FLOORPLAN_INTEGRITY";
+            issues: FloorplanIntegrityIssue[];
+          };
+    };
+
+export function parseFloorplanDocument(input: unknown): FloorplanParseResult {
+  const parsed = floorplanDocumentSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: { code: "INVALID_FLOORPLAN_SCHEMA", issues: parsed.error.issues },
+    };
+  }
+  const issues = checkFloorplanIntegrity(parsed.data);
+  return issues.length
+    ? { success: false, error: { code: "INVALID_FLOORPLAN_INTEGRITY", issues } }
+    : { success: true, data: parsed.data };
+}

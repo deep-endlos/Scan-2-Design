@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "units": "mm",
+  "levels": [
+    {
+      "id": "level_ground",
+      "name": "Ground Floor",
+      "index": 0,
+      "elevationMm": 0,
+      "ceilingHeightMm": 2700,
+      "nodes": [
+        {
+          "id": "node_1",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "node_2",
+          "x": 4000,
+          "y": 0
+        },
+        {
+          "id": "node_3",
+          "x": 4000,
+          "y": 3500
+        },
+        {
+          "id": "node_4",
+          "x": 0,
+          "y": 3500
+        },
+        {
+          "id": "node_gap_left",
+          "x": 1850,
+          "y": 0
+        },
+        {
+          "id": "node_gap_right",
+          "x": 2150,
+          "y": 0
+        }
+      ],
+      "walls": [
+        {
+          "id": "wall_1",
+          "startNodeId": "node_1",
+          "endNodeId": "node_gap_left",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "1"
+          }
+        },
+        {
+          "id": "wall_2",
+          "startNodeId": "node_2",
+          "endNodeId": "node_3",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "2"
+          }
+        },
+        {
+          "id": "wall_3",
+          "startNodeId": "node_3",
+          "endNodeId": "node_4",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "3"
+          }
+        },
+        {
+          "id": "wall_4",
+          "startNodeId": "node_4",
+          "endNodeId": "node_1",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "4"
+          }
+        },
+        {
+          "id": "wall_gap_right",
+          "startNodeId": "node_gap_right",
+          "endNodeId": "node_2",
+          "thicknessMm": 150,
+          "loadBearing": null,
+          "source": {
+            "kind": "dxf",
+            "ref": "5"
+          }
+        }
+      ],
+      "openings": [],
+      "rooms": [],
+      "structural": []
+    }
+  ]
+}
