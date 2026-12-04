@@ -1,0 +1,162 @@
+import type {
+  Level,
+  Point,
+  StructuralElement,
+} from "../contracts/floorplan.js";
+import type {
+  BuildSceneModel,
+  SceneBox,
+  SceneMesh,
+  SceneModel,
+  ScenePoint,
+} from "../contracts/scene.js";
+import { triangulateSurface } from "./surfaces.js";
+import { wallSurfaces } from "./walls.js";
+
+function toScenePoint({ x, y }: Point, elevationMm: number): ScenePoint {
+  return { x, y: elevationMm, z: y };
+}
+
+function structuralBox(
+  level: Level,
+  element: StructuralElement,
+): SceneBox | undefined {
+  if (element.status === "dismissed") return;
+  const {
+    geometry,
+    elevation: { bottomMm, topMm },
+    id,
+    kind,
+  } = element;
+  const elevation = level.elevationMm + (bottomMm + topMm) / 2;
+  let center: ScenePoint;
+  let yawDeg: number;
+  let size: ScenePoint;
+  if (geometry.shape === "rect") {
+    center = toScenePoint(geometry.center, elevation);
+    yawDeg = -geometry.rotationDeg;
+    size = { x: geometry.widthMm, y: topMm - bottomMm, z: geometry.depthMm };
+  } else {
+    const { a, b, widthMm } = geometry;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length === 0) return;
+    center = toScenePoint(
+      { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      elevation,
+    );
+    yawDeg = (-Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+    size = { x: length, y: topMm - bottomMm, z: widthMm };
+  }
+  const name = `${kind}:${id}`;
+  return {
+    meshId: name,
+    name,
+    geometry: "box",
+    center,
+    size,
+    yawDeg,
+    metadata: { kind, id, levelId: level.id },
+    material: kind,
+  };
+}
+
+function boundsOf(meshes: SceneMesh[]): SceneModel["bounds"] {
+  if (!meshes.length) return null;
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  function include({ x, y, z }: ScenePoint) {
+    min.x = Math.min(min.x, x);
+    min.y = Math.min(min.y, y);
+    min.z = Math.min(min.z, z);
+    max.x = Math.max(max.x, x);
+    max.y = Math.max(max.y, y);
+    max.z = Math.max(max.z, z);
+  }
+  for (const mesh of meshes) {
+    if (mesh.geometry === "surface") {
+      mesh.outer.forEach(include);
+      mesh.holes?.forEach((hole) => hole.forEach(include));
+    } else {
+      const radians = (mesh.yawDeg * Math.PI) / 180;
+      const sin = Math.abs(Math.sin(radians));
+      const cos = Math.abs(Math.cos(radians));
+      const x = (mesh.size.x * cos + mesh.size.z * sin) / 2;
+      const y = mesh.size.y / 2;
+      const z = (mesh.size.x * sin + mesh.size.z * cos) / 2;
+      include({
+        x: mesh.center.x - x,
+        y: mesh.center.y - y,
+        z: mesh.center.z - z,
+      });
+      include({
+        x: mesh.center.x + x,
+        y: mesh.center.y + y,
+        z: mesh.center.z + z,
+      });
+    }
+  }
+  return { min, max };
+}
+
+export const buildSceneModel: BuildSceneModel = (document, options) => {
+  const selected = options?.levelIds && new Set(options.levelIds);
+  const levels = document.levels.filter(
+    ({ id }) => !selected || selected.has(id),
+  );
+  const meshes: SceneMesh[] = [];
+  for (const level of levels) {
+    const counts = new Map<string, number>();
+    for (const surface of wallSurfaces(level)) {
+      const count = counts.get(surface.name) ?? 0;
+      const meshId =
+        count === 0
+          ? surface.name
+          : `part:${JSON.stringify([surface.name, count])}`;
+      meshes.push({ ...surface, meshId });
+      counts.set(surface.name, count + 1);
+    }
+
+    for (const room of level.rooms) {
+      const rings = [room.polygon, ...(room.holes ?? [])].map((ring) =>
+        ring.map(({ x, y }): [number, number] => [x, y]),
+      );
+      for (const kind of ["floor", "ceiling"] as const) {
+        if (
+          kind === "ceiling" &&
+          (options?.includeCeilings === false || level.ceilingHeightMm === null)
+        )
+          continue;
+        const y =
+          level.elevationMm + (kind === "ceiling" ? level.ceilingHeightMm! : 0);
+        const name = `${kind}:${room.id}`;
+        const surface = triangulateSurface(
+          {
+            name,
+            metadata: { kind, id: room.id, levelId: level.id },
+            material: kind,
+          },
+          rings,
+          ([x, z]) => ({ x, y, z }),
+          { x: 0, y: kind === "floor" ? 1 : -1, z: 0 },
+        );
+        if (surface) meshes.push({ ...surface, meshId: name });
+      }
+    }
+
+    for (const element of level.structural) {
+      const box = structuralBox(level, element);
+      if (box) meshes.push(box);
+    }
+  }
+  return {
+    schemaVersion: 1,
+    units: "mm",
+    levels: levels.map(({ id, index, elevationMm }) => ({
+      id,
+      index,
+      elevationMm,
+    })),
+    meshes,
+    bounds: boundsOf(meshes),
+  };
+};

@@ -1,0 +1,275 @@
+import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
+import type { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { StrictMode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type {
+  FloorplanDocument,
+  ScenePick,
+  SceneSelection,
+} from "@scan-design/shared/contracts";
+import { floorplanFixtures } from "../../../../shared/fixtures/index.js";
+import { buildSceneModel } from "../../../../shared/src/scene/index.js";
+import { applySceneModel, Viewer3D } from "../index.js";
+
+const container = document.getElementById("root")!;
+const root = createRoot(container);
+const reports: ScenePick[] = [];
+let ready = 0;
+let resizeObservers = 0;
+let canvasLeaves = 0;
+let resizeListeners = 0;
+const listeners = EventTarget.prototype;
+const originalAdd = listeners.addEventListener;
+const originalRemove = listeners.removeEventListener;
+const resizeCallbacks = new Set<unknown>();
+const leaveCallbacks = new Set<unknown>();
+listeners.addEventListener = function (type, callback, options) {
+  if (type === "pointerleave" && this instanceof HTMLCanvasElement)
+    leaveCallbacks.add(callback);
+  if (type === "resize" && this === window) resizeCallbacks.add(callback);
+  canvasLeaves = leaveCallbacks.size;
+  resizeListeners = resizeCallbacks.size;
+  originalAdd.call(this, type, callback, options);
+};
+listeners.removeEventListener = function (type, callback, options) {
+  if (type === "pointerleave" && this instanceof HTMLCanvasElement)
+    leaveCallbacks.delete(callback);
+  if (type === "resize" && this === window) resizeCallbacks.delete(callback);
+  canvasLeaves = leaveCallbacks.size;
+  resizeListeners = resizeCallbacks.size;
+  originalRemove.call(this, type, callback, options);
+};
+
+const NativeResizeObserver = window.ResizeObserver;
+window.ResizeObserver = class extends NativeResizeObserver {
+  private observing = false;
+  override observe(target: Element) {
+    if (!this.observing) resizeObservers += 1;
+    this.observing = true;
+    super.observe(target);
+  }
+  override disconnect() {
+    if (this.observing) resizeObservers -= 1;
+    this.observing = false;
+    super.disconnect();
+  }
+};
+
+const singleWall: FloorplanDocument = {
+  schemaVersion: 1,
+  units: "mm",
+  levels: [
+    {
+      id: "level_pick",
+      name: "Pick test",
+      index: 0,
+      elevationMm: 0,
+      ceilingHeightMm: 2700,
+      nodes: [
+        { id: "start", x: 0, y: 0 },
+        { id: "end", x: 6000, y: 0 },
+      ],
+      walls: [
+        {
+          id: "wall_pick",
+          startNodeId: "start",
+          endNodeId: "end",
+          thicknessMm: 150,
+          source: { kind: "draw" },
+          loadBearing: null,
+        },
+      ],
+      openings: [
+        {
+          id: "window",
+          kind: "window",
+          wallId: "wall_pick",
+          offsetMm: 800,
+          widthMm: 1100,
+          heightMm: 1100,
+          sillHeightMm: 900,
+        },
+      ],
+      rooms: [],
+      structural: [],
+    },
+  ],
+};
+
+const sixtyWalls: FloorplanDocument = {
+  ...singleWall,
+  levels: [
+    {
+      ...singleWall.levels[0]!,
+      openings: Array.from({ length: 15 }, (_, i) => ({
+        id: `opening_${i}`,
+        wallId: `wall_a${i}`,
+        kind: "window" as const,
+        offsetMm: 900,
+        widthMm: 1100,
+        heightMm: 900,
+        sillHeightMm: 900 + (i % 3) * 100,
+      })),
+      nodes: Array.from({ length: 15 }, (_, i) => {
+        const x = (i % 5) * 3600;
+        const y = Math.floor(i / 5) * 3600;
+        return [
+          { id: `a${i}`, x, y },
+          { id: `b${i}`, x: x + 3400, y },
+          { id: `c${i}`, x: x + 3400, y: y + 3400 },
+          { id: `d${i}`, x, y: y + 3400 },
+        ];
+      }).flat(),
+      walls: Array.from({ length: 15 }, (_, i) =>
+        [
+          ["a", "b"],
+          ["b", "c"],
+          ["c", "d"],
+          ["d", "a"],
+        ].map(([a, b]) => ({
+          ...singleWall.levels[0]!.walls[0]!,
+          id: `wall_${a}${i}`,
+          startNodeId: `${a}${i}`,
+          endNodeId: `${b}${i}`,
+        })),
+      ).flat(),
+    },
+  ],
+};
+
+type Name = keyof typeof floorplanFixtures | "picking" | "sixty";
+const fixture = (name: Name) =>
+  name === "picking"
+    ? singleWall
+    : name === "sixty"
+      ? sixtyWalls
+      : floorplanFixtures[name];
+const active = () => EngineStore.Instances.at(-1)!.scenes[0]!;
+const camera = () => active().activeCamera as ArcRotateCamera;
+let model = buildSceneModel(singleWall);
+
+function mount(name: Name, selection?: SceneSelection) {
+  model = buildSceneModel(fixture(name));
+  flushSync(() =>
+    root.render(
+      <StrictMode>
+        <Viewer3D
+          scene={model}
+          selection={selection ?? null}
+          onReady={() => {
+            ready += 1;
+          }}
+          onPick={(pick) => reports.push(pick)}
+        />
+      </StrictMode>,
+    ),
+  );
+}
+
+export const viewerTest = {
+  mount,
+  unmount: () => flushSync(() => root.render(null)),
+  stats: () => ({
+    ready,
+    engines: EngineStore.Instances.length,
+    resizeObservers,
+    canvasLeaves,
+    resizeListeners,
+  }),
+  useResizeFallback: () =>
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: undefined,
+    }),
+  report: () => reports.at(-1),
+  lookAtBothSides(fromNorth: boolean) {
+    const view = camera();
+    view.target.set(3, 1.25, 0);
+    view.alpha = ((fromNorth ? 1 : -1) * Math.PI) / 2;
+    view.beta = Math.PI / 2;
+    view.radius = 5;
+    active().render();
+  },
+  checkDiff() {
+    const scene = active();
+    const before = scene.getMeshById("wall:wall_pick:A")!;
+    const updated = structuredClone(model);
+    updated.meshes = updated.meshes.filter(
+      ({ meshId }) => meshId !== "wall:wall_pick:B",
+    );
+    const removed = scene.getMeshById("wall:wall_pick:B")!;
+    const previousPart = scene.getMeshById("wall:wall_pick:top")!;
+    const changedPart = updated.meshes.find(
+      ({ meshId }) => meshId === previousPart.id,
+    )!;
+    if (changedPart.geometry === "surface") changedPart.outer[0]!.x += 10;
+    const replacementMaterial = scene.getMaterialByName("scan-design:window")!;
+    const material = applySceneModel(scene, model, {
+      wall: replacementMaterial,
+    }).get(before.id)?.material;
+    const result = applySceneModel(scene, updated);
+    const retained = result.get(before.id) === before;
+    const changed =
+      previousPart.isDisposed() && result.get(previousPart.id) !== previousPart;
+    const added = applySceneModel(scene, model).get(removed.id);
+    return {
+      retained,
+      disposed: removed.isDisposed(),
+      added: !!added && added !== removed,
+      changed,
+      override: material === replacementMaterial,
+    };
+  },
+  project(x: number, z: number) {
+    const scene = active();
+    scene.render();
+    const engine = scene.getEngine();
+    const screen = Vector3.Project(
+      new Vector3(x, 0, z),
+      Matrix.Identity(),
+      scene.getTransformMatrix(),
+      camera().viewport.toGlobal(
+        engine.getRenderWidth(),
+        engine.getRenderHeight(),
+      ),
+    );
+    return { x: screen.x, y: screen.y };
+  },
+  visibleCeilings: () =>
+    active().meshes.filter(
+      (mesh) => mesh.isEnabled() && mesh.metadata?.kind === "ceiling",
+    ).length,
+  outlinedSides: () =>
+    active()
+      .meshes.filter((mesh) => mesh.edgesRenderer)
+      .map((mesh) => mesh.metadata?.side),
+  orbitAngle: () => camera().alpha,
+  fitDistance: () => camera().radius,
+  zoomIn: () => {
+    camera().radius /= 2;
+  },
+  drawingWidth: () => active().getEngine().getRenderWidth(),
+  sampleFrames: () =>
+    new Promise<number[]>((resolve) => {
+      const frames: number[] = [];
+      let last = performance.now();
+      const observer = active().onAfterRenderObservable.add(() => {
+        const now = performance.now();
+        frames.push(now - last);
+        last = now;
+        camera().alpha += 0.01;
+        if (frames.length !== 60) return;
+        active().onAfterRenderObservable.remove(observer);
+        resolve(frames.slice(5));
+      });
+    }),
+};
+
+declare global {
+  interface Window {
+    viewerTest: typeof viewerTest;
+  }
+}
+window.viewerTest = viewerTest;
