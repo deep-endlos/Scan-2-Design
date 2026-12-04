@@ -134,6 +134,9 @@ test("picks image calibration points and traces a numeric-length wall in millime
   await expect(plan.locator("canvas")).toHaveCount(2);
   const box = (await plan.boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.45);
+  await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.46);
+  await expect(page.getByLabel("Preview wall length")).toHaveText("1.2 m");
+  expect((await plan.boundingBox())?.y).toBe(box.y);
   await page.mouse.click(box.x + box.width * 0.65, box.y + box.height * 0.46);
   const traced = await readLevel(page);
   expect(traced.walls).toHaveLength(1);

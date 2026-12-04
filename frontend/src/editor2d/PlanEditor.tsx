@@ -377,16 +377,17 @@ function LevelEditor({
               />
             </label>
           </div>
-          <p role="status">
-            {start
-              ? "Choose the second endpoint to set the wall direction."
-              : "Choose the first wall endpoint."}
-          </p>
-          {draftWall && (
+          <div className="sd2d-wall-instructions">
+            <p role="status">
+              {start
+                ? "Choose the second endpoint to set the wall direction."
+                : "Choose the first wall endpoint."}
+            </p>
             <output aria-label="Preview wall length">
-              {dimensionLabel(distance(draftWall.start, draftWall.end))}
+              {draftWall &&
+                dimensionLabel(distance(draftWall.start, draftWall.end))}
             </output>
-          )}
+          </div>
         </div>
       )}
       {error && (

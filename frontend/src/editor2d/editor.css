@@ -155,6 +155,17 @@
   margin: 0.25rem 0;
 }
 
+.sd2d-wall-instructions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.sd2d-wall-instructions output {
+  text-align: end;
+}
+
 .sd2d-alerts ul {
   display: grid;
   gap: 0.5rem;

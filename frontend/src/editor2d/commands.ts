@@ -243,11 +243,18 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
           node.id === id ? { ...node, x: point.x, y: point.y } : node,
         ),
       };
-      const before = new Map(alignWallEndpoints(level).nodes.map((node) => [node.id, node]));
-      const after = new Map(alignWallEndpoints(next).nodes.map((node) => [node.id, node]));
+      const before = new Map(
+        alignWallEndpoints(level).nodes.map((node) => [node.id, node]),
+      );
+      const after = new Map(
+        alignWallEndpoints(next).nodes.map((node) => [node.id, node]),
+      );
       const openingEnds = new Map<string, number>();
       for (const { wallId, offsetMm, widthMm } of next.openings) {
-        openingEnds.set(wallId, Math.max(openingEnds.get(wallId) ?? 0, offsetMm + widthMm));
+        openingEnds.set(
+          wallId,
+          Math.max(openingEnds.get(wallId) ?? 0, offsetMm + widthMm),
+        );
       }
       for (const wall of next.walls) {
         const { id: wallId, startNodeId, endNodeId } = wall;
@@ -258,7 +265,8 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
         const previousB = before.get(endNodeId);
         if (!incident && (!a || !b || !previousA || !previousB)) continue;
         const length = a && b ? distance(a, b) : 0;
-        const previousLength = previousA && previousB ? distance(previousA, previousB) : 0;
+        const previousLength =
+          previousA && previousB ? distance(previousA, previousB) : 0;
         if (!incident && length === previousLength) continue;
         if (!length || (incident && !endpoints(next, wall)?.length))
           return invalid(level, "Moving this node would collapse a wall.");
