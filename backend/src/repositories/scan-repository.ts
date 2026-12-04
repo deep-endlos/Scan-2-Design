@@ -1,0 +1,1085 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { jobResultSchema, parseFloorplanDocument } from "@scan-design/shared";
+import type {
+  CalibrateFloorplanInput,
+  CreateProjectRequest,
+  ErrorBody,
+  FloorplanPublication,
+  FloorplanRepository,
+  FloorplanVersion,
+  FloorplanVersionMetadata,
+  Job,
+  JobAttempt,
+  JobPayload,
+  JobResult,
+  NormalizeSourceRequest,
+  PatchProjectRequest,
+  Project,
+  ProjectDetails,
+  ProjectStatus,
+  Publication,
+  SaveFloorplanInput,
+  SourceRecord,
+  SourceScope,
+  TransitionProjectRequest,
+  ValidationRepository,
+  ValidationStage,
+  VersionValidation,
+  WorkerRepository,
+  WorkerResult,
+} from "@scan-design/shared";
+import { ApiError, conflict, invalidTransition } from "../api/errors.js";
+import { canTransition } from "../api/transitions.js";
+import { emit } from "../queues/events.js";
+import type { ProjectEvents } from "../queues/events.js";
+import type {
+  Database,
+  DataSession,
+  JobRecord,
+  ProjectRecord,
+} from "./database.js";
+
+type NewSourceJob =
+  | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
+  | { kind: "pdf-rasterize"; page: number };
+type RequestResult<T> = { project: Project; value: T };
+type TransactionAction<T> = (
+  db: DataSession,
+  record: ProjectRecord,
+) => Promise<RequestResult<T>>;
+const stale = { outcome: "stale" } as const;
+const now = () => new Date().toISOString();
+
+function requireTransition(status: ProjectStatus | null): ProjectStatus {
+  if (!status) throw invalidTransition();
+  return status;
+}
+
+async function currentVersion(db: DataSession, project: Project) {
+  if (!project.currentFloorplanVersionId) return null;
+  return db.get("floorplan_versions", {
+    _id: project.currentFloorplanVersionId,
+    projectId: project.id,
+  });
+}
+
+function reportId(floorplanVersionId: string, stage: ValidationStage) {
+  return floorplanVersionId + "-" + stage;
+}
+
+async function putJob(db: DataSession, record: JobRecord) {
+  const { job } = record;
+  await db.put(
+    "jobs",
+    job.id,
+    {
+      projectId: job.projectId,
+      active: job.status === "queued" || job.status === "running",
+    },
+    record,
+  );
+}
+
+function jobBase(job: Job) {
+  const {
+    id,
+    projectId,
+    sourceId,
+    kind,
+    createdAt,
+    attempts,
+    progress,
+    startedAt,
+  } = job;
+  return {
+    id,
+    projectId,
+    sourceId,
+    kind,
+    createdAt,
+    attempts,
+    progress,
+    ...(startedAt ? { startedAt } : {}),
+  };
+}
+
+async function newJob(db: DataSession, payload: JobPayload, initial = false) {
+  const job: Job = {
+    id: payload.jobId,
+    sourceId: payload.sourceId,
+    projectId: payload.projectId,
+    kind: payload.kind,
+    createdAt: now(),
+    attempts: 0,
+    status: "queued",
+    progress: 0,
+  };
+  const record = { job, payload, dispatchPending: true, initial };
+  await putJob(db, record);
+  return record;
+}
+
+async function matchingJob(
+  db: DataSession,
+  project: Project,
+  payload: JobPayload,
+) {
+  const stored = await db.get("jobs", {
+    _id: payload.jobId,
+    projectId: project.id,
+  });
+  if (!stored || !isDeepStrictEqual(stored.payload, payload)) return null;
+  const version = await currentVersion(db, project);
+  return {
+    stored,
+    version,
+    active:
+      project.currentSourceId === payload.sourceId &&
+      project.currentJobId === payload.jobId &&
+      (version?.version ?? null) === payload.baseVersion,
+  };
+}
+
+async function insertVersion(
+  db: DataSession,
+  record: ProjectRecord,
+  sourceId: string,
+  publication: FloorplanPublication,
+  parent: FloorplanVersion | null,
+) {
+  const parsed = parseFloorplanDocument(publication.document);
+  if (!parsed.success)
+    throw new ApiError(
+      422,
+      parsed.error.code,
+      "The floorplan failed integrity checks.",
+    );
+  const version: FloorplanVersion = {
+    createdBy: publication.createdBy,
+    ...(publication.changeNote ? { changeNote: publication.changeNote } : {}),
+    document: parsed.data,
+    id: randomUUID(),
+    projectId: record.project.id,
+    sourceId,
+    version: record.sequence + 1,
+    createdAt: now(),
+    ...(parent ? { parentVersionId: parent.id } : {}),
+  };
+  await db.put(
+    "floorplan_versions",
+    version.id,
+    { projectId: version.projectId, version: version.version },
+    version,
+  );
+  record.sequence = version.version;
+  return version;
+}
+
+export class ScanRepository
+  implements FloorplanRepository, ValidationRepository, WorkerRepository
+{
+  constructor(
+    private readonly db: Database,
+    private readonly events: ProjectEvents,
+  ) {}
+
+  private async change<T>(
+    projectId: string,
+    action: TransactionAction<T>,
+  ): Promise<T> {
+    const result = await this.db.transaction(projectId, async (db) => {
+      const record = await db.get("projects", { _id: projectId });
+      if (!record)
+        throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
+      const { project, value } = await action(db, record);
+      if (record.project !== project) project.updatedAt = now();
+      await db.put(
+        "projects",
+        projectId,
+        { createdAt: project.createdAt },
+        { ...record, project },
+      );
+      return {
+        value,
+        status:
+          project.status !== record.project.status ? project.status : undefined,
+      };
+    });
+    if (result.status)
+      await emit(this.events, {
+        type: "status.changed",
+        projectId,
+        status: result.status,
+      });
+    return result.value;
+  }
+
+  async createProject(input: CreateProjectRequest) {
+    const project: Project = {
+      ...input,
+      id: randomUUID(),
+      source: "upload",
+      status: "draft",
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    await this.db.put(
+      "projects",
+      project.id,
+      { createdAt: project.createdAt },
+      { project, sequence: 0 },
+    );
+    return project;
+  }
+
+  async listProjects(page: number, pageSize: number) {
+    const offset = (page - 1) * pageSize;
+    const [rows, total] = await Promise.all([
+      Number.isSafeInteger(offset)
+        ? this.db.list(
+            "projects",
+            {},
+            { offset, limit: pageSize, order: "createdAt" },
+          )
+        : [],
+      this.db.count("projects", {}),
+    ]);
+    return { items: rows.map((row) => row.project), page, pageSize, total };
+  }
+
+  async getProject({ projectId }: { projectId: string }) {
+    return (await this.db.get("projects", { _id: projectId }))?.project ?? null;
+  }
+
+  async getDetails(project: Project): Promise<ProjectDetails> {
+    const projectId = project.id;
+    const [source, job] = await Promise.all([
+      project.currentSourceId
+        ? this.getSource({ projectId, sourceId: project.currentSourceId })
+        : null,
+      project.currentJobId
+        ? this.getJob({ projectId, jobId: project.currentJobId })
+        : null,
+    ]);
+    return {
+      ...project,
+      ...(source ? { currentSource: source.summary } : {}),
+      ...(job ? { currentJob: job.job } : {}),
+    };
+  }
+
+  patchProject(projectId: string, patch: PatchProjectRequest) {
+    return this.change(projectId, async (_db, { project }) => {
+      if (project.status === "ready_for_design") throw invalidTransition();
+      const updated = { ...project, ...patch };
+      return { project: updated, value: updated };
+    });
+  }
+
+  getSource({ projectId, sourceId }: SourceScope) {
+    return this.db.get("sources", { _id: sourceId, projectId });
+  }
+
+  getJob({ projectId, jobId }: { projectId: string; jobId: string }) {
+    return this.db.get("jobs", { _id: jobId, projectId });
+  }
+
+  async getCurrentFloorplan({ projectId }: { projectId: string }) {
+    const project = await this.getProject({ projectId });
+    const version = project ? await currentVersion(this.db, project) : null;
+    return version ? this.withReports(version) : null;
+  }
+
+  async getFloorplanVersion({
+    projectId,
+    version,
+  }: {
+    projectId: string;
+    version: number;
+  }) {
+    const row = await this.db.get("floorplan_versions", { projectId, version });
+    return row ? this.withReports(row) : null;
+  }
+
+  async listVersions(projectId: string): Promise<FloorplanVersionMetadata[]> {
+    const rows = await this.db.list(
+      "floorplan_versions",
+      { projectId },
+      { order: "version" },
+    );
+    return rows.map(
+      ({
+        id,
+        projectId,
+        sourceId,
+        version,
+        parentVersionId,
+        createdBy,
+        createdAt,
+        changeNote,
+      }) => ({
+        id,
+        projectId,
+        sourceId,
+        version,
+        parentVersionId,
+        createdBy,
+        createdAt,
+        changeNote,
+      }),
+    );
+  }
+
+  getValidation({
+    projectId,
+    floorplanVersionId,
+    stage,
+  }: {
+    projectId: string;
+    floorplanVersionId: string;
+    stage: ValidationStage;
+  }) {
+    return this.db.get("validation_reports", {
+      _id: reportId(floorplanVersionId, stage),
+      projectId,
+    });
+  }
+
+  private async withReports(version: FloorplanVersion) {
+    const [review, final] = await Promise.all(
+      (["review", "final"] as const).map((stage) =>
+        this.getValidation({
+          projectId: version.projectId,
+          floorplanVersionId: version.id,
+          stage,
+        }),
+      ),
+    );
+    if (!review && !final) return version;
+    return {
+      ...version,
+      validation: {
+        ...(review ? { review } : {}),
+        ...(final ? { final } : {}),
+      },
+    };
+  }
+
+  reserveSource(source: SourceRecord) {
+    const { id, projectId } = source.summary;
+    return this.change(projectId, async (db, record) => {
+      if (record.project.status !== "draft")
+        throw new ApiError(
+          409,
+          "SOURCE_ALREADY_ACTIVE",
+          "Reset the active source first.",
+        );
+      await db.put("sources", id, { projectId }, source);
+      record.pendingSourceId = id;
+      return { project: record.project, value: source };
+    });
+  }
+
+  async existingUploadJob(scope: SourceScope) {
+    const project = await this.getProject(scope);
+    if (project?.currentSourceId !== scope.sourceId) return null;
+    return this.getJob({ ...scope, jobId: scope.sourceId + "-inspect" });
+  }
+
+  completeSource(
+    scope: SourceScope,
+    verified: NonNullable<SourceRecord["verified"]>,
+  ) {
+    const { projectId, sourceId } = scope;
+    return this.change(projectId, async (db, record) => {
+      const { project } = record;
+      const jobId = sourceId + "-inspect";
+      if (project.currentSourceId === sourceId) {
+        const existing = await db.get("jobs", { _id: jobId, projectId });
+        if (existing) return { project, value: existing };
+      }
+      if (record.pendingSourceId !== sourceId || project.status !== "draft")
+        throw new ApiError(
+          409,
+          "SOURCE_ALREADY_ACTIVE",
+          "This upload reservation is no longer active.",
+        );
+      const source = await db.get("sources", { _id: sourceId, projectId });
+      if (!source || Date.parse(source.expiresAt) <= Date.now())
+        throw new ApiError(
+          409,
+          "UPLOAD_FAILED",
+          "The upload reservation expired. Request a new upload.",
+        );
+      const status = requireTransition(
+        canTransition(project, null, null, {
+          event: "upload_verified",
+          validation: verified.validation,
+        }),
+      );
+      const uploaded = {
+        ...project,
+        currentSourceId: sourceId,
+        currentJobId: jobId,
+        status,
+      };
+      const identity = { jobId, projectId, sourceId, baseVersion: null };
+      const payload: JobPayload =
+        source.summary.kind === "pdf"
+          ? { ...identity, kind: "pdf-rasterize", page: 1 }
+          : {
+              ...identity,
+              kind:
+                source.summary.kind === "dxf" ? "dxf-inspect" : "image-inspect",
+            };
+      const value = await newJob(db, payload, true);
+      await db.put(
+        "sources",
+        sourceId,
+        { projectId },
+        {
+          ...source,
+          verified,
+          summary: { ...source.summary, validation: verified.validation },
+        },
+      );
+      delete record.pendingSourceId;
+      return {
+        project: {
+          ...uploaded,
+          status: requireTransition(
+            canTransition(uploaded, null, null, {
+              event: "job_enqueued",
+              initial: true,
+            }),
+          ),
+        },
+        value,
+      };
+    });
+  }
+
+  queueSourceJob(scope: SourceScope, request: NewSourceJob) {
+    const { projectId, sourceId } = scope;
+    return this.change(projectId, async (db, { project }) => {
+      const source = await db.get("sources", { _id: sourceId, projectId });
+      if (!source)
+        throw new ApiError(404, "SOURCE_NOT_FOUND", "Source not found.");
+      if (
+        project.currentSourceId !== sourceId ||
+        !source.verified ||
+        project.currentFloorplanVersionId
+      )
+        throw new ApiError(
+          409,
+          "SOURCE_NOT_READY",
+          "The current source is unavailable for processing.",
+        );
+      if (request.kind === "pdf-rasterize") {
+        if (!source.pdf)
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "Inspect a PDF before selecting its page.",
+          );
+        if (request.page > source.pdf.pageCount)
+          throw new ApiError(
+            400,
+            "PDF_PAGE_OUT_OF_RANGE",
+            "This PDF does not contain that page.",
+          );
+      } else {
+        if (!source.dxfInfo)
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "Inspect a DXF before normalizing.",
+          );
+        const { layerMap } = request.normalize;
+        const layers = new Set(
+          source.dxfInfo.layers.map((layer) => layer.name),
+        );
+        if (
+          layers.size !== Object.keys(layerMap).length ||
+          Object.keys(layerMap).some((layer) => !layers.has(layer)) ||
+          !Object.values(layerMap).includes("wall")
+        )
+          throw new ApiError(
+            400,
+            "INVALID_REQUEST",
+            "Map each inspected layer and select at least one wall layer.",
+          );
+      }
+      const previous = project.currentJobId
+        ? await db.get("jobs", { _id: project.currentJobId, projectId })
+        : null;
+      const payload: JobPayload = {
+        ...request,
+        sourceId,
+        projectId,
+        baseVersion: null,
+        jobId: randomUUID(),
+      };
+      if (
+        previous &&
+        (previous.job.status === "queued" ||
+          previous.job.status === "running") &&
+        isDeepStrictEqual(previous.payload, {
+          ...payload,
+          jobId: previous.job.id,
+        })
+      )
+        return { project, value: previous };
+
+      const status = requireTransition(
+        canTransition(project, null, null, {
+          event: "job_enqueued",
+          initial: false,
+        }),
+      );
+      const value = await newJob(db, payload);
+      return {
+        project: { ...project, status, currentJobId: value.job.id },
+        value,
+      };
+    });
+  }
+
+  resetSource(projectId: string) {
+    return this.change(projectId, async (_db, record) => {
+      const { project } = record;
+      const status = requireTransition(
+        canTransition(project, null, null, { event: "reset" }),
+      );
+      const updated = { ...project, status };
+      delete updated.currentSourceId;
+      delete updated.currentJobId;
+      delete updated.currentFloorplanVersionId;
+      delete record.pendingSourceId;
+      return { project: updated, value: updated };
+    });
+  }
+
+  calibrateFloorplan(
+    input: CalibrateFloorplanInput,
+  ): Promise<Publication<FloorplanVersion>> {
+    return this.change<Publication<FloorplanVersion>>(
+      input.projectId,
+      async (db, record) => {
+        const { project } = record;
+        const { sourceId, scale, rasterKey, document, createdBy, changeNote } =
+          input;
+        const source = await db.get("sources", {
+          _id: sourceId,
+          projectId: project.id,
+        });
+        if (
+          project.currentSourceId !== sourceId ||
+          source?.raster?.rasterKey !== rasterKey ||
+          project.status !== "source_review" ||
+          project.currentFloorplanVersionId
+        )
+          return { project, value: stale };
+        const value = await insertVersion(
+          db,
+          record,
+          sourceId,
+          { document, createdBy, changeNote },
+          null,
+        );
+        const updated = { ...project, currentFloorplanVersionId: value.id };
+        delete updated.currentJobId;
+        updated.status = requireTransition(
+          canTransition(updated, value, null, { event: "initial_floorplan" }),
+        );
+        await db.put(
+          "sources",
+          sourceId,
+          { projectId: project.id },
+          { ...source, scale },
+        );
+        return { project: updated, value: { outcome: "published", value } };
+      },
+    );
+  }
+
+  saveFloorplan(
+    input: SaveFloorplanInput,
+  ): Promise<Publication<FloorplanVersion>> {
+    return this.change<Publication<FloorplanVersion>>(
+      input.projectId,
+      async (db, record) => {
+        const { project } = record;
+        const current = await currentVersion(db, project);
+        if (
+          !current ||
+          current.version !== input.baseVersion ||
+          current.sourceId !== input.sourceId
+        )
+          throw conflict(current?.version ?? null);
+        const { document, createdBy, changeNote } = input;
+        const value = await insertVersion(
+          db,
+          record,
+          input.sourceId,
+          { document, createdBy, changeNote },
+          current,
+        );
+        const status = requireTransition(
+          canTransition(project, current, null, {
+            event: "edit",
+            saved: value,
+          }),
+        );
+        const updated = {
+          ...project,
+          status,
+          currentFloorplanVersionId: value.id,
+        };
+        delete updated.currentJobId;
+        return { project: updated, value: { outcome: "published", value } };
+      },
+    );
+  }
+
+  requestValidation(
+    projectId: string,
+    baseVersion: number,
+    stage: ValidationStage,
+  ) {
+    return this.change<JobRecord | VersionValidation>(
+      projectId,
+      async (db, { project }) => {
+        const current = await currentVersion(db, project);
+        if (!current || current.version !== baseVersion)
+          throw conflict(current?.version ?? null);
+        const saved = await db.get("validation_reports", {
+          _id: reportId(current.id, stage),
+          projectId,
+        });
+        if (saved) return { project, value: saved };
+        const allowed =
+          stage === "review"
+            ? ["layout_review", "model_review", "validation_failed"]
+            : ["model_review"];
+        if (!allowed.includes(project.status)) throw invalidTransition();
+        if (project.currentJobId) {
+          const existing = await db.get("jobs", {
+            _id: project.currentJobId,
+            projectId,
+          });
+          if (
+            existing?.job.status === "queued" ||
+            existing?.job.status === "running"
+          ) {
+            if (
+              existing.payload.kind === "validate" &&
+              existing.payload.stage === stage &&
+              existing.payload.baseVersion === baseVersion
+            )
+              return { project, value: existing };
+            throw invalidTransition(
+              "A job is already processing this floorplan.",
+            );
+          }
+        }
+        const value = await newJob(db, {
+          kind: "validate",
+          jobId: randomUUID(),
+          projectId,
+          sourceId: current.sourceId,
+          stage,
+          baseVersion,
+        });
+        return { project: { ...project, currentJobId: value.job.id }, value };
+      },
+    );
+  }
+
+  transition(projectId: string, to: TransitionProjectRequest["to"]) {
+    return this.change(projectId, async (db, { project }) => {
+      if (project.status === to) return { project, value: project };
+      const current = await currentVersion(db, project);
+      const stage = to === "model_review" ? "review" : "final";
+      const report = current
+        ? await db.get("validation_reports", {
+            _id: reportId(current.id, stage),
+            projectId,
+          })
+        : null;
+      const allowed = canTransition(project, current, report, {
+        event: to === "model_review" ? "generate_model" : "design_ready",
+      });
+      if (!allowed) {
+        if (
+          project.status !==
+          (to === "model_review" ? "layout_review" : "model_review")
+        )
+          throw invalidTransition();
+        if (!report)
+          throw new ApiError(
+            409,
+            "VALIDATION_REQUIRED",
+            "Validate the current floorplan first.",
+          );
+        throw new ApiError(
+          409,
+          "VALIDATION_FAILED",
+          "The current floorplan has unmet validation requirements.",
+        );
+      }
+      const updated = { ...project, status: allowed };
+      return { project: updated, value: updated };
+    });
+  }
+
+  retryJob(projectId: string, jobId: string, failedAttempt: number) {
+    return this.change(projectId, async (db, { project }) => {
+      const row = await db.get("jobs", { _id: jobId, projectId });
+      if (!row) throw new ApiError(404, "JOB_NOT_FOUND", "Job not found.");
+      if (
+        project.currentJobId === jobId &&
+        project.currentSourceId === row.payload.sourceId &&
+        row.lastRetryAttempt !== undefined &&
+        failedAttempt <= row.lastRetryAttempt
+      )
+        return { project, value: row };
+      const active = await matchingJob(db, project, row.payload);
+      if (!active?.active)
+        throw new ApiError(
+          409,
+          "STALE_JOB",
+          "This job no longer applies to the current project.",
+        );
+      if (
+        row.job.status !== "failed" ||
+        !row.job.retryable ||
+        row.job.attempts !== failedAttempt
+      )
+        throw new ApiError(
+          409,
+          "JOB_NOT_RETRYABLE",
+          "This job attempt cannot be retried.",
+        );
+      const status =
+        row.payload.kind === "validate"
+          ? project.status
+          : requireTransition(
+              canTransition(project, null, null, {
+                event: "job_enqueued",
+                initial: row.initial,
+              }),
+            );
+      const value: JobRecord = {
+        ...row,
+        lastRetryAttempt: failedAttempt,
+        dispatchPending: true,
+        job: { ...jobBase(row.job), progress: 0, status: "queued" },
+      };
+      delete value.job.startedAt;
+      await putJob(db, value);
+      return { project: { ...project, status }, value };
+    });
+  }
+
+  listActiveJobs() {
+    return this.db.list("jobs", { active: true });
+  }
+
+  markDispatched(payload: JobPayload, generation: number) {
+    return this.change(payload.projectId, async (db, { project }) => {
+      const match = await matchingJob(db, project, payload);
+      if (
+        match?.stored.job.status === "queued" &&
+        match.stored.job.attempts + 1 === generation
+      )
+        await putJob(db, { ...match.stored, dispatchPending: false });
+      return { project, value: undefined };
+    });
+  }
+
+  claimJob(
+    payload: JobPayload,
+    expectedAttempt?: number,
+  ): Promise<JobAttempt | null> {
+    return this.change(payload.projectId, async (db, { project }) => {
+      const match = await matchingJob(db, project, payload);
+      if (match?.stored.job.status !== "queued")
+        return { project, value: null };
+      const { stored } = match;
+      const attempts = stored.job.attempts + 1;
+      if (expectedAttempt !== undefined && expectedAttempt !== attempts)
+        return { project, value: null };
+      const base = { ...jobBase(stored.job), startedAt: now(), attempts };
+      if (!match.active) {
+        await putJob(db, {
+          ...stored,
+          dispatchPending: false,
+          job: {
+            ...base,
+            status: "failed",
+            finishedAt: now(),
+            retryable: false,
+            error: {
+              code: "STALE_JOB",
+              message: "The project has moved past this job.",
+            },
+          },
+        });
+        return { project, value: null };
+      }
+      await putJob(db, {
+        ...stored,
+        dispatchPending: false,
+        job: { ...base, status: "running" },
+      });
+      return { project, value: { payload, attempt: attempts } };
+    });
+  }
+
+  async updateProgress(attempt: JobAttempt, progress: number) {
+    if (!Number.isInteger(progress) || progress < 0 || progress > 100)
+      return false;
+    const { payload } = attempt;
+    const updated = await this.change(
+      payload.projectId,
+      async (db, { project }) => {
+        const match = await matchingJob(db, project, payload);
+        if (
+          !match?.active ||
+          match.stored.job.status !== "running" ||
+          match.stored.job.attempts !== attempt.attempt ||
+          progress < match.stored.job.progress
+        )
+          return { project, value: false };
+        await putJob(db, {
+          ...match.stored,
+          job: { ...match.stored.job, progress },
+        });
+        return { project, value: true };
+      },
+    );
+    if (updated)
+      await emit(this.events, {
+        type: "job.progress",
+        projectId: payload.projectId,
+        jobId: payload.jobId,
+        progress,
+      });
+    return updated;
+  }
+
+  async publishJob(
+    attempt: JobAttempt,
+    result: WorkerResult,
+  ): Promise<Publication<Job>> {
+    const { payload } = attempt;
+    const publication = await this.change<Publication<Job>>(
+      payload.projectId,
+      async (db, record) => {
+        const { project } = record;
+        const match = await matchingJob(db, project, payload);
+        if (match?.stored.job.attempts !== attempt.attempt)
+          return { project, value: stale };
+        const { stored, version, active } = match;
+        if (stored.job.status === "done")
+          return {
+            project,
+            value: { outcome: "already_published", value: stored.job },
+          };
+        if (stored.job.status !== "running") return { project, value: stale };
+        if (!active) {
+          const job: Job = {
+            ...jobBase(stored.job),
+            status: "failed",
+            finishedAt: now(),
+            error: {
+              code: "STALE_JOB",
+              message: "The project has moved past this job.",
+            },
+            retryable: false,
+          };
+          await putJob(db, { ...stored, job, dispatchPending: false });
+          return { project, value: stale };
+        }
+        if (result.kind !== payload.kind)
+          throw new Error("Worker result kind does not match its job.");
+
+        const updated = { ...project };
+        let output: JobResult;
+        if (result.kind === "validate") {
+          const { validation } = result;
+          if (
+            payload.kind !== "validate" ||
+            !version ||
+            validation.floorplanVersionId !== version.id ||
+            validation.version !== version.version ||
+            validation.stage !== payload.stage
+          )
+            throw new Error(
+              "Validation does not match the claimed version and stage.",
+            );
+          output = jobResultSchema.parse(result);
+          await db.put(
+            "validation_reports",
+            reportId(version.id, validation.stage),
+            {
+              projectId: project.id,
+              version: version.version,
+              stage: validation.stage,
+            },
+            validation,
+          );
+          if (validation.stage === "final" && !validation.report.passed)
+            updated.status = requireTransition(
+              canTransition(project, version, validation, {
+                event: "final_failed",
+              }),
+            );
+        } else if (result.kind === "dxf-normalize") {
+          const floorplan = await insertVersion(
+            db,
+            record,
+            payload.sourceId,
+            result.floorplan,
+            null,
+          );
+          updated.currentFloorplanVersionId = floorplan.id;
+          updated.status = requireTransition(
+            canTransition(updated, floorplan, null, {
+              event: "initial_floorplan",
+            }),
+          );
+          output = jobResultSchema.parse({
+            kind: result.kind,
+            floorplanVersionId: floorplan.id,
+            version: floorplan.version,
+            normalizationReport: result.normalizationReport,
+          });
+        } else {
+          output = jobResultSchema.parse(result);
+          const source = await db.get("sources", {
+            _id: payload.sourceId,
+            projectId: project.id,
+          });
+          if (!source?.verified) throw new Error("Verified source is missing.");
+          switch (result.kind) {
+            case "dxf-inspect":
+              if (result.layerPreview.sourceId !== payload.sourceId)
+                throw new Error("Layer preview source mismatch.");
+              Object.assign(source, {
+                dxfInfo: result.dxfInfo,
+                layerPreview: result.layerPreview,
+              });
+              break;
+            case "pdf-rasterize":
+              if (
+                payload.kind !== "pdf-rasterize" ||
+                result.raster.derivedFromPdfPage !== payload.page ||
+                payload.page > result.pdf.pageCount
+              )
+                throw new Error("Raster page mismatch.");
+              Object.assign(source, { pdf: result.pdf, raster: result.raster });
+              break;
+            case "image-inspect":
+              source.raster = result.raster;
+              break;
+            case "source-validate":
+              if (!result.validation.ok)
+                throw new Error("Rejected source validation must use failJob.");
+              break;
+          }
+          await db.put(
+            "sources",
+            payload.sourceId,
+            { projectId: project.id },
+            source,
+          );
+          updated.status = requireTransition(
+            canTransition(project, null, null, { event: "source_inspected" }),
+          );
+        }
+        const job: Job = {
+          ...jobBase(stored.job),
+          status: "done",
+          progress: 100,
+          finishedAt: now(),
+          result: output,
+        };
+        await putJob(db, { ...stored, job, dispatchPending: false });
+        return {
+          project: updated,
+          value: { outcome: "published", value: job },
+        };
+      },
+    );
+    if (publication.outcome === "published")
+      await emit(this.events, {
+        type: "job.done",
+        projectId: payload.projectId,
+        jobId: payload.jobId,
+      });
+    return publication;
+  }
+
+  async failJob(
+    attempt: JobAttempt,
+    error: ErrorBody,
+    retryable: boolean,
+  ): Promise<Publication<Job>> {
+    const { payload } = attempt;
+    const publication = await this.change<Publication<Job>>(
+      payload.projectId,
+      async (db, { project }) => {
+        const match = await matchingJob(db, project, payload);
+        if (match?.stored.job.attempts !== attempt.attempt)
+          return { project, value: stale };
+        const { stored, active } = match;
+        if (stored.job.status === "failed")
+          return {
+            project,
+            value: { outcome: "already_published", value: stored.job },
+          };
+        if (stored.job.status !== "running") return { project, value: stale };
+        const failure = active
+          ? error
+          : ({
+              code: "STALE_JOB",
+              message: "The project has moved past this job.",
+            } as const);
+        const job: Job = {
+          ...jobBase(stored.job),
+          status: "failed",
+          error: failure,
+          retryable: active && retryable,
+          finishedAt: now(),
+        };
+        await putJob(db, { ...stored, job, dispatchPending: false });
+        const updated =
+          active && payload.kind !== "validate"
+            ? {
+                ...project,
+                status: requireTransition(
+                  canTransition(project, null, null, {
+                    event: "source_failed",
+                    initial: stored.initial,
+                  }),
+                ),
+              }
+            : project;
+        return {
+          project: updated,
+          value: { outcome: "published", value: job },
+        };
+      },
+    );
+    if (publication.outcome === "published")
+      await emit(this.events, {
+        type: "job.failed",
+        projectId: payload.projectId,
+        jobId: payload.jobId,
+      });
+    return publication;
+  }
+}

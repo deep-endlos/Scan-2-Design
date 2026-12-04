@@ -1,0 +1,44 @@
+{
+  "name": "@scan-design/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "dev": "npm run build && node --watch dist/index.js",
+    "test": "vitest run",
+    "test:infra": "vitest run --config vitest.infra.config.ts",
+    "infra:init": "node dist/storage/initialize.js",
+    "lint": "eslint .",
+    "format": "prettier --write src test *.json *.ts *.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1184.0",
+    "@aws-sdk/s3-request-presigner": "3.1184.0",
+    "@napi-rs/canvas": "1.2.1",
+    "@scan-design/shared": "file:../shared",
+    "bullmq": "6.7.12",
+    "dxf-parser": "1.1.2",
+    "express": "5.3.0",
+    "ioredis": "6.1.1",
+    "mongoose": "9.13.2",
+    "pdfjs-dist": "6.5.438",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.4",
+    "@types/supertest": "7.2.1",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "supertest": "7.3.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}

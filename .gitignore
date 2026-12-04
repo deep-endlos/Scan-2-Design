@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+backend/node_modules/
+backend/dist/
+backend/coverage/
