@@ -4,6 +4,11 @@ import type {
   FloorplanDocument,
   SuggestStructural,
 } from "@scan-design/shared";
+import {
+  detectRooms as detectCanonicalRooms,
+  structuralElevation,
+  suggestStructural as suggestCanonicalStructure,
+} from "@scan-design/shared/geometry";
 import { ApiError } from "./errors.js";
 
 export type DeriveFloorplan = (
@@ -28,23 +33,17 @@ export function createFloorplanDeriver(
           "Underlay calibration can only be set on the source scale endpoint.",
         );
 
-      const derivedRooms = detectRooms({ ...level, rooms: [] });
-      const signatures = (ids: string[]) => JSON.stringify([...ids].sort());
-      const previousRooms = new Map(
-        previousLevel?.rooms.map((room) => [
-          signatures(room.boundaryWallIds),
-          room,
-        ]),
-      );
+      const derivedRooms = detectRooms({
+        ...level,
+        rooms: previousLevel?.rooms ?? [],
+      });
       const edits = new Map(level.rooms.map((room) => [room.id, room]));
       const rooms = derivedRooms.map((room) => {
-        const existing = previousRooms.get(signatures(room.boundaryWallIds));
-        const edit = edits.get(existing?.id ?? room.id);
+        const edit = edits.get(room.id);
         return {
           ...room,
-          id: existing?.id ?? room.id,
-          type: edit ? edit.type : (existing?.type ?? null),
-          label: edit?.label ?? existing?.label ?? room.label,
+          type: edit ? edit.type : room.type,
+          label: edit?.label ?? room.label,
         };
       });
 
@@ -69,12 +68,19 @@ export function createFloorplanDeriver(
           element.detectedBy !== "heuristic" ||
           element.reason
         ) {
+          const geometry =
+            edit?.geometry ?? derived?.geometry ?? element.geometry;
+          const elevation =
+            edit?.elevation ?? derived?.elevation ?? element.elevation;
           structure.set(id, {
             ...(derived ?? element),
             status,
-            geometry: edit?.geometry ?? derived?.geometry ?? element.geometry,
-            elevation:
-              edit?.elevation ?? derived?.elevation ?? element.elevation,
+            geometry,
+            elevation: structuralElevation({
+              kind: element.kind,
+              geometry,
+              elevation,
+            }),
           });
         }
       }
@@ -83,33 +89,9 @@ export function createFloorplanDeriver(
   });
 }
 
-// Agent 0 owns the package export. API operations requiring detection fail closed
-// until the geometry package is available at integration.
-export async function loadFloorplanDeriver(): Promise<DeriveFloorplan> {
-  const moduleName = "@scan-design/shared/geometry";
-  try {
-    const geometry = (await import(moduleName)) as {
-      detectRooms?: DetectRooms;
-      suggestStructural?: SuggestStructural;
-    };
-    if (geometry.detectRooms && geometry.suggestStructural)
-      return createFloorplanDeriver(
-        geometry.detectRooms,
-        geometry.suggestStructural,
-      );
-  } catch (error) {
-    const failure = error as NodeJS.ErrnoException;
-    if (
-      failure.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED" &&
-      failure.code !== "ERR_MODULE_NOT_FOUND"
-    )
-      throw error;
-  }
-  return () => {
-    throw new ApiError(
-      501,
-      "NOT_IMPLEMENTED",
-      "The shared geometry implementation is unavailable.",
-    );
-  };
+export function loadFloorplanDeriver(): DeriveFloorplan {
+  return createFloorplanDeriver(
+    detectCanonicalRooms,
+    suggestCanonicalStructure,
+  );
 }

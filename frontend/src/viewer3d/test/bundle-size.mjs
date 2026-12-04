@@ -6,9 +6,6 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const viewer = fileURLToPath(
   new URL("../index.ts", import.meta.url),
 ).replaceAll("\\", "/");
-const scene = fileURLToPath(
-  new URL("../../../../shared/src/scene/index.ts", import.meta.url),
-).replaceAll("\\", "/");
 const baseline = `
   import { createElement } from "react";
   import { createRoot } from "react-dom/client";
@@ -18,7 +15,7 @@ const withViewer = `
   import { createElement } from "react";
   import { createRoot } from "react-dom/client";
   import { Viewer3D } from ${JSON.stringify(viewer)};
-  import { buildSceneModel } from ${JSON.stringify(scene)};
+  import { buildSceneModel } from "@scan-design/shared/scene";
   const model = buildSceneModel(window.floorplan ?? { schemaVersion: 1, units: "mm", levels: [] });
   createRoot(document.querySelector("#root")).render(createElement(Viewer3D, { scene: model }));
 `;

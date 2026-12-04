@@ -346,6 +346,37 @@ describe("validation", () => {
       report.issues.find(({ code }) => code === "OPEN_ROOM_LOOP")?.point,
     ).toEqual(point(2000, 3800));
   });
+  it("rejects a long missing side and accepts a free angled wall and a spur", () => {
+    const enclosure = rectangle(0, 0, 4000, 4000);
+    const freeAndSpur: [Point, Point][] = [
+      [point(6000, 0), point(7500, 0)],
+      [point(7500, 0), point(7500, 1500)],
+      [point(0, 1600), point(-900, 1600)],
+    ];
+    const finalize = (pairs: [Point, Point][]) => {
+      const level = levelFromPairs(pairs);
+      level.rooms = roomsFor(level).map((room) => ({
+        ...room,
+        type: "living",
+      }));
+      return validate(document(level), { stage: "final" });
+    };
+    const valid = finalize([...enclosure, ...freeAndSpur]);
+    expect(valid.passed).toBe(true);
+    expect(
+      valid.issues.filter(({ code }) => code === "DANGLING_WALL"),
+    ).toHaveLength(3);
+    const wing = rectangle(9000, 0, 13000, 3000).slice(0, 3);
+    expect(
+      finalize([...enclosure, ...freeAndSpur, ...wing]).issues,
+    ).toContainEqual(
+      expect.objectContaining({
+        code: "OPEN_ROOM_LOOP",
+        severity: "error",
+        point: { x: 9000, y: 1500 },
+      }),
+    );
+  });
   it("validates 100 walls in well under 200 ms", () => {
     const pairs = Array.from({ length: 25 }, (_, index) =>
       rectangle((index % 5) * 5000, Math.floor(index / 5) * 5000, 4000, 4000),

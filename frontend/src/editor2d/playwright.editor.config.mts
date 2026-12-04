@@ -6,6 +6,7 @@ const baseURL = existingServer ?? "http://127.0.0.1:4183";
 
 export default defineConfig({
   testDir: "./stories",
+  outputDir: "./test-results",
   testMatch: "**/*.spec.ts",
   use: {
     baseURL,

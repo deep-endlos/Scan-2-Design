@@ -1,3 +1,4 @@
+import { alignWallEndpoints } from "@scan-design/shared/geometry";
 import {
   useCallback,
   useEffect,
@@ -122,14 +123,16 @@ function LevelCanvas({
     setCamera(zoomAt(view, { x: width / 2, y: height / 2 }, factor));
   const displayedLevel = useMemo(
     () =>
-      drag
-        ? {
-            ...level,
-            nodes: level.nodes.map((node) =>
-              node.id === drag.id ? { ...node, ...drag.point } : node,
-            ),
-          }
-        : level,
+      alignWallEndpoints(
+        drag
+          ? {
+              ...level,
+              nodes: level.nodes.map((node) =>
+                node.id === drag.id ? { ...node, ...drag.point } : node,
+              ),
+            }
+          : level,
+      ),
     [level, drag],
   );
 

@@ -1,0 +1,34 @@
+{
+  "name": "@scan-design/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p src/editor2d/tsconfig.editor.json --noEmit && tsc -p src/viewer3d/test/tsconfig.json --noEmit",
+    "test": "cd src/editor2d && vitest run --config vitest.editor.config.mts",
+    "test:editor": "cd src/editor2d && playwright test --config playwright.editor.config.mts --workers=1",
+    "test:viewer": "playwright test --config src/viewer3d/test/playwright.config.ts",
+    "build:editor": "cd src/editor2d && vite build --config stories/vite.config.mts --outDir ../../../node_modules/.cache/editor-story-build",
+    "build:viewer": "node src/viewer3d/test/bundle-size.mjs"
+  },
+  "dependencies": {
+    "@babylonjs/core": "9.38.1",
+    "@scan-design/shared": "file:../shared",
+    "konva": "10.12.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-konva": "19.3.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

@@ -13,6 +13,10 @@ import {
   type SuggestStructural,
   type Wall,
 } from "@scan-design/shared";
+import {
+  alignWallEndpoints,
+  structuralElevation,
+} from "@scan-design/shared/geometry";
 import { distance, positive } from "./coordinates";
 
 export type PlanSelection = {
@@ -112,7 +116,7 @@ export function openingError(
   opening: Opening,
 ): string | undefined {
   const wall = level.walls.find(({ id }) => id === opening.wallId);
-  const line = wall && endpoints(level, wall);
+  const line = wall && endpoints(alignWallEndpoints(level), wall);
   if (!line) return "Select a wall for the opening.";
   const { offsetMm, widthMm, heightMm, sillHeightMm } = opening;
   if (
@@ -150,7 +154,7 @@ export function newOpening(
   wall: Wall,
   id: string,
 ): Opening | undefined {
-  const line = endpoints(level, wall);
+  const line = endpoints(alignWallEndpoints(level), wall);
   if (!line?.length) return;
   let start = 0;
   let best = { offset: 0, width: 0 };
@@ -375,12 +379,19 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
       const { widthMm, depthMm, id } = command;
       if (!positive(widthMm) || !positive(depthMm))
         return invalid(level, "Structural dimensions must be above zero.");
-      const structural = level.structural.map((item) =>
-        item.id === id &&
-        (item.geometry.widthMm !== widthMm || item.geometry.depthMm !== depthMm)
-          ? { ...item, geometry: { ...item.geometry, widthMm, depthMm } }
-          : item,
-      );
+      const structural = level.structural.map((item) => {
+        if (
+          item.id !== id ||
+          (item.geometry.widthMm === widthMm &&
+            item.geometry.depthMm === depthMm)
+        )
+          return item;
+        const adjusted = {
+          ...item,
+          geometry: { ...item.geometry, widthMm, depthMm },
+        };
+        return { ...adjusted, elevation: structuralElevation(adjusted) };
+      });
       return structural.some((item, index) => item !== level.structural[index])
         ? changed({ ...level, structural })
         : changed(level);

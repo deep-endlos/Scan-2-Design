@@ -158,13 +158,23 @@ function interiorProjection(
   return along(segment.a, direction, t);
 }
 
-/** Connect near T endpoints and node exact crossings. Original wall IDs survive subdivision. */
-export function splitWallJunctions(
+function prepareWallJunctions(
   input: readonly WallGraphSegment[],
   options?: GeometryOptions,
-): WallGraphSegment[] {
+) {
   const tolerance = snapTolerance(options);
-  const segments = snapWallEndpoints(input, options)
+  const snapped = snapPoints(
+    input.flatMap(({ a, b }) => [a, b]),
+    tolerance,
+  );
+  const segments = input
+    .map((segment) =>
+      canonicalSegment(
+        segment,
+        snapped.get(segment.a)!,
+        snapped.get(segment.b)!,
+      ),
+    )
     .filter(({ a, b }) => distance(a, b) > EPSILON)
     .sort(compareSegments);
   const ends = new Map<
@@ -188,6 +198,35 @@ export function splitWallJunctions(
     consider(b.a, a);
     consider(b.b, a);
   }
+
+  return { segments, snapped, ends };
+}
+
+/** Use the same snapped stations as room detection without splitting directed walls or moving openings along them. */
+export function alignWallEndpoints(
+  level: Level,
+  options?: GeometryOptions,
+): Level {
+  const { snapped, ends } = prepareWallJunctions(
+    readWallSegments(level),
+    options,
+  );
+  const nodes = level.nodes.map((node) => {
+    const snap = snapped.get(node);
+    const point = snap && (ends.get(snap)?.point ?? snap);
+    return point && distance(point, node) > EPSILON
+      ? { ...node, ...point }
+      : node;
+  });
+  return { ...level, nodes };
+}
+
+/** Connect near T endpoints and node exact crossings. Original wall IDs survive subdivision. */
+export function splitWallJunctions(
+  input: readonly WallGraphSegment[],
+  options?: GeometryOptions,
+): WallGraphSegment[] {
+  const { segments, ends } = prepareWallJunctions(input, options);
 
   const noded = new Map(
     segments.map((segment) => [
@@ -324,15 +363,19 @@ export function buildWallFootprints(
   level: Level,
   options?: GeometryOptions,
 ): WallFootprint[] {
-  const walls = readWallSegments(level);
-  const snapped = snapWallEndpoints(walls, options);
-  return snapped.flatMap(({ a, b, thicknessMm }, index) => {
+  const aligned = readWallSegments(alignWallEndpoints(level, options));
+  return aligned.flatMap((segment) => {
+    const { a, b, thicknessMm } = canonicalSegment(
+      segment,
+      segment.a,
+      segment.b,
+    );
     if (distance(a, b) <= EPSILON) return [];
     const normal = left(unit(a, b));
     const half = thicknessMm / 2;
     return [
       {
-        wallId: walls[index]!.wall.id,
+        wallId: segment.wall.id,
         outer: [
           along(a, normal, -half),
           along(b, normal, -half),

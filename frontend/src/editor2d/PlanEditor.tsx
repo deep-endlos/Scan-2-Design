@@ -37,6 +37,8 @@ import "./editor.css";
 export interface PlanEditorProps {
   document: FloorplanDocument;
   onChange: (document: FloorplanDocument) => void;
+  /** Pass the exact draft emitted to onChange when replacing it with its accepted server response. */
+  acknowledgedDraft?: FloorplanDocument;
   geometry: EditorGeometry;
   levelId?: string;
   underlayUrl?: string;
@@ -64,6 +66,7 @@ export function PlanEditor(props: PlanEditorProps) {
 function LevelEditor({
   document,
   onChange,
+  acknowledgedDraft,
   geometry,
   levelId,
   underlayUrl,
@@ -92,7 +95,10 @@ function LevelEditor({
   useEffect(() => {
     if (document === expectedDocument.current) return;
     // The shell may echo a cloned draft when it stores the emitted document.
-    if (JSON.stringify(document) !== JSON.stringify(expectedDocument.current)) {
+    if (
+      acknowledgedDraft !== expectedDocument.current &&
+      JSON.stringify(document) !== JSON.stringify(expectedDocument.current)
+    ) {
       setHistory({ undo: [], redo: [] });
       setOpeningDraft(null);
       setPreview(null);
@@ -101,7 +107,7 @@ function LevelEditor({
       setError(undefined);
     }
     expectedDocument.current = document;
-  }, [document]);
+  }, [document, acknowledgedDraft]);
 
   const selected =
     controlledSelection === undefined ? localSelection : controlledSelection;

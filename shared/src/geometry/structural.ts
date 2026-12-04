@@ -22,6 +22,20 @@ const COLUMN_MAX_MM = 900;
 const DEFAULT_CEILING_MM = 2700;
 type Geometry = StructuralElement["geometry"];
 
+/** Segment beam depth is vertical and measured down from the recorded top. */
+export function structuralElevation({
+  kind,
+  geometry,
+  elevation,
+}: Pick<
+  StructuralElement,
+  "kind" | "geometry" | "elevation"
+>): StructuralElement["elevation"] {
+  return kind === "beam" && geometry.shape === "segment"
+    ? { ...elevation, bottomMm: elevation.topMm - geometry.depthMm }
+    : elevation;
+}
+
 function normalizedGeometry(geometry: Geometry): Geometry {
   if (geometry.shape === "rect")
     return { ...geometry, center: { ...geometry.center } };
@@ -44,10 +58,14 @@ function candidate(
     id,
     kind: hint.kind,
     geometry,
-    elevation: {
-      bottomMm: hint.kind === "beam" ? Math.max(0, topMm - beamDepth) : 0,
-      topMm,
-    },
+    elevation: structuralElevation({
+      kind: hint.kind,
+      geometry,
+      elevation: {
+        bottomMm: hint.kind === "beam" ? Math.max(0, topMm - beamDepth) : 0,
+        topMm,
+      },
+    }),
     status: "suggested",
     detectedBy: "heuristic",
     confidence: hint.confidence,

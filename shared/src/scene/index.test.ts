@@ -10,6 +10,7 @@ import type {
   Wall,
 } from "../contracts/index.js";
 import { sceneModelSchema } from "../contracts/scene.js";
+import { alignWallEndpoints, buildWallFootprints } from "../geometry/index.js";
 import { buildSceneModel } from "./index.js";
 
 function wall(
@@ -251,6 +252,67 @@ describe("buildSceneModel", () => {
       expect(
         projectionHits(model, { x: 19, y: 1614 }, "z", () => true),
       ).toHaveLength(2);
+    },
+  );
+
+  it.each(["L", "T", "X"])(
+    "aligns a near %s joint and retains the wall and opening stations",
+    (junction) => {
+      const walls = [
+        wall("horizontal", junction === "L" ? "origin" : "west", "east"),
+        wall("north", "northGap", "northEnd"),
+      ];
+      if (junction === "X") walls.push(wall("south", "southGap", "southEnd"));
+      const document = plan({
+        walls,
+        nodes: [
+          { id: "origin", x: 0, y: 0 },
+          { id: "west", x: -2000, y: 0 },
+          { id: "east", x: 2000, y: 0 },
+          { id: "northGap", x: 0, y: 8 },
+          { id: "northEnd", x: 0, y: 2500 },
+          { id: "southGap", x: 0, y: -8 },
+          { id: "southEnd", x: 0, y: -2500 },
+        ],
+        openings: [
+          {
+            id: "opening_north",
+            kind: "window",
+            wallId: "north",
+            offsetMm: 650,
+            widthMm: 750,
+            heightMm: 900,
+            sillHeightMm: 900,
+          },
+        ],
+      });
+      const level = document.levels[0]!;
+      const aligned = alignWallEndpoints(level);
+      expect(aligned.nodes.find(({ id }) => id === "northGap")?.y).toBe(0);
+      if (junction === "X")
+        expect(aligned.nodes.find(({ id }) => id === "southGap")?.y).toBe(0);
+      expect(aligned.walls).toEqual(level.walls);
+      expect(aligned.openings).toEqual(level.openings);
+      expect(
+        buildWallFootprints(level).find(({ wallId }) => wallId === "north")
+          ?.outer,
+      ).toContainEqual({ x: -100, y: 0 });
+
+      const scene = buildSceneModel(document);
+      expect(scene).toEqual(
+        buildSceneModel({ ...document, levels: [aligned] }),
+      );
+      const reveal = scene.meshes.find(
+        (mesh): mesh is SceneSurface =>
+          mesh.geometry === "surface" &&
+          mesh.metadata.kind === "opening" &&
+          mesh.metadata.id === "opening_north" &&
+          mesh.outer.every(({ z }) => z === 650),
+      );
+      expect(reveal?.metadata).toMatchObject({
+        id: "opening_north",
+        kind: "opening",
+      });
     },
   );
 

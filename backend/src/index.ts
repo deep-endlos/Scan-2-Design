@@ -27,7 +27,7 @@ async function start() {
   try {
     await redis.connect();
     const db = await createMongoDatabase(connection);
-    const deriveFloorplan = await loadFloorplanDeriver();
+    const deriveFloorplan = loadFloorplanDeriver();
     const events = await createRedisEvents(redis, config.REDIS_QUEUE_PREFIX);
     const repository = new ScanRepository(db, events);
     const storage = createS3Storage(config);

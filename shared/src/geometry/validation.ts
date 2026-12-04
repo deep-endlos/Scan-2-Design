@@ -25,6 +25,7 @@ import {
 } from "./math.js";
 import { analyzeRooms } from "./rooms.js";
 import {
+  alignWallEndpoints,
   nearbyWallPairs,
   readWallSegments,
   snapTolerance,
@@ -81,8 +82,10 @@ function ceilingIssues(level: Level): ValidationIssue[] {
     : [];
 }
 
-function zeroLengthIssues(level: Level): ValidationIssue[] {
-  return readWallSegments(level).flatMap(({ a, b, wall }) =>
+function zeroLengthIssues(
+  walls: ReturnType<typeof readWallSegments>,
+): ValidationIssue[] {
+  return walls.flatMap(({ a, b, wall }) =>
     distance(a, b) <= EPSILON
       ? [
           issue(
@@ -250,6 +253,7 @@ function openRoomIssues(
       segments,
       gapTolerance,
     ),
+    ...incompleteOutlineIssues(endpoints, segments, gapTolerance),
     ...pinched.map((point) =>
       issue(
         "OPEN_ROOM_LOOP",
@@ -273,6 +277,69 @@ function openRoomIssues(
     );
   }
   return issues;
+}
+
+function incompleteOutlineIssues(
+  endpoints: ReturnType<typeof danglingEndpoints>,
+  segments: readonly WallGraphSegment[],
+  gapTolerance: number,
+): ValidationIssue[] {
+  const neighbors = new Map<Point, Point[]>();
+  for (const { a, b } of segments) {
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const adjacent = neighbors.get(from);
+      if (adjacent) adjacent.push(to);
+      else neighbors.set(from, [to]);
+    }
+  }
+  const visited = new Set<Point>();
+  return endpoints.flatMap(({ point, other, wallId }) => {
+    if (visited.has(point)) return [];
+    let previous = point;
+    let last = other;
+    let turns = 0;
+    let doubledArea = 0;
+    let turnDirection = 0;
+    while (neighbors.get(last)?.length === 2) {
+      const next = neighbors.get(last)?.find((node) => node !== previous);
+      if (!next) return [];
+      const bend = cross(unit(previous, last), unit(last, next));
+      if (Math.abs(bend) >= 0.25) {
+        if (turnDirection && Math.sign(bend) !== turnDirection) return [];
+        turnDirection = Math.sign(bend);
+        turns++;
+      }
+      doubledArea += cross(subtract(last, point), subtract(next, point));
+      previous = last;
+      last = next;
+    }
+    visited.add(last);
+
+    // A free wall or a branch off an enclosure can remain open. An unbranched
+    // run with two inward corners and room-scale area already outlines space.
+    if (
+      neighbors.get(last)?.length !== 1 ||
+      turns < 2 ||
+      distance(point, last) <= gapTolerance ||
+      Math.abs(doubledArea) < 2 * VALIDATION_DEFAULTS.minRoomAreaSqMm ||
+      dot(unit(other, point), unit(point, last)) < -EPSILON ||
+      dot(unit(previous, last), unit(last, point)) < -EPSILON
+    )
+      return [];
+
+    return [
+      issue(
+        "OPEN_ROOM_LOOP",
+        "error",
+        "An incomplete wall outline is missing a closing side.",
+        ref("wall", wallId),
+        along(point, subtract(last, point), 0.5),
+      ),
+    ];
+  });
 }
 
 function openJunctionIssues(
@@ -501,13 +568,13 @@ export function validateFloorplan(
   const config = { ...VALIDATION_DEFAULTS, ...options.tolerances };
   const issues = document.levels.flatMap((level) => {
     const { segments, rooms, pinched } = analyzeRooms(level, options);
-    const walls = readWallSegments(level);
+    const alignedWalls = readWallSegments(alignWallEndpoints(level, options));
     const endpoints = danglingEndpoints(segments);
     return [
       ...ceilingIssues(level),
-      ...zeroLengthIssues(level),
+      ...zeroLengthIssues(alignedWalls),
       ...collinearOverlapIssues(
-        walls,
+        alignedWalls,
         config.collinearToleranceMm,
         snapTolerance(options),
       ),
@@ -523,7 +590,7 @@ export function validateFloorplan(
       ...roomSizeIssues(rooms, config),
       ...openingBoundsIssues(
         level.openings,
-        new Map(walls.map((wall) => [wall.wall.id, wall])),
+        new Map(alignedWalls.map((wall) => [wall.wall.id, wall])),
       ),
       ...openingOverlapIssues(level.openings),
       ...openingHeightIssues(level),

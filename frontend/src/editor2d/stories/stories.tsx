@@ -1,5 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { detectRooms } from "@scan-design/shared/geometry";
 import {
   assertFloorplanIntegrity,
   type DxfInfo,
@@ -137,20 +138,39 @@ function makeRaster() {
 function DocumentStory({
   initial,
   underlayUrl,
+  acknowledgeSaves = false,
 }: {
   initial: FloorplanDocument;
   underlayUrl?: string;
+  acknowledgeSaves?: boolean;
 }) {
-  const [document, setDocument] = useState(initial);
+  const [{ document, acknowledgedDraft }, setDraft] = useState<{
+    document: FloorplanDocument;
+    acknowledgedDraft?: FloorplanDocument;
+  }>({ document: initial });
   return (
     <>
       <PlanEditor
         document={document}
+        {...(acknowledgedDraft ? { acknowledgedDraft } : {})}
         geometry={fixtureGeometry}
         {...(underlayUrl ? { underlayUrl } : {})}
         onChange={(next) => {
           assertFloorplanIntegrity(next);
-          setDocument(next);
+          setDraft(
+            acknowledgeSaves
+              ? {
+                  acknowledgedDraft: next,
+                  document: {
+                    ...next,
+                    levels: next.levels.map((level) => ({
+                      ...level,
+                      rooms: detectRooms(level),
+                    })),
+                  },
+                }
+              : { document: next },
+          );
         }}
       />
       <details>
@@ -220,6 +240,7 @@ const names = [
   "raster",
   "dxf-layers",
   "60-walls",
+  "save-acknowledgement",
 ];
 const story =
   new URLSearchParams(window.location.search).get("story") ?? "with-columns";
@@ -253,6 +274,7 @@ createRoot(root).render(
     ) : (
       <DocumentStory
         initial={story === "60-walls" ? makeSixtyWalls() : selected}
+        acknowledgeSaves={story === "save-acknowledgement"}
       />
     )}
   </StrictMode>,

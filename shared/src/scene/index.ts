@@ -1,3 +1,5 @@
+import { alignWallEndpoints } from "../geometry/wall-graph.js";
+import { structuralElevation } from "../geometry/structural.js";
 import type {
   Level,
   Point,
@@ -22,12 +24,8 @@ function structuralBox(
   element: StructuralElement,
 ): SceneBox | undefined {
   if (element.status === "dismissed") return;
-  const {
-    geometry,
-    elevation: { bottomMm, topMm },
-    id,
-    kind,
-  } = element;
+  const { geometry, id, kind } = element;
+  const { bottomMm, topMm } = structuralElevation(element);
   const elevation = level.elevationMm + (bottomMm + topMm) / 2;
   let center: ScenePoint;
   let yawDeg: number;
@@ -106,7 +104,7 @@ export const buildSceneModel: BuildSceneModel = (document, options) => {
   const meshes: SceneMesh[] = [];
   for (const level of levels) {
     const counts = new Map<string, number>();
-    for (const surface of wallSurfaces(level)) {
+    for (const surface of wallSurfaces(alignWallEndpoints(level))) {
       const count = counts.get(surface.name) ?? 0;
       const meshId =
         count === 0

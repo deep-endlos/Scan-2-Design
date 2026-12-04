@@ -11,12 +11,7 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
-    "paths": {
-      "@scan-design/shared/contracts": [
-        "../../../../shared/src/contracts/index.ts"
-      ]
-    },
-    "types": ["vite/client"]
+    "types": ["node", "vite/client"]
   },
   "include": ["../*.ts", "../*.tsx", "./*.tsx", "./*.ts"]
 }

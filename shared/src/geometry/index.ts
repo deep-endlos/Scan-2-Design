@@ -1,5 +1,5 @@
 export { detectRooms } from "./rooms.js";
-export { suggestStructural } from "./structural.js";
+export { structuralElevation, suggestStructural } from "./structural.js";
 export {
   VALIDATION_DEFAULTS,
   validateFloorplan,
@@ -7,6 +7,7 @@ export {
   type ValidationTolerances,
 } from "./validation.js";
 export {
+  alignWallEndpoints,
   buildWallFootprints,
   mergeCollinearWalls,
   snapWallEndpoints,

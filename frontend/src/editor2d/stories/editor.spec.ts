@@ -12,6 +12,32 @@ async function readLevel(page: Page) {
   return document.levels[0]!;
 }
 
+test("keeps undo and redo after a save returns rederived rooms", async ({
+  page,
+}) => {
+  await page.goto("/?story=save-acknowledgement");
+  const initial = await readLevel(page);
+  await page.getByLabel("Plan element").selectOption({ label: "Wall 1" });
+  await page.getByLabel("Thickness (mm)").fill("215");
+  await page
+    .getByRole("group", { name: "Wall", exact: true })
+    .getByRole("button", { name: "Apply" })
+    .click();
+  const saved = await readLevel(page);
+  expect(saved.walls[0]?.thicknessMm).toBe(215);
+  expect(saved.rooms).not.toEqual(initial.rooms);
+
+  await page
+    .getByLabel("Floor plan. Use arrow keys to pan and plus or minus to zoom.")
+    .focus();
+  await page.keyboard.press("Control+z");
+  expect((await readLevel(page)).walls[0]?.thicknessMm).toBe(
+    initial.walls[0]?.thicknessMm,
+  );
+  await page.keyboard.press("Control+Shift+z");
+  expect((await readLevel(page)).walls[0]?.thicknessMm).toBe(215);
+});
+
 test("edits DXF fixture geometry and metadata with accessible controls and keyboard history", async ({
   page,
 }) => {

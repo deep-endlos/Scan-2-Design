@@ -9,8 +9,8 @@ import type {
   ScenePick,
   SceneSelection,
 } from "@scan-design/shared/contracts";
-import { floorplanFixtures } from "../../../../shared/fixtures/index.js";
-import { buildSceneModel } from "../../../../shared/src/scene/index.js";
+import { floorplanFixtures } from "@scan-design/shared/fixtures";
+import { buildSceneModel } from "@scan-design/shared/scene";
 import { applySceneModel, Viewer3D } from "../index.js";
 
 const container = document.getElementById("root")!;
