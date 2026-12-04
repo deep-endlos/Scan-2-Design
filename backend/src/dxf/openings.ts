@@ -25,7 +25,8 @@ export function bridgeDoorGaps(input: WallRun[], hints: OpeningHint[]) {
   for (const hint of hints) {
     if (hint.kind !== "door" || !hint.arcCenter) continue;
     const arcStart = hint.points[0];
-    const arcEnd = hint.points[hint.points.length - 1];
+    const arcEnd = hint.points.at(-1);
+    if (!arcStart || !arcEnd) continue;
     const radius = Math.max(
       distance(hint.arcCenter, arcStart),
       distance(hint.arcCenter, arcEnd),

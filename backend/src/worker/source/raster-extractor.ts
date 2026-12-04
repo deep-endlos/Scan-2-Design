@@ -17,7 +17,8 @@ export interface RasterExtractor {
 }
 
 export class UnimplementedRasterExtractor implements RasterExtractor {
-  async extract(_request: RasterExtractionRequest): Promise<never> {
+  async extract(request: RasterExtractionRequest): Promise<never> {
+    void request;
     throw new SourceProcessingError(
       "NOT_IMPLEMENTED",
       "Automatic raster extraction is not implemented.",

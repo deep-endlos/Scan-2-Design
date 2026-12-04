@@ -115,7 +115,7 @@ function setup(
   } satisfies WorkerRepository;
   const storage = {
     readObject: vi.fn(
-      async (_key: string) =>
+      async () =>
         new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(bytes.subarray(0, 3));
@@ -137,7 +137,13 @@ function setup(
   return { dependencies, events, repository, source, storage, attempt };
 }
 
-const dxf = () => readFile("shared/fixtures/dxf/simple-centerline.dxf");
+const dxf = () =>
+  readFile(
+    new URL(
+      "../../../../shared/fixtures/dxf/simple-centerline.dxf",
+      import.meta.url,
+    ),
+  );
 
 describe("source worker repository integration", () => {
   it("reads verified bytes, publishes inspect metadata and bounds progress", async () => {
@@ -247,7 +253,7 @@ describe("source worker repository integration", () => {
     await expect(
       createSourceProcessor(mock.dependencies, execute)(rasterize),
     ).resolves.toEqual({ status: "stale" });
-    const written = mock.storage.writeDerivedObject.mock.calls[0][0];
+    const written = mock.storage.writeDerivedObject.mock.calls[0]?.[0];
     expect(written).toEqual({
       key: expect.stringMatching(
         /^isolated-test\/source\/raw\/derived\/[0-9a-f]{64}\.png$/,

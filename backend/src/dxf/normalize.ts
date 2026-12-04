@@ -56,7 +56,7 @@ function boxCandidate(
   let longest = 0;
   let frame: ReturnType<typeof axis> | undefined;
   for (const [i, a] of shape.points.entries()) {
-    const b = shape.points[(i + 1) % shape.points.length];
+    const b = shape.points[i + 1] ?? shape.points[0];
     const length = distance(a, b);
     if (length > longest) {
       longest = length;
@@ -123,9 +123,10 @@ export function normalizeDrawing(
     shape: { layer: string; ref: string },
   ) => warnings.push({ code, message, layer: shape.layer, ref: shape.ref });
   for (const raw of shapes) {
+    const [first, second, ...rest] = raw.points;
     const shape: Shape = {
       ...raw,
-      points: raw.points.map(mm),
+      points: [mm(first), mm(second), ...rest.map(mm)],
       arcCenter: raw.arcCenter && mm(raw.arcCenter),
       circle: raw.circle && {
         center: mm(raw.circle.center),
@@ -198,10 +199,10 @@ export function normalizeDrawing(
     if (shape.curved)
       warn("CURVE_FLATTENED", "Wall curve flattened to line segments.", shape);
     let accepted = false;
-    const count = shape.points.length - (shape.closed ? 0 : 1);
-    for (let i = 0; i < count; i++) {
-      const a = shape.points[i];
-      const b = shape.points[(i + 1) % shape.points.length];
+    for (const [i, a] of shape.points.entries()) {
+      const b =
+        shape.points[i + 1] ?? (shape.closed ? shape.points[0] : undefined);
+      if (!b) break;
       if (distance(a, b) < MIN_LENGTH) {
         warn(
           "DEGENERATE_SEGMENT",

@@ -45,12 +45,17 @@ export function readAscii(bytes: Uint8Array, maxEntities: number) {
   while (pair.lastIndex < ascii.length) {
     const start = pair.lastIndex;
     const match = pair.exec(ascii);
-    if (!match || !/^\s*\d+\s*$/.test(match[1])) {
+    const [, codeText, valueText] = match ?? [];
+    if (
+      codeText === undefined ||
+      valueText === undefined ||
+      !/^\s*\d+\s*$/.test(codeText)
+    ) {
       if (!ascii.slice(start).trim()) break;
       malformedDxf();
     }
-    const code = Number(match[1]);
-    const value = match[2].trim();
+    const code = Number(codeText);
+    const value = valueText.trim();
     if (eof) malformedDxf();
     if (expectingSection) {
       if (code !== 2 || !value) malformedDxf();
@@ -140,8 +145,10 @@ export function hatchBoundary(groups: Group[]) {
       path.vertices.push({ x, y: number });
       x = undefined;
     }
-    if (code === 42 && mode === "polyline" && path.vertices.length)
-      path.vertices[path.vertices.length - 1].bulge = number;
+    if (code === 42 && mode === "polyline") {
+      const last = path.vertices.at(-1);
+      if (last) last.bulge = number;
+    }
   }
   const exterior = paths.filter(({ flags }) => (flags & (1 | 16)) !== 0);
   return (exterior.length ? exterior : paths.slice(0, 1))

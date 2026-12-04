@@ -58,7 +58,12 @@ function imageDimensions(bytes: Uint8Array, kind: "png" | "jpg") {
     while (offset < bytes.length && bytes[offset++] === 255) {
       while (bytes[offset] === 255) offset++;
       const marker = bytes[offset++];
-      if (marker === 0xd9 || marker === 0xda || offset + 2 > bytes.length)
+      if (
+        marker === undefined ||
+        marker === 0xd9 ||
+        marker === 0xda ||
+        offset + 2 > bytes.length
+      )
         break;
       if (marker === 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
       const length = data.getUint16(offset);

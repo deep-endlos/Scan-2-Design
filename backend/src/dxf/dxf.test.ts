@@ -1,5 +1,4 @@
 import { readdir, readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import {
   assertFloorplanIntegrity,
   layerPreviewSchema,
@@ -9,8 +8,8 @@ import { describe, expect, it } from "vitest";
 import { inspectDrawing } from "./drawing.js";
 import { normalizeDrawing } from "./normalize.js";
 
-const fixtureDir = resolve("shared/fixtures/dxf");
-const goldenDir = resolve("backend/src/dxf/fixtures");
+const fixtureDir = new URL("../../../shared/fixtures/dxf/", import.meta.url);
+const goldenDir = new URL("./fixtures/", import.meta.url);
 const limit = 500_000;
 type Pair = [number, string | number];
 const pairs = (records: Pair[]) =>
@@ -96,11 +95,11 @@ describe("DXF inspection and normalization", () => {
     for (const fixture of fixtures) {
       const expected = JSON.parse(
         await readFile(
-          resolve(goldenDir, fixture.replace(/\.dxf$/, ".json")),
+          new URL(fixture.replace(/\.dxf$/, ".json"), goldenDir),
           "utf8",
         ),
       );
-      const bytes = await readFile(resolve(fixtureDir, fixture));
+      const bytes = await readFile(new URL(fixture, fixtureDir));
       const normalized = normalizeDrawing(
         bytes,
         "source_fixture",
@@ -121,6 +120,7 @@ describe("DXF inspection and normalization", () => {
     ]);
     const { document } = normalize(bytes, { WALL: "wall" }, "double_line");
     const [level] = document.levels;
+    if (!level) throw new Error("Expected one normalized level");
     expect(level.walls.map(({ thicknessMm }) => thicknessMm).sort()).toEqual([
       100, 300,
     ]);
@@ -138,7 +138,7 @@ describe("DXF inspection and normalization", () => {
     ]);
     const normalized = normalize(bytes, { WALL: "wall" }, "double_line");
     expect(
-      normalized.document.levels[0].walls
+      normalized.document.levels[0]?.walls
         .map(({ thicknessMm }) => thicknessMm)
         .sort(),
     ).toEqual([100, 250]);
@@ -182,10 +182,11 @@ describe("DXF inspection and normalization", () => {
     );
     const { document } = normalize(bytes, { WALL: "wall", "A-DOOR": "door" });
     const [level] = document.levels;
+    if (!level) throw new Error("Expected one normalized level");
     expect(level.openings).toEqual([
       expect.objectContaining({
         kind: "door",
-        wallId: level.walls[0].id,
+        wallId: level.walls[0]?.id,
         offsetMm: 1000,
         widthMm: 900,
       }),
@@ -206,6 +207,7 @@ describe("DXF inspection and normalization", () => {
       "double_line",
     );
     const [level] = document.levels;
+    if (!level) throw new Error("Expected one normalized level");
     expect(level.walls).toHaveLength(1);
     expect(level.openings).toEqual([
       expect.objectContaining({ offsetMm: 1200, widthMm: 900 }),
@@ -227,6 +229,7 @@ describe("DXF inspection and normalization", () => {
       DOOR: "door",
     });
     const [level] = document.levels;
+    if (!level) throw new Error("Expected one normalized level");
     const tee = level.nodes.find(({ x, y }) => x === 1500 && y === 0);
     expect(tee).toBeDefined();
     expect(
@@ -318,7 +321,7 @@ describe("DXF inspection and normalization", () => {
       },
       limit,
     );
-    expect(result.document.levels[0].nodes[1].x).toBeCloseTo(2438.4);
+    expect(result.document.levels[0]?.nodes[1]?.x).toBeCloseTo(2438.4);
   });
 
   it("bounds previews while retaining bounds and entity counts for the complete drawing", () => {
@@ -333,7 +336,7 @@ describe("DXF inspection and normalization", () => {
       truncated: true,
     });
     expect(inspected.layerPreview.primitives).toHaveLength(2000);
-    expect(inspected.dxfInfo.layers[0].entityCounts.LINE).toBe(2010);
+    expect(inspected.dxfInfo.layers[0]?.entityCounts.LINE).toBe(2010);
   });
 
   it("rejects binary, malformed and over-limit inputs with stable codes", () => {

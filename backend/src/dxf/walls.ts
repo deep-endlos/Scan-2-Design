@@ -39,32 +39,39 @@ export function pairWallFaces(
   input: Segment[],
   unpaired: (segment: Segment) => void,
 ): WallRun[] {
-  const faces = input.map(orderSegment).sort((a, b) => comparePoints(a.a, b.a));
-  const axes = faces.map(({ a, b }) => axis(a, b));
-  const free: Interval[][] = axes.map(({ length }) => [[0, length]]);
+  const faces = input
+    .map(orderSegment)
+    .sort((a, b) => comparePoints(a.a, b.a))
+    .map((segment, index) => {
+      const line = axis(segment.a, segment.b);
+      return { segment, index, line, free: [[0, line.length]] as Interval[] };
+    });
+  type Face = (typeof faces)[number];
   const candidates: {
-    i: number;
-    j: number;
+    firstFace: Face;
+    secondFace: Face;
     spacing: number;
     overlap: number;
     coverage: number;
   }[] = [];
   let work = 0;
-  for (const [i, face] of faces.entries()) {
-    const first = axes[i];
-    for (let j = i + 1; j < faces.length; j++) {
+  for (const firstFace of faces) {
+    const { segment: face, line: first } = firstFace;
+    for (let j = firstFace.index + 1; j < faces.length; j++) {
+      const secondFace = faces[j];
+      if (!secondFace) break;
+      const { segment: other, line: second } = secondFace;
       checkWork(++work);
-      const other = faces[j];
       if (other.a.x > Math.max(face.a.x, face.b.x) + DOUBLE_LINE_SPACING_MM.max)
         break;
-      if (Math.abs(cross(first.direction, axes[j].direction)) > PARALLEL_SINE)
+      if (Math.abs(cross(first.direction, second.direction)) > PARALLEL_SINE)
         continue;
       const projections = [first.along(other.a), first.along(other.b)];
       const start = Math.max(0, Math.min(...projections));
       const end = Math.min(first.length, Math.max(...projections));
       if (end - start < SNAP) continue;
-      const near = axes[j].across(first.at(start));
-      const far = axes[j].across(first.at(end));
+      const near = second.across(first.at(start));
+      const far = second.across(first.at(end));
       const min = Math.min(Math.abs(near), Math.abs(far));
       const max = Math.max(Math.abs(near), Math.abs(far));
       if (
@@ -81,11 +88,11 @@ export function pairWallFaces(
         );
       const overlap = end - start;
       candidates.push({
-        i,
-        j,
+        firstFace,
+        secondFace,
         spacing: (min + max) / 2,
         overlap,
-        coverage: overlap / Math.min(first.length, axes[j].length),
+        coverage: overlap / Math.min(first.length, second.length),
       });
     }
   }
@@ -95,12 +102,12 @@ export function pairWallFaces(
       b.overlap - a.overlap ||
       b.coverage - a.coverage ||
       a.spacing - b.spacing ||
-      a.i - b.i ||
-      a.j - b.j,
+      a.firstFace.index - b.firstFace.index ||
+      a.secondFace.index - b.secondFace.index,
   );
   const paired: WallRun[] = [];
-  function consume(index: number, start: number, end: number) {
-    free[index] = free[index].flatMap(([lo, hi]) => {
+  function consume(face: Face, start: number, end: number) {
+    face.free = face.free.flatMap(([lo, hi]) => {
       if (end <= lo || start >= hi) return [[lo, hi]];
       const remaining: Interval[] = [];
       if (start - lo > SNAP) remaining.push([lo, start]);
@@ -109,11 +116,11 @@ export function pairWallFaces(
     });
   }
 
-  for (const { i, j } of candidates) {
-    const first = axes[i];
-    const second = axes[j];
-    for (const [lo, hi] of free[i]) {
-      for (const [otherLo, otherHi] of free[j]) {
+  for (const { firstFace, secondFace } of candidates) {
+    const first = firstFace.line;
+    const second = secondFace.line;
+    for (const [lo, hi] of firstFace.free) {
+      for (const [otherLo, otherHi] of secondFace.free) {
         checkWork(++work);
         const a = first.along(second.at(otherLo));
         const b = first.along(second.at(otherHi));
@@ -122,9 +129,9 @@ export function pairWallFaces(
         if (end - start < SNAP) continue;
         const secondStart = second.along(first.at(start));
         const secondEnd = second.along(first.at(end));
-        consume(i, start, end);
+        consume(firstFace, start, end);
         consume(
-          j,
+          secondFace,
           Math.min(secondStart, secondEnd),
           Math.max(secondStart, secondEnd),
         );
@@ -135,26 +142,24 @@ export function pairWallFaces(
               first.direction.y * second.direction.y,
           );
         paired.push({
-          ...faces[i],
+          ...firstFace.segment,
           a: first.at(start, lateral / 2),
           b: first.at(end, lateral / 2),
           thicknessMm: Math.abs(lateral),
-          ref: `${faces[i].ref}+${faces[j].ref}`,
+          ref: `${firstFace.segment.ref}+${secondFace.segment.ref}`,
         });
       }
     }
   }
-  free.forEach((remaining, index) => {
-    if (remaining.length) unpaired(faces[index]);
-  });
+  for (const face of faces) if (face.free.length) unpaired(face.segment);
   return paired;
 }
 
 function extendFaceJunctions(runs: WallRun[]) {
   return runs.map((run, index) => {
     const line = axis(run.a, run.b);
-    const limits = [0, line.length];
-    const scores = [Infinity, Infinity];
+    const limits: [number, number] = [0, line.length];
+    const scores: [number, number] = [Infinity, Infinity];
     for (const [otherIndex, other] of runs.entries()) {
       checkWork(index * runs.length + otherIndex);
       if (index === otherIndex) continue;
@@ -265,9 +270,10 @@ export function wallTopology(
       b,
     ];
     const segments: WallRun[] = [];
-    for (let i = 1; i < points.length; i++) {
-      if (distance(points[i - 1], points[i]) < MIN_LENGTH) continue;
-      const segment = orderSegment({ ...run, a: points[i - 1], b: points[i] });
+    for (const [i, start] of points.entries()) {
+      const end = points[i + 1];
+      if (!end || distance(start, end) < MIN_LENGTH) continue;
+      const segment = orderSegment({ ...run, a: start, b: end });
       const key = JSON.stringify([segment.a, segment.b]);
       if (seen.has(key)) duplicate(run);
       else {

@@ -15,18 +15,23 @@
     ".": "./dist/src/contracts/index.js",
     "./contracts": "./dist/src/contracts/index.js",
     "./fixtures": "./dist/fixtures/index.js",
-    "./fixtures/mock-api": "./dist/fixtures/mock/index.js"
+    "./fixtures/mock-api": "./dist/fixtures/mock/index.js",
+    "./geometry": "./dist/src/geometry/index.js",
+    "./scene": "./dist/src/scene/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:property",
+    "test:property": "npm run build && node --test src/geometry/rooms.property.mjs",
     "lint": "eslint .",
     "format": "prettier --write package.json tsconfig*.json eslint.config.js src fixtures",
     "format:check": "prettier --check package.json tsconfig*.json eslint.config.js src fixtures",
     "prepack": "npm run build"
   },
   "dependencies": {
+    "clipper2-ts": "3.0.0",
+    "earcut": "3.2.4",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -39,6 +44,7 @@
   },
   "devDependencies": {
     "eslint": "10.16.0",
+    "fast-check": "4.11.0",
     "msw": "3.0.8",
     "prettier": "3.10.2",
     "typescript": "6.0.3",

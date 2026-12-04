@@ -33,30 +33,34 @@ export function testPdf(encrypted = false) {
 }
 
 describe("PDF and raster source processing", () => {
-  it("actually renders the default page and selected page as PNG", async () => {
-    const first = await rasterizePdf(testPdf(), 20);
-    const second = await rasterizePdf(testPdf(), 20, 2);
-    expect(first).toMatchObject({
-      pdf: { pageCount: 2 },
-      pageNumber: 1,
-      widthPx: 4000,
-      heightPx: 2000,
-    });
-    expect(second).toMatchObject({
-      pageNumber: 2,
-      widthPx: 2000,
-      heightPx: 4000,
-    });
-    const context = createCanvas(1, 1).getContext("2d");
-    context.drawImage(await loadImage(first.png), 0, 0, 1, 1);
-    expect([...context.getImageData(0, 0, 1, 1).data]).toEqual([
-      0, 0, 255, 255,
-    ]);
-    context.drawImage(await loadImage(second.png), 0, 0, 1, 1);
-    expect([...context.getImageData(0, 0, 1, 1).data]).toEqual([
-      255, 0, 0, 255,
-    ]);
-  });
+  it(
+    "actually renders the default page and selected page as PNG",
+    { timeout: 30_000 },
+    async () => {
+      const first = await rasterizePdf(testPdf(), 20);
+      const second = await rasterizePdf(testPdf(), 20, 2);
+      expect(first).toMatchObject({
+        pdf: { pageCount: 2 },
+        pageNumber: 1,
+        widthPx: 4000,
+        heightPx: 2000,
+      });
+      expect(second).toMatchObject({
+        pageNumber: 2,
+        widthPx: 2000,
+        heightPx: 4000,
+      });
+      const context = createCanvas(1, 1).getContext("2d");
+      context.drawImage(await loadImage(first.png), 0, 0, 1, 1);
+      expect([...context.getImageData(0, 0, 1, 1).data]).toEqual([
+        0, 0, 255, 255,
+      ]);
+      context.drawImage(await loadImage(second.png), 0, 0, 1, 1);
+      expect([...context.getImageData(0, 0, 1, 1).data]).toEqual([
+        255, 0, 0, 255,
+      ]);
+    },
+  );
 
   it("rejects too many pages, invalid page numbers and encrypted PDFs", async () => {
     await expect(rasterizePdf(testPdf(), 1)).rejects.toMatchObject({

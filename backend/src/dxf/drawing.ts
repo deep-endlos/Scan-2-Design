@@ -1,4 +1,5 @@
-import DxfParser from "dxf-parser";
+import { createRequire } from "node:module";
+import type { DxfParser as DxfParserType } from "dxf-parser";
 import {
   MAX_LAYER_PREVIEW_PRIMITIVES,
   type Bounds2d,
@@ -18,6 +19,12 @@ import {
   type RawEntity,
 } from "./ascii.js";
 import { add, distance, normal, scale, subtract } from "./vectors.js";
+
+// The package's Node entry exports the constructor via CommonJS. Its declarations
+// describe the separate ESM entry used by bundlers.
+const DxfParser: typeof DxfParserType = createRequire(import.meta.url)(
+  "dxf-parser",
+);
 
 interface Vertex extends Point {
   bulge?: number;
@@ -60,7 +67,7 @@ export interface Shape {
   type: string;
   layer: string;
   ref: string;
-  points: Point[];
+  points: [Point, Point, ...Point[]];
   closed?: boolean;
   curved?: boolean;
   arcCenter?: Point;
@@ -127,11 +134,12 @@ function curve(center: Point, radius: number, start: number, span: number) {
 }
 
 function polyline(vertices: Vertex[], closed: boolean) {
-  const points: Point[] = vertices.length ? [vertices[0]] : [];
+  const [first] = vertices;
+  const points: Point[] = first ? [first] : [];
   let curved = false;
-  for (let i = 0; i < vertices.length - (closed ? 0 : 1); i++) {
-    const a = vertices[i];
-    const b = vertices[(i + 1) % vertices.length];
+  for (const [i, a] of vertices.entries()) {
+    const b = vertices[i + 1] ?? (closed ? first : undefined);
+    if (!b) break;
     if (!a.bulge || !distance(a, b)) {
       points.push(b);
       continue;
@@ -159,7 +167,9 @@ function polyline(vertices: Vertex[], closed: boolean) {
 
 function geometry(
   entity: Entity,
-): Pick<Shape, "points" | "closed" | "curved" | "arcCenter" | "circle"> {
+): Pick<Shape, "closed" | "curved" | "arcCenter" | "circle"> & {
+  points: Point[];
+} {
   switch (entity.type) {
     case "LINE":
       if (entity.vertices?.length !== 2) malformedDxf();
@@ -369,8 +379,10 @@ export function parseDrawing(bytes: Uint8Array, maxEntities: number) {
         "DXF_ENTITY_LIMIT_EXCEEDED",
         "Flattened drawing exceeds the DXF geometry limit.",
       );
-    const points = raw.points.map((point) => cleanPoint(transform(point)));
-    if (points.length < 2) {
+    const [first, second, ...rest] = raw.points.map((point) =>
+      cleanPoint(transform(point)),
+    );
+    if (!first || !second) {
       dropped++;
       warnings.push({
         code: "DEGENERATE_SEGMENT",
@@ -380,6 +392,7 @@ export function parseDrawing(bytes: Uint8Array, maxEntities: number) {
       });
       return;
     }
+    const points: Shape["points"] = [first, second, ...rest];
     let circle: Shape["circle"];
     if (raw.circle) {
       const center = cleanPoint(transform(raw.circle.center));
