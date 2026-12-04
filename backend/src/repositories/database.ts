@@ -1,0 +1,399 @@
+import { Schema } from "mongoose";
+import type { ClientSession, Connection, Model } from "mongoose";
+import {
+  jobKindSchema,
+  jobStatusSchema,
+  projectSourceSchema,
+  projectStatusSchema,
+  propertyTypeSchema,
+  sourceKindSchema,
+  uploadMimeTypeSchema,
+  validationStageSchema,
+} from "@scan-design/shared";
+import type {
+  FloorplanVersion,
+  Job,
+  Project,
+  SourceRecord,
+  SourceSummary,
+  StoredJob,
+  VersionValidation,
+} from "@scan-design/shared";
+
+export interface ProjectRecord {
+  project: Project;
+  sequence: number;
+  pendingSourceId?: string;
+}
+
+export interface JobRecord extends StoredJob {
+  dispatchPending: boolean;
+  lastRetryAttempt?: number;
+  initial: boolean;
+}
+
+interface Collections {
+  projects: ProjectRecord;
+  sources: SourceRecord;
+  floorplan_versions: FloorplanVersion;
+  jobs: JobRecord;
+  validation_reports: VersionValidation;
+}
+type Collection = keyof Collections;
+
+interface IndexFields {
+  projectId?: string;
+  version?: number;
+  stage?: string;
+  createdAt?: string;
+  active?: boolean;
+}
+type Lookup = IndexFields & { _id?: string };
+interface Row extends IndexFields {
+  _id: string;
+  revision?: number;
+}
+interface ListOptions {
+  offset?: number;
+  limit?: number;
+  order?: "version" | "createdAt";
+}
+interface SourceFields extends Omit<SourceRecord, "summary" | "verified"> {
+  storageKey?: string;
+  sha256?: string;
+}
+
+export interface DataSession {
+  get<K extends Collection>(
+    collection: K,
+    filter: Lookup,
+  ): Promise<Collections[K] | null>;
+  list<K extends Collection>(
+    collection: K,
+    filter: Lookup,
+    options?: ListOptions,
+  ): Promise<Collections[K][]>;
+  count(collection: Collection, filter: Lookup): Promise<number>;
+  put<K extends Collection>(
+    collection: K,
+    id: string,
+    fields: IndexFields,
+    value: Collections[K],
+  ): Promise<void>;
+}
+
+export interface Database extends DataSession {
+  transaction<T>(
+    projectId: string,
+    work: (session: DataSession) => Promise<T>,
+  ): Promise<T>;
+}
+
+const mixed = Schema.Types.Mixed;
+const requiredString = { type: String, required: true };
+const requiredNumber = { type: Number, required: true };
+const requiredBoolean = { type: Boolean, required: true };
+
+function writeRow(collection: Collection, value: Collections[Collection]) {
+  switch (collection) {
+    case "projects": {
+      const { project, sequence, pendingSourceId } = value as ProjectRecord;
+      const { id, ...fields } = project;
+      return { _id: id, ...fields, sequence, pendingSourceId };
+    }
+    case "sources": {
+      const { summary, verified, ...fields } = value as SourceRecord;
+      const { id, ...source } = summary;
+      return {
+        _id: id,
+        ...fields,
+        ...source,
+        storageKey: verified?.storageKey,
+        sha256: verified?.sha256,
+      };
+    }
+    case "floorplan_versions": {
+      const { id, ...version } = value as FloorplanVersion;
+      return { _id: id, ...version };
+    }
+    case "jobs": {
+      const { job, ...fields } = value as JobRecord;
+      const { id, ...execution } = job;
+      return { _id: id, ...execution, ...fields };
+    }
+    case "validation_reports":
+      return value as VersionValidation;
+  }
+}
+
+function readRow<K extends Collection>(
+  collection: K,
+  row: Row,
+): Collections[K] {
+  const { _id, ...fields } = row;
+  let value: Collections[Collection];
+  switch (collection) {
+    case "projects": {
+      const { sequence, pendingSourceId, ...project } = fields as Record<
+        string,
+        unknown
+      > &
+        Pick<ProjectRecord, "sequence" | "pendingSourceId">;
+      delete project.revision;
+      value = {
+        project: { ...project, id: _id } as Project,
+        sequence,
+        pendingSourceId,
+      };
+      break;
+    }
+    case "sources": {
+      const {
+        uploadKey,
+        expiresAt,
+        storageKey,
+        sha256,
+        dxfInfo,
+        layerPreview,
+        pdf,
+        raster,
+        scale,
+        ...record
+      } = fields as Record<string, unknown> & SourceFields;
+      const summary = { ...record, id: _id } as SourceSummary;
+      value = {
+        summary,
+        uploadKey,
+        expiresAt,
+        dxfInfo,
+        layerPreview,
+        pdf,
+        raster,
+        scale,
+        ...(storageKey && sha256 && summary.validation?.ok
+          ? {
+              verified: {
+                storageKey,
+                sha256,
+                validation: { ...summary.validation, ok: true as const },
+              },
+            }
+          : {}),
+      };
+      break;
+    }
+    case "floorplan_versions":
+      value = { ...fields, id: _id } as FloorplanVersion;
+      break;
+    case "jobs": {
+      const { payload, dispatchPending, lastRetryAttempt, initial, ...job } =
+        fields as Record<string, unknown> & Omit<JobRecord, "job">;
+      delete job.active;
+      value = {
+        job: { ...job, id: _id } as Job,
+        payload,
+        dispatchPending,
+        lastRetryAttempt,
+        initial,
+      };
+      break;
+    }
+    case "validation_reports": {
+      delete fields.projectId;
+      value = fields as VersionValidation;
+      break;
+    }
+  }
+  return value as Collections[K];
+}
+
+export async function createMongoDatabase(
+  connection: Connection,
+): Promise<Database> {
+  const definitions = {
+    projects: {
+      name: requiredString,
+      propertyType: {
+        type: String,
+        required: true,
+        enum: propertyTypeSchema.options,
+      },
+      source: {
+        type: String,
+        required: true,
+        enum: projectSourceSchema.options,
+      },
+      status: {
+        type: String,
+        required: true,
+        enum: projectStatusSchema.options,
+      },
+      currentSourceId: String,
+      currentFloorplanVersionId: String,
+      currentJobId: String,
+      thumbnailKey: String,
+      createdAt: requiredString,
+      updatedAt: requiredString,
+      sequence: requiredNumber,
+      pendingSourceId: String,
+      revision: Number,
+    },
+    sources: {
+      projectId: requiredString,
+      kind: { type: String, required: true, enum: sourceKindSchema.options },
+      originalName: requiredString,
+      mimeType: {
+        type: String,
+        enum: uploadMimeTypeSchema.options,
+        required: true,
+      },
+      sizeBytes: requiredNumber,
+      createdAt: requiredString,
+      storageKey: String,
+      sha256: String,
+      uploadKey: requiredString,
+      expiresAt: requiredString,
+      validation: mixed,
+      dxfInfo: mixed,
+      layerPreview: mixed,
+      pdf: mixed,
+      raster: mixed,
+      scale: mixed,
+    },
+    floorplan_versions: {
+      projectId: requiredString,
+      sourceId: requiredString,
+      version: requiredNumber,
+      parentVersionId: String,
+      createdBy: { type: String, enum: ["system", "user"], required: true },
+      createdAt: requiredString,
+      changeNote: String,
+      document: { type: mixed, required: true },
+    },
+    jobs: {
+      projectId: requiredString,
+      sourceId: requiredString,
+      kind: { type: String, enum: jobKindSchema.options, required: true },
+      status: { type: String, enum: jobStatusSchema.options, required: true },
+      progress: requiredNumber,
+      attempts: requiredNumber,
+      createdAt: requiredString,
+      startedAt: String,
+      finishedAt: String,
+      error: mixed,
+      result: mixed,
+      retryable: Boolean,
+      dispatchPending: requiredBoolean,
+      active: requiredBoolean,
+      lastRetryAttempt: Number,
+      initial: requiredBoolean,
+      payload: { type: mixed, required: true },
+    },
+    validation_reports: {
+      projectId: requiredString,
+      floorplanVersionId: requiredString,
+      version: requiredNumber,
+      createdAt: requiredString,
+      stage: {
+        type: String,
+        enum: validationStageSchema.options,
+        required: true,
+      },
+      report: { type: mixed, required: true },
+    },
+  };
+  const indexes = {
+    projects: [[{ createdAt: -1, _id: -1 }, false]],
+    sources: [[{ projectId: 1 }, false]],
+    floorplan_versions: [[{ projectId: 1, version: -1 }, true]],
+    jobs: [
+      [{ active: 1, _id: 1 }, false],
+      [{ projectId: 1 }, false],
+    ],
+    validation_reports: [[{ projectId: 1, version: 1, stage: 1 }, true]],
+  } as const;
+
+  const models = Object.fromEntries(
+    (Object.keys(definitions) as Collection[]).map((collection) => {
+      const schema = new Schema<Row>(
+        { _id: requiredString, ...definitions[collection] },
+        { versionKey: false, minimize: false },
+      );
+      for (const [fields, unique] of indexes[collection])
+        schema.index(fields, { unique });
+      return [
+        collection,
+        connection.model<Row>("sd_" + collection, schema, "sd_" + collection),
+      ];
+    }),
+  ) as Record<Collection, Model<Row>>;
+  await Promise.all(Object.values(models).map((model) => model.init()));
+
+  function session(clientSession: ClientSession | null): DataSession {
+    return {
+      async get<K extends Collection>(collection: K, filter: Lookup) {
+        const row = await models[collection]
+          .findOne(filter)
+          .session(clientSession)
+          .lean()
+          .exec();
+        return row ? readRow(collection, row) : null;
+      },
+      async list<K extends Collection>(
+        collection: K,
+        filter: Lookup,
+        options: ListOptions = {},
+      ) {
+        const query = models[collection]
+          .find(filter)
+          .sort(options.order ? { [options.order]: -1, _id: -1 } : { _id: 1 })
+          .skip(options.offset ?? 0)
+          .session(clientSession)
+          .lean();
+        if (options.limit) query.limit(options.limit);
+        return (await query.exec()).map((row) => readRow(collection, row));
+      },
+      count(collection, filter) {
+        return models[collection]
+          .countDocuments(filter)
+          .session(clientSession)
+          .exec();
+      },
+      async put(collection, id, fields, value) {
+        await models[collection]
+          .replaceOne(
+            { _id: id },
+            {
+              ...writeRow(collection, value),
+              ...fields,
+              _id: id,
+            },
+            {
+              upsert: true,
+              session: clientSession ?? undefined,
+              ignoreUndefined: true,
+            },
+          )
+          .exec();
+      },
+    };
+  }
+
+  return {
+    ...session(null),
+    transaction(projectId, work) {
+      return connection.transaction(async (clientSession) => {
+        // Increment a lock field before reading dependent documents. The project
+        // replacement removes that field within the same transaction.
+        await models.projects
+          .updateOne(
+            { _id: projectId },
+            { $inc: { revision: 1 } },
+            { session: clientSession },
+          )
+          .exec();
+        return work(session(clientSession));
+      });
+    },
+  };
+}
