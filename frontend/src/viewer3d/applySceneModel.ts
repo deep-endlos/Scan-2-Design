@@ -1,0 +1,158 @@
+import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { Material } from "@babylonjs/core/Materials/material.js";
+import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type {
+  SceneMaterialRole,
+  SceneMesh,
+  SceneModel,
+  ScenePick,
+  ScenePoint,
+} from "@scan-design/shared/contracts";
+
+export type MaterialByRole = Partial<Record<SceneMaterialRole, Material>>;
+
+const COLORS: Record<SceneMaterialRole, string> = {
+  wall: "#E5DED2",
+  floor: "#C1B29D",
+  ceiling: "#F5EFE4",
+  column: "#A4A29E",
+  beam: "#9E9B96",
+  door: "#93775C",
+  window: "#8499A3",
+  opening: "#C4B9AA",
+};
+
+interface ModelState {
+  meshes: Map<string, { mesh: Mesh; descriptor: SceneMesh; signature: string }>;
+  defaults: Map<SceneMaterialRole, Material>;
+}
+
+const states = new WeakMap<Scene, ModelState>();
+
+function metres({ x, y, z }: ScenePoint): Vector3 {
+  return new Vector3(x / 1000, y / 1000, z / 1000);
+}
+
+function materialFor(
+  scene: Scene,
+  state: ModelState,
+  role: SceneMaterialRole,
+): Material {
+  const existing = state.defaults.get(role);
+  if (existing) return existing;
+  const material = new PBRMetallicRoughnessMaterial(
+    `scan-design:${role}`,
+    scene,
+  );
+  material.baseColor = Color3.FromHexString(COLORS[role]).toLinearSpace();
+  material.metallic = 0;
+  material.roughness = role === "window" ? 0.66 : 0.86;
+  // Seen from above when enabled. Wall sides stay single-sided for picking.
+  material.backFaceCulling = role !== "ceiling";
+  // Structural boxes can be flush with adjacent wall caps in canonical plans.
+  // A small depth bias gives those coplanar surfaces a consistent draw order.
+  if (role === "column" || role === "beam")
+    material.zOffset = role === "column" ? -2 : -1;
+  material.freeze();
+  state.defaults.set(role, material);
+  return material;
+}
+
+function createMesh(scene: Scene, descriptor: SceneMesh): Mesh {
+  let mesh: Mesh;
+  if (descriptor.geometry === "box") {
+    const size = metres(descriptor.size);
+    mesh = CreateBox(
+      descriptor.name,
+      { width: size.x, height: size.y, depth: size.z },
+      scene,
+    );
+    mesh.position.copyFrom(metres(descriptor.center));
+    mesh.rotation.y = (descriptor.yawDeg * Math.PI) / 180;
+  } else {
+    mesh = new Mesh(descriptor.name, scene);
+    const points = descriptor.outer
+      .concat(...(descriptor.holes ?? []))
+      .map(metres);
+    const positions = points.flatMap(({ x, y, z }) => [x, y, z]);
+    const indices = [...descriptor.triangles];
+    // The contract uses outward right-handed cross products. Babylon's default
+    // left-handed front faces use the opposite order.
+    if (!scene.useRightHandedSystem) {
+      for (let i = 0; i < indices.length; i += 3) {
+        [indices[i + 1], indices[i + 2]] = [indices[i + 2]!, indices[i + 1]!];
+      }
+    }
+    const normals: number[] = [];
+    VertexData.ComputeNormals(positions, indices, normals, {
+      useRightHandedSystem: scene.useRightHandedSystem,
+    });
+    const vertexData = new VertexData();
+    vertexData.positions = positions;
+    vertexData.indices = indices;
+    vertexData.normals = normals;
+    const firstNormal = indices[0]! * 3;
+    const nx = normals[firstNormal]!;
+    const ny = normals[firstNormal + 1]!;
+    const nz = normals[firstNormal + 2]!;
+    vertexData.uvs = points.flatMap(({ x, y, z }) =>
+      Math.abs(ny) > 0.5 ? [x, z] : [nz * x - nx * z, y],
+    );
+    vertexData.applyToMesh(mesh);
+  }
+  mesh.id = descriptor.meshId;
+  mesh.freezeWorldMatrix();
+  return mesh;
+}
+
+function signatureOf(descriptor: SceneMesh): string {
+  return JSON.stringify(
+    descriptor.geometry === "surface"
+      ? [descriptor.outer, descriptor.holes, descriptor.triangles]
+      : [descriptor.center, descriptor.size, descriptor.yawDeg],
+  );
+}
+
+export function applySceneModel(
+  scene: Scene,
+  model: SceneModel,
+  materials: MaterialByRole = {},
+): ReadonlyMap<string, Mesh> {
+  let state = states.get(scene);
+  if (!state) {
+    state = { meshes: new Map(), defaults: new Map() };
+    states.set(scene, state);
+  }
+
+  const current = new Map<string, Mesh>();
+  for (const descriptor of model.meshes) {
+    const previous = state.meshes.get(descriptor.meshId);
+    const signature =
+      previous?.descriptor === descriptor
+        ? previous.signature
+        : signatureOf(descriptor);
+    let mesh = previous?.mesh;
+    if (!mesh || previous?.signature !== signature || mesh.isDisposed()) {
+      mesh?.dispose();
+      mesh = createMesh(scene, descriptor);
+    }
+    mesh.name = descriptor.name;
+    mesh.metadata = { ...descriptor.metadata } satisfies ScenePick;
+    mesh.material =
+      materials[descriptor.material] ??
+      materialFor(scene, state, descriptor.material);
+    state.meshes.set(descriptor.meshId, { mesh, descriptor, signature });
+    current.set(descriptor.meshId, mesh);
+  }
+  for (const [id, { mesh }] of state.meshes) {
+    if (current.has(id)) continue;
+    mesh.dispose();
+    state.meshes.delete(id);
+  }
+  return current;
+}
