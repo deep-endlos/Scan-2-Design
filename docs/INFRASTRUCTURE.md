@@ -22,7 +22,7 @@ Run the stack once from the backend worktree root. It uses the `sd-infra` Compos
    npm --prefix backend run infra:init
    ```
 
-5. Start the API with `npm --prefix backend start`. Run the service tests with `npm --prefix backend run test:infra`.
+5. Start the API with `npm --prefix backend start` and the worker in a second terminal with `npm --prefix backend run start:worker`. Run the infrastructure suite with `npm --prefix backend run test:infra` and the production process smoke with `npm --prefix backend run test:production`.
 
 | Service | Container | Default loopback port | Health check |
 | --- | --- | --- | --- |

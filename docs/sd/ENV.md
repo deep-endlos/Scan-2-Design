@@ -1,6 +1,6 @@
 # Backend environment
 
-Copy the root `.env.example` to `.env` and populate it with local values. The API, bucket initializer and backend integration tests load this file. Existing process environment variables take precedence.
+Copy the root `.env.example` to `.env` and populate it with local values. The API, worker, bucket initializer and backend integration tests load this file. Existing process environment variables take precedence.
 
 | Variable | Purpose |
 | --- | --- |
@@ -17,6 +17,8 @@ Copy the root `.env.example` to `.env` and populate it with local values. The AP
 | `API_PORT` | API port. Defaults to 4100. The bind address is `127.0.0.1`. |
 | `CORS_ORIGIN` | Comma-separated exact frontend origins, including scheme and any port. |
 | `MAX_UPLOAD_BYTES` | Upload size limit in bytes, configurable up to 50 MiB and defaulting to 50 MiB. |
+| `MAX_DXF_ENTITIES` | Maximum number of ASCII DXF entities the worker accepts. Defaults to 500,000. |
+| `MAX_PDF_PAGES` | Maximum number of pages the worker accepts in a PDF. Defaults to 20. |
 | `PRESIGN_TTL_SECONDS` | Signed upload and download lifetime. Defaults to 120 seconds and accepts up to 600 seconds. |
 | `UPLOAD_RATE_LIMIT_PER_MINUTE` | Shared per-process limit for presign and complete calls. Defaults to 30 requests per minute. |
 
