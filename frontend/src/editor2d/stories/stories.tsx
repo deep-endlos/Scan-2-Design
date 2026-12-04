@@ -157,20 +157,28 @@ function DocumentStory({
         {...(underlayUrl ? { underlayUrl } : {})}
         onChange={(next) => {
           assertFloorplanIntegrity(next);
-          setDraft(
-            acknowledgeSaves
-              ? {
-                  acknowledgedDraft: next,
-                  document: {
-                    ...next,
-                    levels: next.levels.map((level) => ({
-                      ...level,
-                      rooms: detectRooms(level),
-                    })),
-                  },
-                }
-              : { document: next },
-          );
+          if (!acknowledgeSaves) {
+            setDraft({ document: next });
+            return;
+          }
+          const echo = structuredClone(next);
+          setDraft({ document: echo });
+          window.setTimeout(() => {
+            setDraft((current) =>
+              current.document === echo
+                ? {
+                    acknowledgedDraft: next,
+                    document: {
+                      ...next,
+                      levels: next.levels.map((level) => ({
+                        ...level,
+                        rooms: detectRooms(level),
+                      })),
+                    },
+                  }
+                : current,
+            );
+          }, 50);
         }}
       />
       <details>

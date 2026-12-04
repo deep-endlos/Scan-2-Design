@@ -25,7 +25,9 @@ test("keeps undo and redo after a save returns rederived rooms", async ({
     .click();
   const saved = await readLevel(page);
   expect(saved.walls[0]?.thicknessMm).toBe(215);
-  expect(saved.rooms).not.toEqual(initial.rooms);
+  await expect
+    .poll(async () => (await readLevel(page)).rooms)
+    .not.toEqual(initial.rooms);
 
   await page
     .getByLabel("Floor plan. Use arrow keys to pan and plus or minus to zoom.")

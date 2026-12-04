@@ -93,12 +93,11 @@ function LevelEditor({
   const expectedDocument = useRef(document);
 
   useEffect(() => {
-    if (document === expectedDocument.current) return;
-    // The shell may echo a cloned draft when it stores the emitted document.
-    if (
-      acknowledgedDraft !== expectedDocument.current &&
-      JSON.stringify(document) !== JSON.stringify(expectedDocument.current)
-    ) {
+    const expected = expectedDocument.current;
+    if (document === expected) return;
+    if (acknowledgedDraft !== expected) {
+      // An equivalent echo must keep the emitted object's identity for the eventual acknowledgement.
+      if (JSON.stringify(document) === JSON.stringify(expected)) return;
       setHistory({ undo: [], redo: [] });
       setOpeningDraft(null);
       setPreview(null);
