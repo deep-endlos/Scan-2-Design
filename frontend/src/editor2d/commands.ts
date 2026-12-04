@@ -1,0 +1,443 @@
+import {
+  DEFAULT_CEILING_HEIGHT_MM,
+  DEFAULT_SNAP_TOLERANCE_MM,
+  DEFAULT_WALL_THICKNESS_MM,
+  type DetectRooms,
+  type FloorplanDocument,
+  type Level,
+  type Opening,
+  type Point,
+  type RoomType,
+  type StructuralElement,
+  type StructuralHint,
+  type SuggestStructural,
+  type Wall,
+} from "@scan-design/shared";
+import { distance, positive } from "./coordinates";
+
+export type PlanSelection = {
+  type: "wall" | "node" | "opening" | "room" | "structural";
+  id: string;
+};
+
+export interface EditorGeometry {
+  detectRooms: DetectRooms;
+  suggestStructural?: SuggestStructural;
+  structuralHints?: readonly StructuralHint[];
+}
+
+export type EditorCommand =
+  | {
+      type: "add-wall";
+      a: Point;
+      b: Point;
+      source: Wall["source"]["kind"];
+      id: string;
+      endIds: [string, string];
+      snapMm?: number;
+    }
+  | { type: "move-node"; id: string; point: Point }
+  | { type: "wall-thickness"; id: string; thicknessMm: number }
+  | { type: "save-opening"; opening: Opening }
+  | { type: "delete"; selection: PlanSelection }
+  | { type: "room-type"; id: string; roomType: RoomType | null }
+  | { type: "ceiling-height"; heightMm: number }
+  | {
+      type: "structural-status";
+      id: string;
+      status: StructuralElement["status"];
+    }
+  | { type: "structural-size"; id: string; widthMm: number; depthMm: number };
+
+export type CommandResult = { document: FloorplanDocument; error?: string };
+type LevelResult = { level: Level; error?: string; derive?: boolean };
+
+export function endpoints(level: Level, wall: Wall) {
+  const a = level.nodes.find(({ id }) => id === wall.startNodeId);
+  const b = level.nodes.find(({ id }) => id === wall.endNodeId);
+  return a && b ? { a, b, length: distance(a, b) } : undefined;
+}
+
+export function closestNode(
+  level: Level,
+  point: Point,
+  tolerance: number,
+  accept: (point: Point) => boolean = () => true,
+) {
+  let best: Level["nodes"][number] | undefined;
+  let nearest = tolerance;
+  for (const node of level.nodes) {
+    const gap = distance(node, point);
+    if (gap <= nearest && accept(node)) {
+      nearest = gap;
+      best = node;
+    }
+  }
+  return best;
+}
+
+export function wallEndpoint(
+  level: Level,
+  a: Point,
+  pointer: Point,
+  orthogonal: boolean,
+  lengthMm: number | undefined,
+  snapMm: number,
+): Point {
+  let dx = pointer.x - a.x;
+  let dy = pointer.y - a.y;
+  if (orthogonal) {
+    if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+    else dx = 0;
+  }
+  const length = Math.hypot(dx, dy);
+  if (!length) return a;
+  const ratio = lengthMm === undefined ? 1 : lengthMm / length;
+  const b = { x: a.x + dx * ratio, y: a.y + dy * ratio };
+  return (
+    closestNode(
+      level,
+      b,
+      snapMm,
+      (node) =>
+        (!orthogonal || node.x === a.x || node.y === a.y) &&
+        (lengthMm === undefined ||
+          Math.abs(distance(a, node) - lengthMm) < 0.000001),
+    ) ?? b
+  );
+}
+
+export function openingError(
+  level: Level,
+  opening: Opening,
+): string | undefined {
+  const wall = level.walls.find(({ id }) => id === opening.wallId);
+  const line = wall && endpoints(level, wall);
+  if (!line) return "Select a wall for the opening.";
+  const { offsetMm, widthMm, heightMm, sillHeightMm } = opening;
+  if (
+    !positive(widthMm) ||
+    !Number.isFinite(offsetMm) ||
+    offsetMm < 0 ||
+    offsetMm + widthMm > line.length + 0.000001
+  ) {
+    return "The opening must fit within the wall.";
+  }
+  const wallHeight = wall.heightMm ?? level.ceilingHeightMm;
+  if (
+    !positive(heightMm) ||
+    !Number.isFinite(sillHeightMm) ||
+    sillHeightMm < 0 ||
+    (wallHeight !== null && heightMm + sillHeightMm > wallHeight)
+  ) {
+    return "The opening and sill must fit within the wall height.";
+  }
+  if (
+    level.openings.some(
+      (other) =>
+        other.id !== opening.id &&
+        other.wallId === opening.wallId &&
+        offsetMm < other.offsetMm + other.widthMm - 0.000001 &&
+        other.offsetMm < offsetMm + widthMm - 0.000001,
+    )
+  ) {
+    return "The opening overlaps another opening on this wall.";
+  }
+}
+
+export function newOpening(
+  level: Level,
+  wall: Wall,
+  id: string,
+): Opening | undefined {
+  const line = endpoints(level, wall);
+  if (!line?.length) return;
+  let start = 0;
+  let best = { offset: 0, width: 0 };
+  const occupied = level.openings
+    .filter(({ wallId }) => wallId === wall.id)
+    .sort((a, b) => a.offsetMm - b.offsetMm);
+  for (const opening of occupied) {
+    if (opening.offsetMm - start > best.width)
+      best = { offset: start, width: opening.offsetMm - start };
+    start = Math.max(start, opening.offsetMm + opening.widthMm);
+  }
+  if (line.length - start > best.width)
+    best = { offset: start, width: line.length - start };
+  if (!positive(best.width)) return;
+  const widthMm = Math.min(900, best.width);
+  return {
+    id,
+    wallId: wall.id,
+    kind: "door",
+    offsetMm: best.offset + (best.width - widthMm) / 2,
+    widthMm,
+    heightMm: Math.min(
+      2100,
+      wall.heightMm ?? level.ceilingHeightMm ?? DEFAULT_CEILING_HEIGHT_MM,
+    ),
+    sillHeightMm: 0,
+  };
+}
+
+const changed = (level: Level, derive = false): LevelResult => ({
+  level,
+  derive,
+});
+const invalid = (level: Level, error: string): LevelResult => ({
+  level,
+  error,
+});
+
+function editLevel(level: Level, command: EditorCommand): LevelResult {
+  switch (command.type) {
+    case "add-wall": {
+      const {
+        a,
+        b,
+        source,
+        id,
+        endIds,
+        snapMm = DEFAULT_SNAP_TOLERANCE_MM,
+      } = command;
+      const start = closestNode(level, a, snapMm) ?? { ...a, id: endIds[0] };
+      const end = closestNode(level, b, snapMm) ?? { ...b, id: endIds[1] };
+      if (!positive(distance(start, end)))
+        return invalid(level, "Choose two distinct wall endpoints.");
+      if (
+        level.walls.some(
+          ({ startNodeId, endNodeId }) =>
+            (startNodeId === start.id && endNodeId === end.id) ||
+            (endNodeId === start.id && startNodeId === end.id),
+        )
+      ) {
+        return invalid(level, "A wall already connects these nodes.");
+      }
+      const nodes = [
+        ...level.nodes,
+        ...[start, end].filter((node) => !level.nodes.includes(node)),
+      ];
+      const wall: Wall = {
+        id,
+        startNodeId: start.id,
+        endNodeId: end.id,
+        source: { kind: source },
+        thicknessMm: DEFAULT_WALL_THICKNESS_MM,
+        loadBearing: null,
+      };
+      return changed({ ...level, nodes, walls: [...level.walls, wall] }, true);
+    }
+    case "move-node": {
+      const { id, point } = command;
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y))
+        return invalid(level, "Enter finite node coordinates.");
+      const node = level.nodes.find((item) => item.id === id);
+      if (!node || distance(node, point) === 0) return changed(level);
+      const next = {
+        ...level,
+        nodes: level.nodes.map((node) =>
+          node.id === id ? { ...node, x: point.x, y: point.y } : node,
+        ),
+      };
+      const incident = next.walls.filter(
+        ({ startNodeId, endNodeId }) => startNodeId === id || endNodeId === id,
+      );
+      for (const wall of incident) {
+        const line = endpoints(next, wall);
+        if (!line?.length)
+          return invalid(level, "Moving this node would collapse a wall.");
+        if (
+          next.openings.some(
+            (opening) =>
+              opening.wallId === wall.id &&
+              opening.offsetMm + opening.widthMm > line.length + 0.000001,
+          )
+        ) {
+          return invalid(
+            level,
+            "Moving this node would shorten a wall past an opening.",
+          );
+        }
+      }
+      return changed(next, true);
+    }
+    case "wall-thickness": {
+      if (!positive(command.thicknessMm))
+        return invalid(level, "Wall thickness must be above zero.");
+      const walls = level.walls.map((wall) =>
+        wall.id === command.id && wall.thicknessMm !== command.thicknessMm
+          ? { ...wall, thicknessMm: command.thicknessMm }
+          : wall,
+      );
+      return walls.some((wall, index) => wall !== level.walls[index])
+        ? changed({ ...level, walls }, true)
+        : changed(level);
+    }
+    case "save-opening": {
+      const error = openingError(level, command.opening);
+      if (error) return invalid(level, error);
+      const exists = level.openings.some(({ id }) => id === command.opening.id);
+      const openings = exists
+        ? level.openings.map((opening) =>
+            opening.id === command.opening.id ? command.opening : opening,
+          )
+        : [...level.openings, command.opening];
+      return changed({ ...level, openings }, true);
+    }
+    case "delete": {
+      const { id, type } = command.selection;
+      if (type === "opening") {
+        const openings = level.openings.filter((opening) => opening.id !== id);
+        return openings.length === level.openings.length
+          ? changed(level)
+          : changed({ ...level, openings }, true);
+      }
+      if (type !== "wall" && type !== "node") return changed(level);
+      const walls = level.walls.filter((wall) =>
+        type === "wall"
+          ? wall.id !== id
+          : wall.startNodeId !== id && wall.endNodeId !== id,
+      );
+      if (
+        walls.length === level.walls.length &&
+        (type !== "node" || !level.nodes.some((node) => node.id === id))
+      )
+        return changed(level);
+      const remaining = new Set(walls.map(({ id }) => id));
+      const used = new Set(
+        walls.flatMap(({ startNodeId, endNodeId }) => [startNodeId, endNodeId]),
+      );
+      const removed = new Set(
+        level.walls
+          .filter((wall) => !remaining.has(wall.id))
+          .flatMap(({ startNodeId, endNodeId }) => [startNodeId, endNodeId]),
+      );
+      if (type === "node") removed.add(id);
+      return changed(
+        {
+          ...level,
+          walls,
+          nodes: level.nodes.filter(
+            (node) => !removed.has(node.id) || used.has(node.id),
+          ),
+          openings: level.openings.filter(({ wallId }) =>
+            remaining.has(wallId),
+          ),
+        },
+        true,
+      );
+    }
+    case "room-type": {
+      const rooms = level.rooms.map((room) =>
+        room.id === command.id && room.type !== command.roomType
+          ? { ...room, type: command.roomType }
+          : room,
+      );
+      return rooms.some((room, index) => room !== level.rooms[index])
+        ? changed({ ...level, rooms })
+        : changed(level);
+    }
+    case "ceiling-height": {
+      if (!positive(command.heightMm))
+        return invalid(level, "Ceiling height must be above zero.");
+      if (level.ceilingHeightMm === command.heightMm) return changed(level);
+      const next = { ...level, ceilingHeightMm: command.heightMm };
+      const defaultHeightWalls = new Set(
+        next.walls
+          .filter(({ heightMm }) => heightMm === undefined)
+          .map(({ id }) => id),
+      );
+      if (
+        next.openings.some(
+          ({ wallId, heightMm, sillHeightMm }) =>
+            defaultHeightWalls.has(wallId) &&
+            heightMm + sillHeightMm > command.heightMm,
+        )
+      ) {
+        return invalid(
+          level,
+          "The ceiling would be below the top of an opening.",
+        );
+      }
+      return changed(next, true);
+    }
+    case "structural-status": {
+      const structural = level.structural.map((item) =>
+        item.id === command.id && item.status !== command.status
+          ? { ...item, status: command.status }
+          : item,
+      );
+      return structural.some((item, index) => item !== level.structural[index])
+        ? changed({ ...level, structural })
+        : changed(level);
+    }
+    case "structural-size": {
+      const { widthMm, depthMm, id } = command;
+      if (!positive(widthMm) || !positive(depthMm))
+        return invalid(level, "Structural dimensions must be above zero.");
+      const structural = level.structural.map((item) =>
+        item.id === id &&
+        (item.geometry.widthMm !== widthMm || item.geometry.depthMm !== depthMm)
+          ? { ...item, geometry: { ...item.geometry, widthMm, depthMm } }
+          : item,
+      );
+      return structural.some((item, index) => item !== level.structural[index])
+        ? changed({ ...level, structural })
+        : changed(level);
+    }
+  }
+}
+
+export function applyEditorCommand(
+  document: FloorplanDocument,
+  levelId: string,
+  command: EditorCommand,
+  geometry: EditorGeometry,
+): CommandResult {
+  const level = document.levels.find(({ id }) => id === levelId);
+  if (!level) return { document, error: "This level is no longer available." };
+  const result = editLevel(level, command);
+  if (result.error) return { document, error: result.error };
+  if (result.level === level) return { document };
+  let next = result.level;
+  if (result.derive) {
+    next = { ...next, rooms: geometry.detectRooms(next) };
+    if (geometry.suggestStructural) {
+      const resolved = new Map(
+        next.structural
+          .filter(({ status }) => status !== "suggested")
+          .map((item) => [item.id, item]),
+      );
+      const suggestions = geometry.suggestStructural(
+        next,
+        geometry.structuralHints ?? [],
+      );
+      next = {
+        ...next,
+        structural: [
+          ...resolved.values(),
+          ...suggestions.filter(({ id }) => !resolved.has(id)),
+        ],
+      };
+    }
+  }
+  return {
+    document: {
+      ...document,
+      levels: document.levels.map((item) =>
+        item.id === levelId ? next : item,
+      ),
+    },
+  };
+}
+
+export function selectionExists(level: Level, selection: PlanSelection) {
+  const groups = {
+    wall: level.walls,
+    node: level.nodes,
+    room: level.rooms,
+    opening: level.openings,
+    structural: level.structural,
+  };
+  return groups[selection.type].some(({ id }) => id === selection.id);
+}

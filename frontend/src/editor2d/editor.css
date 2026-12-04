@@ -1,0 +1,213 @@
+.sd2d-editor,
+.sd2d-source,
+.sd2d-view {
+  min-width: 0;
+  color: #1b3342;
+  font:
+    0.9375rem/1.5 system-ui,
+    sans-serif;
+}
+
+.sd2d-editor *,
+.sd2d-source *,
+.sd2d-view * {
+  box-sizing: border-box;
+}
+
+.sd2d-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem);
+  gap: 1rem;
+  align-items: start;
+}
+
+.sd2d-canvas {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  background: #f4f8fa;
+  box-shadow: inset 0 0 0 1px #c0d2dc;
+  touch-action: none;
+}
+
+.sd2d-canvas > p {
+  padding: 1rem;
+}
+
+.sd2d-actions,
+.sd2d-fields {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sd2d-actions {
+  margin-block: 0.5rem;
+}
+
+.sd2d-fields > label {
+  flex: 1 1 6rem;
+  min-width: 0;
+}
+
+.sd2d-editor button,
+.sd2d-source button,
+.sd2d-view button {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid #8fa6b2;
+  border-radius: 0.35rem;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+  min-height: 2.3rem;
+}
+
+.sd2d-editor button[aria-pressed="true"],
+.sd2d-source button[aria-pressed="true"],
+.sd2d-view button[aria-pressed="true"] {
+  background: #dbf1eb;
+  border-color: #087e85;
+  color: #15535a;
+}
+
+.sd2d-editor button:disabled,
+.sd2d-source button:disabled,
+.sd2d-view button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.sd2d-editor :focus-visible,
+.sd2d-source :focus-visible,
+.sd2d-view :focus-visible {
+  outline: 3px solid #167d8d;
+  outline-offset: 2px;
+}
+
+.sd2d-editor label,
+.sd2d-source label {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.sd2d-editor label.sd2d-inline,
+.sd2d-source label.sd2d-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sd2d-editor input,
+.sd2d-editor select,
+.sd2d-source input,
+.sd2d-source select {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.sd2d-editor input[type="number"],
+.sd2d-editor select,
+.sd2d-source input[type="number"],
+.sd2d-source select {
+  width: 100%;
+  min-height: 2.15rem;
+  padding: 0.24rem 0.45rem;
+  border: 1px solid #8fa6b2;
+  border-radius: 0.35rem;
+  background: white;
+}
+
+.sd2d-inspector,
+.sd2d-editor fieldset,
+.sd2d-source fieldset {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.sd2d-inspector {
+  padding: 0.9rem;
+  border: 1px solid #d0dce3;
+  border-radius: 0.5rem;
+  background: #fbfcfd;
+}
+
+.sd2d-editor fieldset,
+.sd2d-source fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid #c0d2dc;
+  border-radius: 0.4rem;
+}
+
+.sd2d-editor legend,
+.sd2d-source legend,
+.sd2d-alerts h3 {
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.sd2d-alerts h3,
+.sd2d-alerts p,
+.sd2d-wall-tools p {
+  margin: 0.25rem 0;
+}
+
+.sd2d-alerts ul {
+  display: grid;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+.sd2d-alerts small,
+.sd2d-scale,
+.sd2d-layers small {
+  display: block;
+}
+
+.sd2d-error,
+.sd2d-source [role="alert"] {
+  color: #9f301e;
+}
+
+.sd2d-calibration-points {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.sd2d-calibration-points > div {
+  flex: 1 1 12rem;
+}
+
+.sd2d-layers {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.sd2d-layers th,
+.sd2d-layers td {
+  padding: 0.3rem;
+  border-bottom: 1px solid #dce5e9;
+  overflow-wrap: anywhere;
+}
+
+.sd2d-swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-inline-end: 0.4rem;
+  border: 1px solid #8fa6b2;
+  border-radius: 0.15rem;
+}
+
+@media (max-width: 48rem) {
+  .sd2d-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
