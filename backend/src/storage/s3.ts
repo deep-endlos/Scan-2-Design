@@ -4,6 +4,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -149,6 +150,24 @@ export function createS3Storage(config: Config) {
         abortSignal: AbortSignal.timeout(15_000),
       });
     },
+    async *listObjects(prefix: string) {
+      let token: string | undefined;
+      do {
+        const page = await server.send(
+          new ListObjectsV2Command({
+            Bucket: config.S3_BUCKET,
+            Prefix: prefix,
+            ContinuationToken: token,
+          }),
+          { abortSignal: AbortSignal.timeout(30_000) },
+        );
+        for (const { Key, LastModified } of page.Contents ?? []) {
+          if (Key && LastModified)
+            yield { key: Key, lastModified: LastModified };
+        }
+        token = page.NextContinuationToken;
+      } while (token);
+    },
     async readObject(key) {
       return (await get(key)).stream;
     },
@@ -195,6 +214,9 @@ export function createS3Storage(config: Config) {
       browser.destroy();
     },
   } satisfies UploadStorage & {
+    listObjects(
+      prefix: string,
+    ): AsyncIterable<{ key: string; lastModified: Date }>;
     initializeBucket(): Promise<void>;
     close(): void;
   };

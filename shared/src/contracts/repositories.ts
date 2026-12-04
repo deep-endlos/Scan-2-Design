@@ -106,7 +106,10 @@ export interface JobAttempt {
 }
 
 export interface WorkerRepository extends ProjectRepository {
-  claimJob(payload: JobPayload): Promise<JobAttempt | null>;
+  claimJob(
+    payload: JobPayload,
+    expectedAttempt?: number,
+  ): Promise<JobAttempt | null>;
   updateProgress(attempt: JobAttempt, progress: number): Promise<boolean>;
   // Publish result, current pointers, status and job completion in one conditional write boundary.
   publishJob(

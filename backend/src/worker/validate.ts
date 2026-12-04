@@ -7,7 +7,6 @@ import {
   type FloorplanPublication,
   type Job,
   type JobAttempt,
-  type JobPayload,
   type JobResultFor,
   type Publication,
   type ValidateFloorplan,
@@ -19,6 +18,7 @@ import {
   type Job as QueueJob,
   type RedisConnectionClient,
 } from "bullmq";
+import { queueJobGeneration } from "../queues/dispatch.js";
 
 type ValidationPublication = JobResultFor<"validate">;
 
@@ -35,13 +35,12 @@ interface ValidationLog {
 export interface ValidateWorkerDependencies {
   repository: Pick<
     WorkerRepository,
-    "getFloorplanVersion" | "updateProgress" | "publishJob" | "failJob"
-  > & {
-    claimJob(
-      payload: JobPayload,
-      expectedAttempt?: number,
-    ): Promise<JobAttempt | null>;
-  };
+    | "claimJob"
+    | "getFloorplanVersion"
+    | "updateProgress"
+    | "publishJob"
+    | "failJob"
+  >;
   validateFloorplan: ValidateFloorplan;
   log?: (event: ValidationLog) => void;
   now?: () => Date;
@@ -98,16 +97,8 @@ export function createValidateProcessor({
     }
     const payload = parsed.data;
     const { projectId, sourceId, jobId, baseVersion, stage } = payload;
-    const expectedAttempt =
-      queueJobId === undefined
-        ? undefined
-        : Number(queueJobId.slice(queueJobId.lastIndexOf("-") + 1));
-    if (
-      expectedAttempt !== undefined &&
-      (!Number.isSafeInteger(expectedAttempt) ||
-        expectedAttempt <= 0 ||
-        queueJobId !== jobId + "-" + expectedAttempt)
-    ) {
+    const expectedAttempt = queueJobGeneration(payload, queueJobId);
+    if (queueJobId !== undefined && expectedAttempt === undefined) {
       const error: ErrorBody = {
         code: "INVALID_REQUEST",
         message: "Invalid validation queue job identity.",

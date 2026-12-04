@@ -136,14 +136,14 @@ export function createSourceProcessor(
       throw new RangeError(`Invalid worker limit ${name}.`);
   }
 
-  return async (payload: SourcePayload) => {
+  return async (payload: SourcePayload, expectedAttempt?: number) => {
     const scope = {
       jobId: payload.jobId,
       projectId: payload.projectId,
       sourceId: payload.sourceId,
       kind: payload.kind,
     };
-    const attempt = await repository.claimJob(payload);
+    const attempt = await repository.claimJob(payload, expectedAttempt);
     if (!attempt) {
       log?.({ ...scope, event: "stale" });
       return { status: "unclaimed" } as const;

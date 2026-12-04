@@ -2,6 +2,8 @@ import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
+  DEFAULT_MAX_DXF_ENTITIES,
+  DEFAULT_MAX_PDF_PAGES,
   DEFAULT_MAX_UPLOAD_BYTES,
   DEFAULT_QUEUE_PREFIX,
 } from "@scan-design/shared";
@@ -42,6 +44,8 @@ const configSchema = z.object({
   MAX_UPLOAD_BYTES: positiveInt
     .max(50 * 1024 * 1024)
     .default(DEFAULT_MAX_UPLOAD_BYTES),
+  MAX_DXF_ENTITIES: positiveInt.default(DEFAULT_MAX_DXF_ENTITIES),
+  MAX_PDF_PAGES: positiveInt.default(DEFAULT_MAX_PDF_PAGES),
   PRESIGN_TTL_SECONDS: positiveInt.max(600).default(120),
   UPLOAD_RATE_LIMIT_PER_MINUTE: positiveInt.default(30),
 });

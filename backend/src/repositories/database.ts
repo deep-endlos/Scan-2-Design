@@ -48,7 +48,12 @@ interface IndexFields {
   createdAt?: string;
   active?: boolean;
 }
-type Lookup = IndexFields & { _id?: string };
+type Lookup = IndexFields & {
+  _id?: string;
+  sourceId?: string;
+  status?: Job["status"];
+  "document.levels.underlay.assetKey"?: string;
+};
 interface Row extends IndexFields {
   _id: string;
   revision?: number;
@@ -74,6 +79,7 @@ export interface DataSession {
     options?: ListOptions,
   ): Promise<Collections[K][]>;
   count(collection: Collection, filter: Lookup): Promise<number>;
+  removeSource(scope: { _id: string; projectId: string }): Promise<void>;
   put<K extends Collection>(
     collection: K,
     id: string,
@@ -83,6 +89,7 @@ export interface DataSession {
 }
 
 export interface Database extends DataSession {
+  expiredUploads(before: string, staging: string): Promise<SourceRecord[]>;
   transaction<T>(
     projectId: string,
     work: (session: DataSession) => Promise<T>,
@@ -304,7 +311,10 @@ export async function createMongoDatabase(
   };
   const indexes = {
     projects: [[{ createdAt: -1, _id: -1 }, false]],
-    sources: [[{ projectId: 1 }, false]],
+    sources: [
+      [{ projectId: 1 }, false],
+      [{ expiresAt: 1, _id: 1 }, false],
+    ],
     floorplan_versions: [[{ projectId: 1, version: -1 }, true]],
     jobs: [
       [{ active: 1, _id: 1 }, false],
@@ -359,6 +369,9 @@ export async function createMongoDatabase(
           .session(clientSession)
           .exec();
       },
+      async removeSource(scope) {
+        await models.sources.deleteOne(scope).session(clientSession).exec();
+      },
       async put(collection, id, fields, value) {
         await models[collection]
           .replaceOne(
@@ -381,6 +394,19 @@ export async function createMongoDatabase(
 
   return {
     ...session(null),
+    async expiredUploads(before, staging) {
+      const rows = await models.sources
+        .find({
+          expiresAt: { $lte: before },
+          storageKey: { $exists: false },
+          uploadKey: { $regex: new RegExp("^" + staging) },
+        })
+        .sort({ expiresAt: 1, _id: 1 })
+        .limit(100)
+        .lean()
+        .exec();
+      return rows.map((row) => readRow("sources", row));
+    },
     transaction(projectId, work) {
       return connection.transaction(async (clientSession) => {
         // Increment a lock field before reading dependent documents. The project

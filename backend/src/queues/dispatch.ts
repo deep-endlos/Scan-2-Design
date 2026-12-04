@@ -9,6 +9,20 @@ export function queueJobId(payload: JobPayload, generation: number) {
   return payload.jobId + "-" + generation;
 }
 
+export function queueJobGeneration(
+  payload: JobPayload,
+  id: string | undefined,
+) {
+  if (!id) return undefined;
+  const generation = Number(id.slice(id.lastIndexOf("-") + 1));
+  if (
+    Number.isSafeInteger(generation) &&
+    generation > 0 &&
+    id === queueJobId(payload, generation)
+  )
+    return generation;
+}
+
 export function createJobQueues(connection: Redis, prefix: string) {
   const queues = new Map<string, Queue<JobPayload>>();
   for (const kind of Object.keys(JOB_QUEUE_NAMES) as JobKind[]) {

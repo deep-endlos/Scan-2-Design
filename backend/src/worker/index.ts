@@ -1,5 +1,6 @@
 import { Worker, UnrecoverableError, type RedisConnectionClient } from "bullmq";
 import { getJobQueue, jobPayloadSchema } from "@scan-design/shared";
+import { queueJobGeneration } from "../queues/dispatch.js";
 import {
   createSourceProcessor,
   type SourceWorkerDependencies,
@@ -43,7 +44,10 @@ export function startSourceWorker({
           getJobQueue(parsed.data.kind).name !== name
         )
           throw new UnrecoverableError("INVALID_REQUEST");
-        const outcome = await processSource(parsed.data);
+        const generation = queueJobGeneration(parsed.data, job.id);
+        if (generation === undefined)
+          throw new UnrecoverableError("INVALID_REQUEST");
+        const outcome = await processSource(parsed.data, generation);
         if (outcome.status === "failed")
           throw new UnrecoverableError(outcome.error.code);
         return outcome;
