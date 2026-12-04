@@ -1,0 +1,20 @@
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: ".",
+  testMatch: "product.spec.ts",
+  outputDir: "../test-results/product",
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
+  workers: 1,
+  use: {
+    baseURL: process.env.SD_PRODUCT_URL ?? "http://127.0.0.1:5173",
+    browserName: "chromium",
+    channel: "chrome",
+    viewport: { width: 1440, height: 950 },
+    trace: "retain-on-failure",
+    launchOptions: {
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    },
+  },
+});

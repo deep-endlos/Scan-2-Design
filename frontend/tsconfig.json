@@ -1,0 +1,5 @@
+{
+  "extends": "./src/editor2d/tsconfig.editor.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "e2e/**/*.ts"],
+  "exclude": ["src/editor2d/stories", "src/viewer3d/test"]
+}

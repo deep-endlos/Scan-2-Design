@@ -7,10 +7,15 @@
     "node": "^22.13.0 || >=24.0.0"
   },
   "scripts": {
-    "typecheck": "tsc -p src/editor2d/tsconfig.editor.json --noEmit && tsc -p src/viewer3d/test/tsconfig.json --noEmit",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit && tsc -p src/editor2d/tsconfig.editor.json --noEmit && tsc -p src/viewer3d/test/tsconfig.json --noEmit",
+    "lint": "node ../shared/node_modules/eslint/bin/eslint.js --config ../shared/eslint.config.js \"src/**/*.{ts,tsx,mts}\" \"e2e/**/*.{ts,mjs}\" vite.config.ts",
     "test": "cd src/editor2d && vitest run --config vitest.editor.config.mts",
     "test:editor": "cd src/editor2d && playwright test --config playwright.editor.config.mts --workers=1",
     "test:viewer": "playwright test --config src/viewer3d/test/playwright.config.ts",
+    "test:product": "node e2e/live.mjs",
     "build:editor": "cd src/editor2d && vite build --config stories/vite.config.mts --outDir ../../../node_modules/.cache/editor-story-build",
     "build:viewer": "node src/viewer3d/test/bundle-size.mjs"
   },
