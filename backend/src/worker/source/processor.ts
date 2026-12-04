@@ -1,0 +1,301 @@
+import { createHash } from "node:crypto";
+import {
+  DEFAULT_MAX_DXF_ENTITIES,
+  DEFAULT_MAX_PDF_PAGES,
+  DEFAULT_MAX_UPLOAD_BYTES,
+  parseFloorplanDocument,
+  type DetectRooms,
+  type ErrorBody,
+  type JobAttempt,
+  type SourceObjectStorage,
+  type SuggestStructural,
+  type WorkerRepository,
+  type WorkerResult,
+} from "@scan-design/shared";
+import { SourceProcessingError, sourceError } from "./error.js";
+import { runSourceTask, type SourceTaskLimits } from "./isolation.js";
+import type { SourcePayload } from "./task.js";
+
+export interface SourceWorkerLimits extends SourceTaskLimits {
+  maxUploadBytes: number;
+  maxDxfEntities: number;
+  maxPdfPages: number;
+}
+
+export const DEFAULT_SOURCE_WORKER_LIMITS: Readonly<SourceWorkerLimits> = {
+  maxUploadBytes: DEFAULT_MAX_UPLOAD_BYTES,
+  maxDxfEntities: DEFAULT_MAX_DXF_ENTITIES,
+  maxPdfPages: DEFAULT_MAX_PDF_PAGES,
+  timeoutMs: 30_000,
+  heapMb: 384,
+};
+
+export interface SourceLog {
+  event: "started" | "progress" | "published" | "stale" | "failed";
+  jobId: string;
+  projectId: string;
+  sourceId: string;
+  kind: SourcePayload["kind"];
+  attempt?: number;
+  progress?: number;
+  code?: ErrorBody["code"];
+}
+
+export interface SourceWorkerDependencies {
+  repository: WorkerRepository;
+  storage: SourceObjectStorage;
+  detectRooms: DetectRooms;
+  suggestStructural: SuggestStructural;
+  limits?: Partial<SourceWorkerLimits>;
+  log?: (event: SourceLog) => void;
+}
+
+const RETRYABLE = new Set<ErrorBody["code"]>([
+  "JOB_FAILED",
+  "JOB_TIMEOUT",
+  "STORAGE_UNAVAILABLE",
+]);
+
+async function readSource(
+  storage: SourceObjectStorage,
+  key: string,
+  size: number,
+  limits: SourceWorkerLimits,
+) {
+  if (size > limits.maxUploadBytes)
+    throw new SourceProcessingError(
+      "FILE_TOO_LARGE",
+      "The verified upload exceeds the worker input limit.",
+    );
+
+  const timeout = new SourceProcessingError(
+    "JOB_TIMEOUT",
+    "Reading the source timed out.",
+  );
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let expired = false;
+  const read = async () => {
+    const stream = await storage.readObject(key);
+    if (expired) {
+      void stream.cancel().catch(() => {});
+      throw timeout;
+    }
+    reader = stream.getReader();
+    const data = new Uint8Array(size);
+    let offset = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (expired) throw timeout;
+      if (done) break;
+      if (offset + value.length > size)
+        throw new SourceProcessingError(
+          "UPLOAD_SIZE_MISMATCH",
+          "Stored source is larger than its verified size.",
+        );
+      data.set(value, offset);
+      offset += value.length;
+    }
+    if (offset !== size)
+      throw new SourceProcessingError(
+        "UPLOAD_SIZE_MISMATCH",
+        "Stored source size does not match its verified size.",
+      );
+    return data;
+  };
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(timeout);
+        }, limits.timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    if (reader) void reader.cancel().catch(() => {});
+    if (error instanceof SourceProcessingError) throw error;
+    throw new SourceProcessingError(
+      "STORAGE_UNAVAILABLE",
+      "Could not read the verified source.",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function createSourceProcessor(
+  deps: SourceWorkerDependencies,
+  execute = runSourceTask,
+) {
+  const { repository, storage, log } = deps;
+  const limits = { ...DEFAULT_SOURCE_WORKER_LIMITS, ...deps.limits };
+  for (const [name, value] of Object.entries(limits)) {
+    if (!Number.isSafeInteger(value) || value <= 0)
+      throw new RangeError(`Invalid worker limit ${name}.`);
+  }
+
+  return async (payload: SourcePayload) => {
+    const scope = {
+      jobId: payload.jobId,
+      projectId: payload.projectId,
+      sourceId: payload.sourceId,
+      kind: payload.kind,
+    };
+    const attempt = await repository.claimJob(payload);
+    if (!attempt) {
+      log?.({ ...scope, event: "stale" });
+      return { status: "unclaimed" } as const;
+    }
+    const fields = { ...scope, attempt: attempt.attempt };
+
+    async function progress(attempt: JobAttempt, progress: number) {
+      if (!(await repository.updateProgress(attempt, progress)))
+        throw new SourceProcessingError(
+          "STALE_JOB",
+          "This source-processing attempt is no longer current.",
+        );
+      log?.({ ...fields, event: "progress", progress });
+    }
+
+    log?.({ ...fields, event: "started" });
+    let publication: WorkerResult;
+    try {
+      await progress(attempt, 0);
+      const source = await repository.getSource(payload);
+      if (
+        !source ||
+        source.summary.projectId !== payload.projectId ||
+        source.summary.id !== payload.sourceId
+      )
+        throw new SourceProcessingError(
+          "SOURCE_NOT_FOUND",
+          "The source does not belong to this project.",
+        );
+      if (!source.verified)
+        throw new SourceProcessingError(
+          "SOURCE_NOT_READY",
+          "The source has no verified immutable object.",
+        );
+      const key = source.verified.storageKey;
+      const bytes = await readSource(
+        storage,
+        key,
+        source.summary.sizeBytes,
+        limits,
+      );
+      if (
+        createHash("sha256").update(bytes).digest("hex") !==
+        source.verified.sha256.toLowerCase()
+      )
+        throw new SourceProcessingError(
+          "UPLOAD_FAILED",
+          "Stored source does not match the verified upload digest.",
+        );
+      await progress(attempt, 15);
+      const result = await execute(
+        {
+          payload,
+          sourceKind: source.summary.kind,
+          bytes,
+          maxDxfEntities: limits.maxDxfEntities,
+          maxPdfPages: limits.maxPdfPages,
+        },
+        limits,
+      );
+      await progress(attempt, 80);
+      switch (result.kind) {
+        case "image-inspect":
+          publication = {
+            kind: result.kind,
+            raster: {
+              rasterKey: key,
+              widthPx: result.widthPx,
+              heightPx: result.heightPx,
+            },
+          };
+          break;
+        case "pdf-rasterize": {
+          const identity = createHash("sha256")
+            .update(
+              JSON.stringify([
+                payload.jobId,
+                attempt.attempt,
+                result.pageNumber,
+              ]),
+            )
+            .digest("hex");
+          const rasterKey = `${key}/derived/${identity}.png`;
+          try {
+            await storage.writeDerivedObject({
+              key: rasterKey,
+              contentType: "image/png",
+              bytes: result.png,
+            });
+          } catch {
+            throw new SourceProcessingError(
+              "STORAGE_UNAVAILABLE",
+              "Could not store the rendered PDF page.",
+            );
+          }
+          publication = {
+            kind: result.kind,
+            pdf: result.pdf,
+            raster: {
+              rasterKey,
+              widthPx: result.widthPx,
+              heightPx: result.heightPx,
+              derivedFromPdfPage: result.pageNumber,
+            },
+          };
+          break;
+        }
+        case "dxf-normalize": {
+          const { document, structuralHints, normalizationReport } =
+            result.normalized;
+          for (const level of document.levels) {
+            level.rooms = deps.detectRooms(level);
+            level.structural = deps.suggestStructural(level, structuralHints);
+          }
+          const parsed = parseFloorplanDocument(document);
+          if (!parsed.success)
+            throw new SourceProcessingError(
+              parsed.error.code,
+              "Derived normalization geometry failed the floorplan contract.",
+            );
+          publication = {
+            kind: result.kind,
+            floorplan: { document: parsed.data, createdBy: "system" },
+            normalizationReport,
+          };
+          break;
+        }
+        default:
+          publication = result;
+      }
+      await progress(attempt, 95);
+    } catch (failure) {
+      const error = sourceError(failure);
+      const saved = await repository.failJob(
+        attempt,
+        error,
+        RETRYABLE.has(error.code),
+      );
+      if (saved.outcome === "stale" || error.code === "STALE_JOB") {
+        log?.({ ...fields, event: "stale", code: "STALE_JOB" });
+        return { status: "stale" } as const;
+      }
+      log?.({ ...fields, event: "failed", code: error.code });
+      return { status: "failed", error } as const;
+    }
+    // Claim/progress checks save work. This conditional transaction is the publication guard.
+    const saved = await repository.publishJob(attempt, publication);
+    if (saved.outcome === "stale") {
+      log?.({ ...fields, event: "stale", code: "STALE_JOB" });
+      return { status: "stale" } as const;
+    }
+    log?.({ ...fields, event: "published", progress: 100 });
+    return { status: saved.outcome, job: saved.value } as const;
+  };
+}

@@ -1,0 +1,236 @@
+{
+  "request": {
+    "units": "mm",
+    "layerMap": {
+      "A-WALL": "wall"
+    },
+    "options": {
+      "wallMode": "centerline"
+    }
+  },
+  "output": {
+    "document": {
+      "schemaVersion": 1,
+      "units": "mm",
+      "levels": [
+        {
+          "id": "level_fb5f212b013ec51dcd959c03",
+          "name": "Ground Floor",
+          "index": 0,
+          "elevationMm": 0,
+          "ceilingHeightMm": null,
+          "nodes": [
+            {
+              "x": 0,
+              "y": 0,
+              "id": "node_f0ac2439ba7c8e680d7fd3df"
+            },
+            {
+              "x": 4600,
+              "y": 0,
+              "id": "node_de0a416fb7235719c7b0ede7"
+            },
+            {
+              "x": 4600,
+              "y": 2600,
+              "id": "node_9846a5f24dbb664d51575cf5"
+            },
+            {
+              "x": 0,
+              "y": 2600,
+              "id": "node_a883bbbdc0eb7221bbde06d4"
+            },
+            {
+              "x": 4600,
+              "y": 4200,
+              "id": "node_9edbe1ca0af2c8508f3d11c9"
+            },
+            {
+              "x": 4600,
+              "y": 6500,
+              "id": "node_046adee3e411f7788c5109dd"
+            },
+            {
+              "x": 0,
+              "y": 6500,
+              "id": "node_b62ef1529139b7debfa9cd04"
+            },
+            {
+              "x": 8000,
+              "y": 0,
+              "id": "node_f1f465f65c4dfc0525811e72"
+            },
+            {
+              "x": 8000,
+              "y": 4200,
+              "id": "node_3b554106a55d0f7ddd4f7578"
+            },
+            {
+              "x": 8000,
+              "y": 6500,
+              "id": "node_852274928a277af33d30c0ad"
+            }
+          ],
+          "walls": [
+            {
+              "id": "wall_4206134ccb2787f623c61f74",
+              "startNodeId": "node_f0ac2439ba7c8e680d7fd3df",
+              "endNodeId": "node_de0a416fb7235719c7b0ede7",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "101"
+              }
+            },
+            {
+              "id": "wall_42db38c9bcac41e8ecb60d68",
+              "startNodeId": "node_de0a416fb7235719c7b0ede7",
+              "endNodeId": "node_9846a5f24dbb664d51575cf5",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "102"
+              }
+            },
+            {
+              "id": "wall_6ab9ab7d33bc8e5f9ca3b1d5",
+              "startNodeId": "node_a883bbbdc0eb7221bbde06d4",
+              "endNodeId": "node_9846a5f24dbb664d51575cf5",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "103"
+              }
+            },
+            {
+              "id": "wall_9abfc2632cb4192c5410d9cc",
+              "startNodeId": "node_f0ac2439ba7c8e680d7fd3df",
+              "endNodeId": "node_a883bbbdc0eb7221bbde06d4",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "104"
+              }
+            },
+            {
+              "id": "wall_ae8c4c939c6d0f277d1c1856",
+              "startNodeId": "node_9846a5f24dbb664d51575cf5",
+              "endNodeId": "node_9edbe1ca0af2c8508f3d11c9",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "105"
+              }
+            },
+            {
+              "id": "wall_5ab24c48dd8ebb42d7218eb5",
+              "startNodeId": "node_9edbe1ca0af2c8508f3d11c9",
+              "endNodeId": "node_046adee3e411f7788c5109dd",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "106"
+              }
+            },
+            {
+              "id": "wall_e6a090299892eb6c77bf7b9c",
+              "startNodeId": "node_b62ef1529139b7debfa9cd04",
+              "endNodeId": "node_046adee3e411f7788c5109dd",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "107"
+              }
+            },
+            {
+              "id": "wall_eedf1d454e6464232ad3b9e5",
+              "startNodeId": "node_a883bbbdc0eb7221bbde06d4",
+              "endNodeId": "node_b62ef1529139b7debfa9cd04",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "108"
+              }
+            },
+            {
+              "id": "wall_d2e2916443143394a13b40c2",
+              "startNodeId": "node_de0a416fb7235719c7b0ede7",
+              "endNodeId": "node_f1f465f65c4dfc0525811e72",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "109"
+              }
+            },
+            {
+              "id": "wall_b89a1ccc2be6faf3a5f2d6c5",
+              "startNodeId": "node_f1f465f65c4dfc0525811e72",
+              "endNodeId": "node_3b554106a55d0f7ddd4f7578",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "10A"
+              }
+            },
+            {
+              "id": "wall_1fd88ec4de8448562fb4f7f3",
+              "startNodeId": "node_9edbe1ca0af2c8508f3d11c9",
+              "endNodeId": "node_3b554106a55d0f7ddd4f7578",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "10B"
+              }
+            },
+            {
+              "id": "wall_a8621047212a4458e12296b9",
+              "startNodeId": "node_3b554106a55d0f7ddd4f7578",
+              "endNodeId": "node_852274928a277af33d30c0ad",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "10C"
+              }
+            },
+            {
+              "id": "wall_73ccc764f953bb715d13e649",
+              "startNodeId": "node_046adee3e411f7788c5109dd",
+              "endNodeId": "node_852274928a277af33d30c0ad",
+              "thicknessMm": 150,
+              "loadBearing": null,
+              "source": {
+                "kind": "dxf",
+                "ref": "10D"
+              }
+            }
+          ],
+          "openings": [],
+          "rooms": [],
+          "structural": []
+        }
+      ]
+    },
+    "normalizationReport": {
+      "counts": {
+        "walls": 13,
+        "openings": 0,
+        "structuralHints": 0
+      },
+      "warnings": [],
+      "droppedEntities": 0
+    },
+    "structuralHints": []
+  }
+}
