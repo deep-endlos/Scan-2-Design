@@ -2,7 +2,6 @@ from pathlib import Path
 from typing import Protocol
 
 from ..contracts.wire import IngestedDrawing, Request
-from ..diagnostics import EngineError
 
 
 class CadReader(Protocol):
@@ -10,5 +9,7 @@ class CadReader(Protocol):
 
 
 def read_dxf(input_path: Path, request: Request) -> IngestedDrawing:
-    """Agent 10 plugs in the ezdxf reader, preserving this callable."""
-    raise EngineError("NOT_IMPLEMENTED")
+    """Return bounded neutral records from the verified ASCII artifact."""
+    from .reader import read_dxf as read_verified_dxf
+
+    return read_verified_dxf(input_path, request)
