@@ -17,15 +17,23 @@
     "test:viewer": "playwright test --config src/viewer3d/test/playwright.config.ts",
     "test:product": "node e2e/live.mjs",
     "build:editor": "cd src/editor2d && vite build --config stories/vite.config.mts --outDir ../../../node_modules/.cache/editor-story-build",
-    "build:viewer": "node src/viewer3d/test/bundle-size.mjs"
+    "build:viewer": "node src/viewer3d/test/bundle-size.mjs",
+    "build:cad-source": "vite build --config src/cad-source/test/vite.config.mts",
+    "audit:cad-source": "node src/cad-source/test/audit-bundle.mjs",
+    "test:cad-source": "npm run build:cad-source && npm run audit:cad-source && node src/cad-source/test/run-browser-tests.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "9.38.1",
+    "@mlightcad/cad-simple-viewer": "1.8.2",
+    "@mlightcad/data-model": "1.16.11",
+    "@mlightcad/mtext-renderer": "0.13.10",
+    "@mlightcad/three-renderer": "1.8.2",
     "@scan-design/shared": "file:../shared",
     "konva": "10.12.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-konva": "19.3.2"
+    "react-konva": "19.3.2",
+    "three": "0.186.1"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

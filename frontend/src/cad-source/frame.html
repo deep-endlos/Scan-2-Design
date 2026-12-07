@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="data:," />
+    <title>CAD drawing viewport</title>
+    <style>
+      html,
+      body,
+      #drawing {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+      #drawing {
+        position: relative;
+        touch-action: none;
+      }
+      canvas {
+        display: block;
+      }
+      canvas:focus-visible {
+        outline: 2px solid #4da3ff;
+        outline-offset: -3px;
+      }
+    </style>
+    <script type="module" src="./frame.ts"></script>
+  </head>
+  <body>
+    <div id="drawing"></div>
+  </body>
+</html>
