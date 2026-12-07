@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import {
   DEFAULT_MAX_DXF_ENTITIES,
   DEFAULT_MAX_PDF_PAGES,
@@ -6,7 +7,7 @@ import {
   parseFloorplanDocument,
   type DetectRooms,
   type ErrorBody,
-  type JobAttempt,
+  type JobPayload,
   type SourceObjectStorage,
   type SuggestStructural,
   type WorkerRepository,
@@ -14,7 +15,9 @@ import {
 } from "@scan-design/shared";
 import { SourceProcessingError, sourceError } from "./error.js";
 import { runSourceTask, type SourceTaskLimits } from "./isolation.js";
-import type { SourcePayload } from "./task.js";
+import { processCad, type CadRuntime } from "./cad.js";
+
+type SourcePayload = Exclude<JobPayload, { kind: "validate" }>;
 
 export interface SourceWorkerLimits extends SourceTaskLimits {
   maxUploadBytes: number;
@@ -31,7 +34,7 @@ export const DEFAULT_SOURCE_WORKER_LIMITS: Readonly<SourceWorkerLimits> = {
 };
 
 export interface SourceLog {
-  event: "started" | "progress" | "published" | "stale" | "failed";
+  event: "started" | "progress" | "published" | "stale" | "failed" | "timing";
   jobId: string;
   projectId: string;
   sourceId: string;
@@ -39,6 +42,8 @@ export interface SourceLog {
   attempt?: number;
   progress?: number;
   code?: ErrorBody["code"];
+  stage?: "read_and_verify" | "inspect" | "extract";
+  elapsedMs?: number;
 }
 
 export interface SourceWorkerDependencies {
@@ -48,6 +53,8 @@ export interface SourceWorkerDependencies {
   suggestStructural: SuggestStructural;
   limits?: Partial<SourceWorkerLimits>;
   log?: (event: SourceLog) => void;
+  cad?: CadRuntime;
+  shutdown?: AbortSignal;
 }
 
 const RETRYABLE = new Set<ErrorBody["code"]>([
@@ -150,19 +157,19 @@ export function createSourceProcessor(
     }
     const fields = { ...scope, attempt: attempt.attempt };
 
-    async function progress(attempt: JobAttempt, progress: number) {
+    const progress = async (progress: number) => {
       if (!(await repository.updateProgress(attempt, progress)))
         throw new SourceProcessingError(
           "STALE_JOB",
           "This source-processing attempt is no longer current.",
         );
       log?.({ ...fields, event: "progress", progress });
-    }
+    };
 
     log?.({ ...fields, event: "started" });
     let publication: WorkerResult;
     try {
-      await progress(attempt, 0);
+      await progress(0);
       const source = await repository.getSource(payload);
       if (
         !source ||
@@ -179,6 +186,7 @@ export function createSourceProcessor(
           "The source has no verified immutable object.",
         );
       const key = source.verified.storageKey;
+      const readStarted = performance.now();
       const bytes = await readSource(
         storage,
         key,
@@ -193,88 +201,142 @@ export function createSourceProcessor(
           "UPLOAD_FAILED",
           "Stored source does not match the verified upload digest.",
         );
-      await progress(attempt, 15);
-      const result = await execute(
-        {
-          payload,
-          sourceKind: source.summary.kind,
-          bytes,
-          maxDxfEntities: limits.maxDxfEntities,
-          maxPdfPages: limits.maxPdfPages,
-        },
-        limits,
-      );
-      await progress(attempt, 80);
-      switch (result.kind) {
-        case "image-inspect":
-          publication = {
-            kind: result.kind,
-            raster: {
-              rasterKey: key,
-              widthPx: result.widthPx,
-              heightPx: result.heightPx,
-            },
-          };
-          break;
-        case "pdf-rasterize": {
-          const identity = createHash("sha256")
-            .update(
-              JSON.stringify([
-                payload.jobId,
-                attempt.attempt,
-                result.pageNumber,
-              ]),
-            )
-            .digest("hex");
-          const rasterKey = `${key}/derived/${identity}.png`;
-          try {
-            await storage.writeDerivedObject({
-              key: rasterKey,
-              contentType: "image/png",
-              bytes: result.png,
+      await progress(15);
+      if (payload.kind === "cad-process") {
+        log?.({
+          ...fields,
+          event: "timing",
+          stage: "read_and_verify",
+          elapsedMs: Math.round(performance.now() - readStarted),
+        });
+        if (!deps.cad || !source.verified.cadArtifact)
+          throw new SourceProcessingError(
+            "SOURCE_NOT_READY",
+            "The CAD V2 worker or verified artifact is unavailable.",
+          );
+        const cancelled = new AbortController();
+        const signal = deps.shutdown
+          ? AbortSignal.any([cancelled.signal, deps.shutdown])
+          : cancelled.signal;
+        let checking = false;
+        const monitor = setInterval(() => {
+          if (checking || signal.aborted) return;
+          checking = true;
+          void Promise.all([
+            repository.getProject(payload),
+            repository.getJob(payload),
+          ])
+            .then(([current, record]) => {
+              if (
+                current?.currentSourceId !== payload.sourceId ||
+                current.currentJobId !== payload.jobId ||
+                record?.job.status !== "running" ||
+                record.job.attempts !== attempt.attempt
+              )
+                cancelled.abort();
+            })
+            .catch(() => cancelled.abort())
+            .finally(() => {
+              checking = false;
             });
-          } catch {
-            throw new SourceProcessingError(
-              "STORAGE_UNAVAILABLE",
-              "Could not store the rendered PDF page.",
-            );
-          }
-          publication = {
-            kind: result.kind,
-            pdf: result.pdf,
-            raster: {
-              rasterKey,
-              widthPx: result.widthPx,
-              heightPx: result.heightPx,
-              derivedFromPdfPage: result.pageNumber,
-            },
-          };
-          break;
+        }, 500);
+        try {
+          publication = await processCad(
+            deps.cad,
+            attempt,
+            { bytes, artifact: source.verified.cadArtifact },
+            signal,
+            progress,
+            undefined,
+            (stage, elapsedMs) =>
+              log?.({ ...fields, event: "timing", stage, elapsedMs }),
+          );
+        } finally {
+          clearInterval(monitor);
         }
-        case "dxf-normalize": {
-          const { document, structuralHints, normalizationReport } =
-            result.normalized;
-          for (const level of document.levels) {
-            level.rooms = deps.detectRooms(level);
-            level.structural = deps.suggestStructural(level, structuralHints);
+      } else {
+        const result = await execute(
+          {
+            payload,
+            sourceKind: source.summary.kind,
+            bytes,
+            maxDxfEntities: limits.maxDxfEntities,
+            maxPdfPages: limits.maxPdfPages,
+          },
+          limits,
+        );
+        await progress(80);
+        switch (result.kind) {
+          case "image-inspect":
+            publication = {
+              kind: result.kind,
+              raster: {
+                rasterKey: key,
+                widthPx: result.widthPx,
+                heightPx: result.heightPx,
+              },
+            };
+            break;
+          case "pdf-rasterize": {
+            const identity = createHash("sha256")
+              .update(
+                JSON.stringify([
+                  payload.jobId,
+                  attempt.attempt,
+                  result.pageNumber,
+                ]),
+              )
+              .digest("hex");
+            const rasterKey = `${key}/derived/${identity}.png`;
+            try {
+              await storage.writeDerivedObject({
+                key: rasterKey,
+                contentType: "image/png",
+                bytes: result.png,
+              });
+            } catch {
+              throw new SourceProcessingError(
+                "STORAGE_UNAVAILABLE",
+                "Could not store the rendered PDF page.",
+              );
+            }
+            publication = {
+              kind: result.kind,
+              pdf: result.pdf,
+              raster: {
+                rasterKey,
+                widthPx: result.widthPx,
+                heightPx: result.heightPx,
+                derivedFromPdfPage: result.pageNumber,
+              },
+            };
+            break;
           }
-          const parsed = parseFloorplanDocument(document);
-          if (!parsed.success)
-            throw new SourceProcessingError(
-              parsed.error.code,
-              "Derived normalization geometry failed the floorplan contract.",
-            );
-          publication = {
-            kind: result.kind,
-            floorplan: { document: parsed.data, createdBy: "system" },
-            normalizationReport,
-          };
-          break;
+          case "dxf-normalize": {
+            const { document, structuralHints, normalizationReport } =
+              result.normalized;
+            for (const level of document.levels) {
+              level.rooms = deps.detectRooms(level);
+              level.structural = deps.suggestStructural(level, structuralHints);
+            }
+            const parsed = parseFloorplanDocument(document);
+            if (!parsed.success)
+              throw new SourceProcessingError(
+                parsed.error.code,
+                "Derived normalization geometry failed the floorplan contract.",
+              );
+            publication = {
+              kind: result.kind,
+              floorplan: { document: parsed.data, createdBy: "system" },
+              normalizationReport,
+            };
+            break;
+          }
+          default:
+            publication = result;
         }
-        default:
-          publication = result;
       }
-      await progress(attempt, 95);
+      await progress(95);
     } catch (failure) {
       const error = sourceError(failure);
       const saved = await repository.failJob(

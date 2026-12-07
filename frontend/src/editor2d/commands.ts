@@ -51,7 +51,13 @@ export type EditorCommand =
       id: string;
       status: StructuralElement["status"];
     }
-  | { type: "structural-size"; id: string; widthMm: number; depthMm: number };
+  | { type: "structural-size"; id: string; widthMm: number; depthMm: number }
+  | {
+      type: "structural-elevation";
+      id: string;
+      bottomMm: number;
+      topMm: number;
+    };
 
 export type CommandResult = { document: FloorplanDocument; error?: string };
 type LevelResult = { level: Level; error?: string; derive?: boolean };
@@ -405,6 +411,36 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
           geometry: { ...item.geometry, widthMm, depthMm },
         };
         return { ...adjusted, elevation: structuralElevation(adjusted) };
+      });
+      return structural.some((item, index) => item !== level.structural[index])
+        ? changed({ ...level, structural })
+        : changed(level);
+    }
+    case "structural-elevation": {
+      const { id, bottomMm, topMm } = command;
+      if (
+        !Number.isFinite(bottomMm) ||
+        !Number.isFinite(topMm) ||
+        topMm <= bottomMm
+      )
+        return invalid(level, "Top elevation must be above bottom elevation.");
+      const structural = level.structural.map((item) => {
+        if (item.id !== id) return item;
+        const geometry =
+          item.kind === "beam" && item.geometry.shape === "segment"
+            ? { ...item.geometry, depthMm: topMm - bottomMm }
+            : item.geometry;
+        if (
+          item.elevation.topMm === topMm &&
+          item.elevation.bottomMm === bottomMm
+        )
+          return item;
+        return {
+          ...item,
+          geometry,
+          elevation: { topMm, bottomMm },
+          status: "suggested" as const,
+        };
       });
       return structural.some((item, index) => item !== level.structural[index])
         ? changed({ ...level, structural })

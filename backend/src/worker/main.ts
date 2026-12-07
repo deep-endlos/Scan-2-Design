@@ -15,6 +15,7 @@ import { createS3Storage } from "../storage/s3.js";
 import { reclaimStorage } from "../storage/reclaim.js";
 import { startSourceWorker } from "./index.js";
 import { startValidationWorker } from "./validate.js";
+import { checkCadRuntime } from "./source/cad.js";
 
 async function run() {
   const config = readConfig();
@@ -53,6 +54,10 @@ async function run() {
     events = await createRedisEvents(redis, config.REDIS_QUEUE_PREFIX);
     const repository = new ScanRepository(database, events);
     const queue = { connection: redis, queuePrefix: config.REDIS_QUEUE_PREFIX };
+    const cad = config.CAD_V2_ENABLED
+      ? { python: config.CAD_PYTHON, scratch: config.CAD_SCRATCH }
+      : undefined;
+    if (cad) await checkCadRuntime(cad);
     workers.push(
       startSourceWorker({
         ...queue,
@@ -61,6 +66,8 @@ async function run() {
           storage,
           detectRooms,
           suggestStructural,
+          shutdown: shutdown.signal,
+          ...(cad ? { cad } : {}),
           limits: {
             maxUploadBytes: config.MAX_UPLOAD_BYTES,
             maxDxfEntities: config.MAX_DXF_ENTITIES,

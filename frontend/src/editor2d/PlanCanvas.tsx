@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Group, Layer, Line, Stage } from "./canvasPrimitives";
 import type { KonvaEventObject } from "konva/lib/Node";
-import type { Level, Point } from "@scan-design/shared";
+import type { CadPlanCamera, Level, Point } from "@scan-design/shared";
 import {
   Grid,
   IssueMarker,
@@ -19,6 +19,8 @@ import {
   selectedColor,
 } from "./PlanDrawing";
 import {
+  cadPlanForCamera,
+  cameraForCadPlan,
   fitPlan,
   flipY,
   screenToPlan,
@@ -40,6 +42,8 @@ export interface PlanCanvasProps {
   draftWall?: { start: Point; end: Point } | null;
   issuePoint?: Point | undefined;
   mode?: "select" | "pan" | "wall";
+  cadCamera?: CadPlanCamera | undefined;
+  onCadCameraChange?: ((camera: CadPlanCamera) => void) | undefined;
 }
 
 export function useViewportWidth() {
@@ -95,6 +99,8 @@ function LevelCanvas({
   draftWall,
   issuePoint,
   mode = "select",
+  cadCamera,
+  onCadCameraChange,
 }: PlanCanvasProps) {
   const { container, width } = useViewportWidth();
   const [camera, setCamera] = useState<Camera>();
@@ -108,7 +114,18 @@ function LevelCanvas({
   const bounds = useMemo(() => levelBounds(level, image), [level, image]);
   const viewport = { width, height };
   const fitted = fitPlan(viewport, bounds);
-  const view = camera ?? fitted;
+  const view = cadCamera
+    ? cameraForCadPlan(cadCamera, viewport)
+    : (camera ?? fitted);
+  const setView = (next: Camera) => {
+    setCamera(next);
+    if (cadCamera && width)
+      onCadCameraChange?.(cadPlanForCamera(next, viewport));
+  };
+  useLayoutEffect(() => {
+    if (cadCamera && width)
+      setCamera(cameraForCadPlan(cadCamera, { width, height }));
+  }, [width, height, cadCamera]);
   useLayoutEffect(() => {
     if (
       camera ||
@@ -118,9 +135,9 @@ function LevelCanvas({
       return;
     setCamera(fitted);
   }, [camera, width, underlayUrl, level.underlay, image, failed, fitted]);
-  const fit = () => setCamera(fitted);
+  const fit = () => setView(fitted);
   const zoom = (factor: number) =>
-    setCamera(zoomAt(view, { x: width / 2, y: height / 2 }, factor));
+    setView(zoomAt(view, { x: width / 2, y: height / 2 }, factor));
   const displayedLevel = useMemo(
     () =>
       alignWallEndpoints(
@@ -208,7 +225,7 @@ function LevelCanvas({
           const step = steps[event.key];
           if (step) {
             event.preventDefault();
-            setCamera({ ...view, x: view.x + step.x, y: view.y + step.y });
+            setView({ ...view, x: view.x + step.x, y: view.y + step.y });
           } else if (["+", "=", "-"].includes(event.key)) {
             event.preventDefault();
             zoom(event.key === "-" ? 0.8 : 1.25);
@@ -232,9 +249,11 @@ function LevelCanvas({
               const factor = Math.exp(
                 -Math.max(-250, Math.min(250, delta)) * 0.002,
               );
-              setCamera((previous) =>
-                zoomAt(previous ?? fitted, pointer, factor),
-              );
+              if (cadCamera) setView(zoomAt(view, pointer, factor));
+              else
+                setCamera((previous) =>
+                  zoomAt(previous ?? fitted, pointer, factor),
+                );
             }}
             onPointerDown={(event) => {
               suppressClick.current = false;
@@ -255,7 +274,7 @@ function LevelCanvas({
                 const dx = point.x - active.anchor.x;
                 const dy = point.y - active.anchor.y;
                 if (dx || dy) active.moved = true;
-                setCamera({
+                setView({
                   ...active.camera,
                   x: active.camera.x + dx,
                   y: active.camera.y + dy,

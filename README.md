@@ -64,4 +64,15 @@ The Compose smoke allocates its own project, credentials, loopback port, MongoDB
 
 ## Current limits
 
-The checked-in DXF baseline is synthetic. Complex plans can require manual repair of wall topology and openings. CAD annotations, semantic CAD room labels, drawing separation and DWG are deferred. PNG, JPEG and PDF use scale calibration and manual tracing. [Processing architecture](docs/CAD_PROCESSING.md) · [CAD improvement backlog](CAD_IMPROVEMENT_BACKLOG.md) · [Integration evidence](FINAL_INTEGRATION_REPORT.md)
+The checked-in Phase 3A DXF baseline is synthetic. Complex plans can require manual repair of wall topology and openings. CAD annotations, semantic CAD room labels and drawing separation are evaluated in the opt-in CAD V2 path. PNG, JPEG and PDF use scale calibration and manual tracing. [Processing architecture](docs/CAD_PROCESSING.md) · [CAD improvement backlog](CAD_IMPROVEMENT_BACKLOG.md) · [Integration evidence](FINAL_INTEGRATION_REPORT.md)
+
+## CAD V2 local acceptance
+
+The Compose stack defaults to the Phase 3A compatibility path. For an isolated native DXF trial, copy `.env.compose.example` to `.env`, fill the four blank credential values with unique values, and set `CAD_V2_ENABLED=true`. The worker image installs Python 3.12, ezdxf and Shapely from the locked artifacts. Use Docker Compose with Linux containers, Node 24 and npm for the verification commands.
+
+```powershell
+docker compose -p sd-cad-local up -d --build --wait
+Invoke-WebRequest http://127.0.0.1:8080/health/ready
+```
+
+Open [Scan To Design](http://127.0.0.1:8080/scan-design). Keep the gateway on trusted loopback. Use a unique Compose project and an available `WEB_PORT` when another local stack is running. Production DWG revisions remain disabled. See the [integration report](CAD_INTEGRATION_REPORT.md), [acceptance and manual checklist](CAD_ACCEPTANCE_REPORT.md), and [release gates](CAD_RELEASE_GATES.md).

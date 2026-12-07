@@ -56,18 +56,20 @@ const context = z.strictObject({
   artifact: cadArtifactIdentitySchema,
 });
 
+export const cadExtractionOverridesSchema = z.strictObject({
+  unit: dxfUnitsSchema.optional(),
+  wallMode: wallMode.optional(),
+  regionWcs: region.optional(),
+  layerRoles: layerMapSchema.optional(),
+});
+
 export const cadEngineRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({ ...protocol, operation: z.literal("inspect"), context }),
   z.strictObject({
     ...protocol,
     operation: z.literal("extract"),
     context,
-    overrides: z.strictObject({
-      unit: dxfUnitsSchema.optional(),
-      wallMode: wallMode.optional(),
-      regionWcs: region.optional(),
-      layerRoles: layerMapSchema.optional(),
-    }),
+    overrides: cadExtractionOverridesSchema,
   }),
 ]);
 
@@ -80,7 +82,7 @@ const measurement = z
     ({ unit, mmPerDrawingUnit }) => mmPerDrawingUnit === CAD_MM_PER_UNIT[unit],
   );
 const evidence = z.enum(["header", "dimension", "geometry", "user"]);
-const reviewCode = z.enum([
+export const cadReviewCodeSchema = z.enum([
   "AMBIGUOUS_UNITS",
   "AMBIGUOUS_REGION",
   "AMBIGUOUS_WALL_MODE",
@@ -92,7 +94,7 @@ const reviewCode = z.enum([
 ]);
 const diagnostic = z.strictObject({
   code: z.union([
-    reviewCode,
+    cadReviewCodeSchema,
     z.enum([
       "UNSUPPORTED_ENTITY",
       "UNSUPPORTED_COORDINATES",
@@ -107,7 +109,7 @@ const diagnostic = z.strictObject({
   count: z.int().positive(),
   examples: z.array(cadEntityRefSchema).max(20),
 });
-const inspection = z.strictObject({
+export const cadInspectionSchema = z.strictObject({
   modelBoundsWcs: bounds2dSchema.nullable(),
   suggestedUnits: z
     .array(
@@ -148,7 +150,7 @@ export const cadEngineResponseSchema = z.union([
     ...resultFields,
     status: z.literal("ok"),
     operation: z.literal("inspect"),
-    inspection,
+    inspection: cadInspectionSchema,
   }),
   z
     .strictObject({
@@ -172,8 +174,8 @@ export const cadEngineResponseSchema = z.union([
     ...resultFields,
     status: z.literal("review_required"),
     operation,
-    inspection,
-    reasons: z.array(reviewCode).min(1).max(8),
+    inspection: cadInspectionSchema,
+    reasons: z.array(cadReviewCodeSchema).min(1).max(8),
   }),
   z.strictObject({
     ...protocol,
@@ -211,6 +213,9 @@ export type CadArtifactAccess = z.infer<typeof cadArtifactAccessSchema>;
 export type CadEngineRequest = z.infer<typeof cadEngineRequestSchema>;
 export type CadEngineResponse = z.infer<typeof cadEngineResponseSchema>;
 export type CadRegistration = z.infer<typeof cadRegistrationSchema>;
+export type CadExtractionOverrides = z.infer<
+  typeof cadExtractionOverridesSchema
+>;
 
 export type CadDwgFailureCode =
   | "DWG_PROVIDER_UNAVAILABLE"

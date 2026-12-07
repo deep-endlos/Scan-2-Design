@@ -1,1 +1,2 @@
 * text=auto
+scripts/cad-qualify-worker.sh text eol=lf

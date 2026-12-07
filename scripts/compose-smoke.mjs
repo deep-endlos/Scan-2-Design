@@ -6,8 +6,14 @@ import { access, mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCadFaults } from "./cad-live-faults.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const transientOnly = process.argv.includes("--cad-transient");
+const faultsOnly = transientOnly || process.argv.includes("--cad-faults");
+const qualificationOnly = process.argv.includes("--cad-dwg-controls");
+const browserOnly = qualificationOnly || process.argv.includes("--cad-browser");
+const cad = faultsOnly || browserOnly || process.argv.includes("--cad");
 const frontend = join(root, "frontend");
 const playwright = join(
   frontend,
@@ -43,6 +49,7 @@ const browserEnvironment = {
   ...process.env,
   SD_PRODUCT_URL: origin,
   SD_COMPOSE_CHECKPOINT: join(output, "checkpoint.json"),
+  ...(cad ? { SD_CAD_ACCEPTANCE: "1" } : {}),
 };
 const composeEnvironment = {
   ...process.env,
@@ -62,6 +69,7 @@ const composeEnvironment = {
   MAX_PDF_PAGES: "20",
   PRESIGN_TTL_SECONDS: "25",
   UPLOAD_RATE_LIMIT_PER_MINUTE: "100",
+  CAD_V2_ENABLED: String(cad),
 };
 
 async function run(file, args, { cwd, env, capture = false } = {}) {
@@ -98,12 +106,21 @@ const compose = (args, capture) =>
 const browser = (tag, phase) =>
   run(
     process.execPath,
-    [playwright, "test", "--config", "e2e/playwright.config.ts", "--grep", tag],
+    [
+      playwright,
+      "test",
+      "--config",
+      "e2e/playwright.config.ts",
+      "--grep",
+      tag,
+      "--reporter=list,json",
+    ],
     {
       cwd: frontend,
       env: {
         ...browserEnvironment,
         SD_PRODUCT_OUTPUT_DIR: join(output, phase),
+        PLAYWRIGHT_JSON_OUTPUT_FILE: join(output, phase + ".json"),
       },
     },
   );
@@ -182,24 +199,61 @@ try {
   await compose(["up", "-d", "--build", "--wait", "--wait-timeout", "150"]);
   const before = await checkStack();
   await writeFile(join(output, "before.json"), JSON.stringify(before, null, 2));
-  await browser("@compose-(path|seed)", "before-restart");
-  assert.equal(await redis("SET", `${project}:restart`, project), "OK");
+  if (!faultsOnly)
+    await browser(
+      qualificationOnly
+        ? "@dwg-generated"
+        : cad
+          ? "@cad"
+          : "@compose-(path|seed)",
+      "before-restart",
+    );
+  if (cad) {
+    if (!faultsOnly && !browserOnly) {
+      const results = await run(
+        process.execPath,
+        [join(root, "scripts/cad-live-benchmark.mjs"), origin],
+        { cwd: root, capture: true },
+      );
+      await writeFile(join(output, "api-benchmark.json"), results + "\n");
+      const peak = await compose(
+        ["exec", "-T", "worker", "cat", "/sys/fs/cgroup/memory.peak"],
+        true,
+      );
+      await writeFile(join(output, "worker-memory-peak.txt"), peak + "\n");
+    }
+    if (!browserOnly) {
+      const faultChecks = await runCadFaults(origin, compose, transientOnly);
+      await writeFile(
+        join(output, "fault-checks.json"),
+        JSON.stringify(faultChecks, null, 2) + "\n",
+      );
+    }
+  } else {
+    assert.equal(await redis("SET", `${project}:restart`, project), "OK");
 
-  await compose(["stop"]);
-  const shutdown = await compose(["logs", "--no-color", "api", "worker"], true);
-  assert.match(shutdown, /"event":"api\.stopped"/);
-  assert.match(shutdown, /"event":"worker\.stopped"/);
-  await compose(["up", "-d", "--wait", "--wait-timeout", "150"]);
-  const after = await checkStack();
-  await writeFile(join(output, "after.json"), JSON.stringify(after, null, 2));
-  assert.equal(await redis("GET", `${project}:restart`), project);
-  await browser("@compose-resume", "after-restart");
-  console.log(
-    "Restart preserved Redis data, the validated MongoDB version, and the RustFS source bytes.",
-  );
+    await compose(["stop"]);
+    const shutdown = await compose(
+      ["logs", "--no-color", "api", "worker"],
+      true,
+    );
+    assert.match(shutdown, /"event":"api\.stopped"/);
+    assert.match(shutdown, /"event":"worker\.stopped"/);
+    await compose(["up", "-d", "--wait", "--wait-timeout", "150"]);
+    const after = await checkStack();
+    await writeFile(join(output, "after.json"), JSON.stringify(after, null, 2));
+    assert.equal(await redis("GET", `${project}:restart`), project);
+    await browser("@compose-resume", "after-restart");
+    console.log(
+      "Restart preserved Redis data, the validated MongoDB version, and the RustFS source bytes.",
+    );
+  }
 } finally {
   try {
-    const logs = await compose(["logs", "--no-color", "--tail", "200"], true);
+    const logs = await compose(
+      ["logs", "--no-color", "--tail", cad ? "500" : "200"],
+      true,
+    );
     await writeFile(join(output, "compose.log"), logs + "\n");
   } finally {
     await compose(["down"]);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cadRegistrationSchema } from "./cad-engine.js";
 import { floorplanDocumentSchema, idSchema } from "./floorplan.js";
 import { jobSchema } from "./jobs.js";
 import { sourceSummarySchema } from "./source.js";
@@ -56,6 +57,12 @@ export const floorplanVersionMetadataSchema = z.strictObject({
 export const floorplanVersionSchema = floorplanVersionMetadataSchema
   .extend({
     document: floorplanDocumentSchema,
+    cad: z
+      .strictObject({
+        registration: cadRegistrationSchema,
+        dimensionsConfirmed: z.boolean(),
+      })
+      .optional(),
     validation: z
       .strictObject({
         review: versionValidationSchema.optional(),
@@ -64,6 +71,12 @@ export const floorplanVersionSchema = floorplanVersionMetadataSchema
       .optional(),
   })
   .superRefine((version, ctx) => {
+    if (version.cad && version.cad.registration.sourceId !== version.sourceId)
+      ctx.addIssue({
+        code: "custom",
+        path: ["cad"],
+        message: "CAD registration must match the version source.",
+      });
     for (const stage of ["review", "final"] as const) {
       const validation = version.validation?.[stage];
       if (

@@ -39,6 +39,12 @@ const configSchema = z.object({
   API_PORT: port.default(4100),
   API_BIND_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("127.0.0.1"),
   WORKER_HEALTH_PORT: port.optional(),
+  CAD_V2_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  CAD_PYTHON: z.string().min(1).default("/opt/sd-cad/bin/python"),
+  CAD_SCRATCH: z.string().min(1).default("/tmp"),
   CORS_ORIGIN: z
     .string()
     .transform((value) => value.split(",").map((origin) => origin.trim()))

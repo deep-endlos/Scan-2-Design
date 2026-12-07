@@ -52,6 +52,8 @@ function setup(
     publishJob: vi
       .fn<WorkerRepository["publishJob"]>()
       .mockImplementation(async (_, publication) => {
+        if (publication.kind === "cad-process")
+          throw new Error("Use the CAD worker fixture for CAD publications.");
         if (publication.kind === "dxf-normalize")
           return {
             outcome: "published",

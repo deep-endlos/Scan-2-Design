@@ -31,7 +31,7 @@ import {
   StructuralAlerts,
 } from "./Inspector";
 import { dimensionLabel, distance, positive } from "./coordinates";
-import { PlanCanvas } from "./PlanCanvas";
+import { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas";
 import "./editor.css";
 
 export interface PlanEditorProps {
@@ -47,6 +47,9 @@ export interface PlanEditorProps {
   onSelect?: (selection: PlanSelection | null) => void;
   issuePoint?: Point;
   height?: number;
+  cadCamera?: PlanCanvasProps["cadCamera"];
+  onCadCameraChange?: PlanCanvasProps["onCadCameraChange"];
+  cadDimensions?: boolean;
 }
 
 const historyLimit = 100;
@@ -75,6 +78,9 @@ function LevelEditor({
   onSelect,
   issuePoint,
   height,
+  cadCamera,
+  onCadCameraChange,
+  cadDimensions,
 }: PlanEditorProps & { levelId: string }) {
   const level = document.levels.find(({ id }) => id === levelId)!;
   const [mode, setMode] = useState<EditorMode>("select");
@@ -413,6 +419,8 @@ function LevelEditor({
           onMoveNode={moveNode}
           draftWall={draftWall}
           issuePoint={issuePoint}
+          cadCamera={cadCamera}
+          onCadCameraChange={onCadCameraChange}
         />
         <aside className="sd2d-inspector" aria-label="Plan properties">
           <EntityPicker
@@ -463,6 +471,7 @@ function LevelEditor({
           />
           <StructuralAlerts
             items={level.structural}
+            showElevations={cadDimensions ?? false}
             selectedId={
               selection?.type === "structural" ? selection.id : undefined
             }

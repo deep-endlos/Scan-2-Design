@@ -11,7 +11,10 @@ import { normalizeDrawing } from "../../dxf/normalize.js";
 import { inspectImage, rasterizePdf, sniffSource } from "./raster.js";
 import { SourceProcessingError } from "./error.js";
 
-export type SourcePayload = Exclude<JobPayload, { kind: "validate" }>;
+export type SourcePayload = Exclude<
+  JobPayload,
+  { kind: "validate" | "cad-process" }
+>;
 
 export interface SourceTask {
   payload: SourcePayload;

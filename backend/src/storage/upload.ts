@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cadArtifactIdentitySchema } from "@scan-design/shared";
 import type {
   SourceKind,
   SourceObjectStorage,
@@ -57,6 +58,7 @@ export async function verifyUpload(
   source: SourceRecord,
   prefix: string,
   limit: number,
+  cadV2 = false,
 ): Promise<NonNullable<SourceRecord["verified"]>> {
   const bytes = await storage.readStagedObject(
     source.uploadKey,
@@ -70,6 +72,43 @@ export async function verifyUpload(
     );
   verifyBytes(source.summary.kind, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  let cadArtifact: NonNullable<SourceRecord["verified"]>["cadArtifact"];
+  if (cadV2 && source.summary.kind === "dxf") {
+    const lines = bytes
+      .subarray(0, 128 * 1024)
+      .toString("latin1")
+      .split(/\r?\n/);
+    let inHeader = false;
+    let dxfRevision: string | undefined;
+    for (let index = 0; index + 1 < lines.length; index += 2) {
+      const code = lines[index]!.trim();
+      const value = lines[index + 1]!.trim();
+      if (code === "0" && value === "ENDSEC") break;
+      if (code === "2" && value === "HEADER") inHeader = true;
+      if (
+        inHeader &&
+        code === "9" &&
+        value === "$ACADVER" &&
+        lines[index + 2]?.trim() === "1"
+      ) {
+        dxfRevision = lines[index + 3]?.trim();
+        break;
+      }
+    }
+    const identity = cadArtifactIdentitySchema.safeParse({
+      sourceKind: "dxf",
+      sha256,
+      sizeBytes: bytes.length,
+      dxfRevision,
+    });
+    if (!identity.success || identity.data.sourceKind !== "dxf")
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_FORMAT",
+        "CAD V2 requires an ASCII DXF with a revision in its header.",
+      );
+    cadArtifact = identity.data;
+  }
   const storageKey = [
     prefix,
     "raw",
@@ -78,5 +117,10 @@ export async function verifyUpload(
     sha256,
   ].join("/");
   await storage.writeVerifiedObject(storageKey, bytes, source.summary.mimeType);
-  return { storageKey, sha256, validation: { ok: true, errors: [] } };
+  return {
+    storageKey,
+    sha256,
+    validation: { ok: true, errors: [] },
+    ...(cadArtifact ? { cadArtifact } : {}),
+  };
 }

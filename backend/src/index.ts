@@ -47,6 +47,7 @@ async function start() {
       objectPrefix: config.S3_OBJECT_PREFIX,
       maxUploadBytes: config.MAX_UPLOAD_BYTES,
       presignTtl: config.PRESIGN_TTL_SECONDS,
+      cadV2: config.CAD_V2_ENABLED,
       uploadRateLimit: config.UPLOAD_RATE_LIMIT_PER_MINUTE,
       shutdown: shutdownSignal.signal,
       async readiness() {

@@ -675,3 +675,48 @@ main.shell {
     transition: background-color 0.14s ease;
   }
 }
+.cad-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.cad-comparison:has(.cad-source-panel:not([hidden])):has(.editor-panel:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+.cad-plan-pane,
+.cad-source-panel {
+  min-width: 0;
+}
+
+.cad-comparison .sd2d-editor-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cad-drawing-viewport {
+  height: 37rem;
+}
+
+.cad-review-form, .cad-review-layers {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.cad-review-layers {
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.cad-link {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .cad-comparison:has(.cad-source-panel:not([hidden])):has(.editor-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

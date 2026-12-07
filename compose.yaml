@@ -4,6 +4,7 @@ x-backend: &backend
   build:
     context: .
     dockerfile: deploy/backend.Dockerfile
+    target: runtime
   init: true
   networks: [sd]
   environment: &backend-environment
@@ -20,6 +21,7 @@ x-backend: &backend
     S3_FORCE_PATH_STYLE: "true"
     S3_OBJECT_PREFIX: ${S3_OBJECT_PREFIX:-dev}
     CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080},http://localhost:${WEB_PORT:-8080}}
+    CAD_V2_ENABLED: ${CAD_V2_ENABLED:-false}
     MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
     MAX_DXF_ENTITIES: ${MAX_DXF_ENTITIES:-500000}
     MAX_PDF_PAGES: ${MAX_PDF_PAGES:-20}
@@ -70,9 +72,20 @@ services:
 
   worker:
     <<: *backend
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+      target: cad-worker
     environment:
       <<: *backend-environment
       WORKER_HEALTH_PORT: 4101
+      CAD_SCRATCH: /cad-scratch
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=134217728,mode=1777
+      - /cad-scratch:rw,noexec,nosuid,nodev,size=268435456,mode=0700,uid=1000,gid=1000
+    mem_limit: 2304m
+    pids_limit: 96
     command: [node, dist/worker/main.js]
     depends_on:
       mongo:

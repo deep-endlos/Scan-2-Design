@@ -1,5 +1,7 @@
 # CAD processing in Phase 3A
 
+For the Linux CAD V2 opt-in path, see [CAD integration](../CAD_INTEGRATION_REPORT.md). This page describes the retained Phase 3A compatibility implementation and assisted raster flow.
+
 The same versioned floorplan drives the 2D editor, 3D renderer and validation. A source file belongs to one project and produces one ground-floor level. Coordinates are stored in millimetres with plan Y up. [Floorplan contract](../shared/src/contracts/floorplan.ts)
 
 ```mermaid

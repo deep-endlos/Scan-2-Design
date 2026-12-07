@@ -14,13 +14,14 @@ import { ApiError } from "./errors.js";
 export type DeriveFloorplan = (
   proposed: FloorplanDocument,
   previous: FloorplanDocument,
+  cadV2?: boolean,
 ) => FloorplanDocument;
 
 export function createFloorplanDeriver(
   detectRooms: DetectRooms,
   suggestStructural: SuggestStructural,
 ): DeriveFloorplan {
-  return (proposed, previous) => ({
+  return (proposed, previous, cadV2) => ({
     ...proposed,
     levels: proposed.levels.map((level) => {
       const previousLevel = previous.levels.find(
@@ -33,10 +34,14 @@ export function createFloorplanDeriver(
           "Underlay calibration can only be set on the source scale endpoint.",
         );
 
-      const derivedRooms = detectRooms({
-        ...level,
-        rooms: previousLevel?.rooms ?? [],
-      });
+      const geometryUnchanged =
+        previousLevel &&
+        isDeepStrictEqual(level.nodes, previousLevel.nodes) &&
+        isDeepStrictEqual(level.walls, previousLevel.walls);
+      const derivedRooms =
+        cadV2 && geometryUnchanged
+          ? previousLevel.rooms
+          : detectRooms({ ...level, rooms: previousLevel?.rooms ?? [] });
       const edits = new Map(level.rooms.map((room) => [room.id, room]));
       const rooms = derivedRooms.map((room) => {
         const edit = edits.get(room.id);
@@ -54,14 +59,20 @@ export function createFloorplanDeriver(
         level.structural.map((element) => [element.id, element]),
       );
       const structure = new Map(
-        suggestStructural({ ...level, rooms, structural: [] }, []).map(
-          (element) => [element.id, element],
-        ),
+        (cadV2
+          ? []
+          : suggestStructural({ ...level, rooms, structural: [] }, [])
+        ).map((element) => [element.id, element]),
       );
       for (const [id, element] of priorStructure) {
         const edit = structureEdits.get(id);
         const derived = structure.get(id);
-        const status = edit?.status ?? element.status;
+        const changedFootprint =
+          edit && !isDeepStrictEqual(edit.geometry, element.geometry);
+        const status =
+          cadV2 && changedFootprint
+            ? "suggested"
+            : (edit?.status ?? element.status);
         if (
           derived ||
           status !== "suggested" ||
