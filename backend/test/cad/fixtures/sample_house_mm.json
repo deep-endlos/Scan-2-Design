@@ -1,0 +1,577 @@
+{
+  "schemaVersion": 1,
+  "sha256": "593dcd633a85fab38684d77cb5be550410a42c213bbbd615637a433d2c5acf7b",
+  "evidence": "Manually reconstructed from raw wall face groups 35–5A, aperture groups 5B–72, footprint vertices 73–75 and text groups 76–7A. Logical centerlines span the indicated apertures.",
+  "normalization": {
+    "units": "mm",
+    "mode": "double_line"
+  },
+  "tolerances": {
+    "wallEndpointMm": 15,
+    "thicknessMm": 5,
+    "apertureEndpointMm": 25,
+    "structuralCenterMm": 25,
+    "structuralDimensionMm": 25,
+    "roomIou": 0.95
+  },
+  "source": {
+    "geometryHandles": [
+      "35",
+      "36",
+      "37",
+      "38",
+      "39",
+      "3A",
+      "3B",
+      "3C",
+      "3D",
+      "3E",
+      "3F",
+      "40",
+      "41",
+      "42",
+      "43",
+      "44",
+      "45",
+      "46",
+      "47",
+      "48",
+      "49",
+      "4A",
+      "4B",
+      "4C",
+      "4D",
+      "4E",
+      "4F",
+      "50",
+      "51",
+      "52",
+      "53",
+      "54",
+      "55",
+      "56",
+      "57",
+      "58",
+      "59",
+      "5A",
+      "5B",
+      "5C",
+      "5D",
+      "5E",
+      "5F",
+      "60",
+      "61",
+      "62",
+      "63",
+      "64",
+      "65",
+      "66",
+      "67",
+      "68",
+      "69",
+      "6A",
+      "6B",
+      "6C",
+      "6D",
+      "6E",
+      "6F",
+      "70",
+      "71",
+      "72",
+      "73",
+      "74",
+      "75"
+    ],
+    "annotations": [
+      {
+        "handle": "76",
+        "text": "LIVING"
+      },
+      {
+        "handle": "77",
+        "text": "KITCHEN"
+      },
+      {
+        "handle": "78",
+        "text": "BEDROOM 1"
+      },
+      {
+        "handle": "79",
+        "text": "BEDROOM 2"
+      },
+      {
+        "handle": "7A",
+        "text": "BATHROOM"
+      }
+    ]
+  },
+  "walls": [
+    {
+      "id": "south-west",
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 5000,
+        "y": 0
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "south-east",
+      "a": {
+        "x": 5000,
+        "y": 0
+      },
+      "b": {
+        "x": 10000,
+        "y": 0
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "north-west",
+      "a": {
+        "x": 0,
+        "y": 8000
+      },
+      "b": {
+        "x": 5000,
+        "y": 8000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "north-middle",
+      "a": {
+        "x": 5000,
+        "y": 8000
+      },
+      "b": {
+        "x": 8000,
+        "y": 8000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "north-east",
+      "a": {
+        "x": 8000,
+        "y": 8000
+      },
+      "b": {
+        "x": 10000,
+        "y": 8000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "west-south",
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 0,
+        "y": 4000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "west-north",
+      "a": {
+        "x": 0,
+        "y": 4000
+      },
+      "b": {
+        "x": 0,
+        "y": 8000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "east-south",
+      "a": {
+        "x": 10000,
+        "y": 0
+      },
+      "b": {
+        "x": 10000,
+        "y": 4000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "east-north",
+      "a": {
+        "x": 10000,
+        "y": 4000
+      },
+      "b": {
+        "x": 10000,
+        "y": 8000
+      },
+      "thicknessMm": 200
+    },
+    {
+      "id": "middle-west",
+      "a": {
+        "x": 0,
+        "y": 4000
+      },
+      "b": {
+        "x": 5000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "middle-center",
+      "a": {
+        "x": 5000,
+        "y": 4000
+      },
+      "b": {
+        "x": 8000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "middle-east",
+      "a": {
+        "x": 8000,
+        "y": 4000
+      },
+      "b": {
+        "x": 10000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "divider-south",
+      "a": {
+        "x": 5000,
+        "y": 0
+      },
+      "b": {
+        "x": 5000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "divider-north",
+      "a": {
+        "x": 5000,
+        "y": 4000
+      },
+      "b": {
+        "x": 5000,
+        "y": 8000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "divider-east",
+      "a": {
+        "x": 8000,
+        "y": 4000
+      },
+      "b": {
+        "x": 8000,
+        "y": 8000
+      },
+      "thicknessMm": 150
+    }
+  ],
+  "openings": [
+    {
+      "kind": "door",
+      "wallId": "south-west",
+      "a": {
+        "x": 1000,
+        "y": 0
+      },
+      "b": {
+        "x": 2000,
+        "y": 0
+      }
+    },
+    {
+      "kind": "door",
+      "wallId": "middle-west",
+      "a": {
+        "x": 1000,
+        "y": 4000
+      },
+      "b": {
+        "x": 1900,
+        "y": 4000
+      }
+    },
+    {
+      "kind": "door",
+      "wallId": "middle-center",
+      "a": {
+        "x": 5500,
+        "y": 4000
+      },
+      "b": {
+        "x": 6400,
+        "y": 4000
+      }
+    },
+    {
+      "kind": "door",
+      "wallId": "middle-east",
+      "a": {
+        "x": 8500,
+        "y": 4000
+      },
+      "b": {
+        "x": 9300,
+        "y": 4000
+      }
+    },
+    {
+      "kind": "door",
+      "wallId": "divider-south",
+      "a": {
+        "x": 5000,
+        "y": 1000
+      },
+      "b": {
+        "x": 5000,
+        "y": 1900
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "south-east",
+      "a": {
+        "x": 6500,
+        "y": 0
+      },
+      "b": {
+        "x": 8000,
+        "y": 0
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "north-west",
+      "a": {
+        "x": 1000,
+        "y": 8000
+      },
+      "b": {
+        "x": 2500,
+        "y": 8000
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "north-middle",
+      "a": {
+        "x": 6500,
+        "y": 8000
+      },
+      "b": {
+        "x": 8000,
+        "y": 8000
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "west-south",
+      "a": {
+        "x": 0,
+        "y": 1500
+      },
+      "b": {
+        "x": 0,
+        "y": 3000
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "west-north",
+      "a": {
+        "x": 0,
+        "y": 5500
+      },
+      "b": {
+        "x": 0,
+        "y": 7000
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "east-south",
+      "a": {
+        "x": 10000,
+        "y": 1500
+      },
+      "b": {
+        "x": 10000,
+        "y": 3000
+      }
+    },
+    {
+      "kind": "window",
+      "wallId": "east-north",
+      "a": {
+        "x": 10000,
+        "y": 5500
+      },
+      "b": {
+        "x": 10000,
+        "y": 7000
+      }
+    }
+  ],
+  "structural": [
+    {
+      "kind": "column",
+      "center": {
+        "x": 5000,
+        "y": 4000
+      },
+      "widthMm": 300,
+      "depthMm": 300
+    },
+    {
+      "kind": "column",
+      "center": {
+        "x": 8000,
+        "y": 4000
+      },
+      "widthMm": 300,
+      "depthMm": 300
+    },
+    {
+      "kind": "beam",
+      "center": {
+        "x": 2500,
+        "y": 4000
+      },
+      "widthMm": 4700,
+      "depthMm": 300
+    }
+  ],
+  "rooms": [
+    {
+      "polygon": [
+        {
+          "x": 100,
+          "y": 100
+        },
+        {
+          "x": 4925,
+          "y": 100
+        },
+        {
+          "x": 4925,
+          "y": 3925
+        },
+        {
+          "x": 100,
+          "y": 3925
+        }
+      ],
+      "label": "LIVING",
+      "type": "living"
+    },
+    {
+      "polygon": [
+        {
+          "x": 5075,
+          "y": 100
+        },
+        {
+          "x": 9900,
+          "y": 100
+        },
+        {
+          "x": 9900,
+          "y": 3925
+        },
+        {
+          "x": 5075,
+          "y": 3925
+        }
+      ],
+      "label": "KITCHEN",
+      "type": "kitchen"
+    },
+    {
+      "polygon": [
+        {
+          "x": 100,
+          "y": 4075
+        },
+        {
+          "x": 4925,
+          "y": 4075
+        },
+        {
+          "x": 4925,
+          "y": 7900
+        },
+        {
+          "x": 100,
+          "y": 7900
+        }
+      ],
+      "label": "BEDROOM 1",
+      "type": "bedroom"
+    },
+    {
+      "polygon": [
+        {
+          "x": 5075,
+          "y": 4075
+        },
+        {
+          "x": 7925,
+          "y": 4075
+        },
+        {
+          "x": 7925,
+          "y": 7900
+        },
+        {
+          "x": 5075,
+          "y": 7900
+        }
+      ],
+      "label": "BEDROOM 2",
+      "type": "bedroom"
+    },
+    {
+      "polygon": [
+        {
+          "x": 8075,
+          "y": 4075
+        },
+        {
+          "x": 9900,
+          "y": 4075
+        },
+        {
+          "x": 9900,
+          "y": 7900
+        },
+        {
+          "x": 8075,
+          "y": 7900
+        }
+      ],
+      "label": "BATHROOM",
+      "type": "bathroom"
+    }
+  ]
+}

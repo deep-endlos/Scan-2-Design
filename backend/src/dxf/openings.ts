@@ -16,6 +16,11 @@ export interface OpeningHint {
   gap?: [Point, Point];
 }
 
+export type OpeningDecision =
+  | { status: "attached" | "duplicate"; opening: Opening }
+  | { status: "no_wall" }
+  | { status: "conflict"; opening: Opening };
+
 const SNAP = DEFAULT_SNAP_TOLERANCE_MM;
 const ATTACH_MM = 150;
 
@@ -116,6 +121,7 @@ export function attachOpenings(
   hints: OpeningHint[],
   unattached: (hint: OpeningHint) => void,
   makeId: (seed: string) => string,
+  onDecision?: (hint: OpeningHint, decision: OpeningDecision) => void,
 ): Opening[] {
   const openings: Opening[] = [];
   const occupied = new Map<string, Opening[]>();
@@ -163,6 +169,7 @@ export function attachOpenings(
     }
     if (!best) {
       unattached(hint);
+      onDecision?.(hint, { status: "no_wall" });
       continue;
     }
     const { wallId, start, width } = best;
@@ -173,12 +180,15 @@ export function attachOpenings(
         start + width > opening.offsetMm,
     );
     if (overlapping) {
-      if (
+      const conflict =
         overlapping.kind !== hint.kind ||
         Math.abs(overlapping.offsetMm - start) > SNAP ||
-        Math.abs(overlapping.widthMm - width) > SNAP
-      )
-        unattached(hint);
+        Math.abs(overlapping.widthMm - width) > SNAP;
+      if (conflict) unattached(hint);
+      onDecision?.(hint, {
+        status: conflict ? "conflict" : "duplicate",
+        opening: overlapping,
+      });
       continue;
     }
     const opening: Opening = {
@@ -193,6 +203,7 @@ export function attachOpenings(
     openings.push(opening);
     siblings.push(opening);
     occupied.set(wallId, siblings);
+    onDecision?.(hint, { status: "attached", opening });
   }
   return openings;
 }

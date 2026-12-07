@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "sha256": "4379b022a0dd9ce3a61e68d5d832f510b381a0c67ddbbd84e04192a3c47b4484",
+  "evidence": "Read group 10/20 and 11/21 from source LINEs 30–33. The 150 mm default gives a 75 mm inset per face.",
+  "normalization": {
+    "units": "mm",
+    "mode": "centerline"
+  },
+  "tolerances": {
+    "wallEndpointMm": 15,
+    "thicknessMm": 5,
+    "apertureEndpointMm": 25,
+    "structuralCenterMm": 25,
+    "structuralDimensionMm": 25,
+    "roomIou": 0.95
+  },
+  "source": {
+    "geometryHandles": [
+      "30",
+      "31",
+      "32",
+      "33"
+    ],
+    "annotations": []
+  },
+  "walls": [
+    {
+      "id": "south",
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 6000,
+        "y": 0
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "east",
+      "a": {
+        "x": 6000,
+        "y": 0
+      },
+      "b": {
+        "x": 6000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "north",
+      "a": {
+        "x": 0,
+        "y": 4000
+      },
+      "b": {
+        "x": 6000,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    },
+    {
+      "id": "west",
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 0,
+        "y": 4000
+      },
+      "thicknessMm": 150
+    }
+  ],
+  "openings": [],
+  "structural": [],
+  "rooms": [
+    {
+      "polygon": [
+        {
+          "x": 75,
+          "y": 75
+        },
+        {
+          "x": 5925,
+          "y": 75
+        },
+        {
+          "x": 5925,
+          "y": 3925
+        },
+        {
+          "x": 75,
+          "y": 3925
+        }
+      ]
+    }
+  ]
+}

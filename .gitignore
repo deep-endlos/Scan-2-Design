@@ -10,3 +10,6 @@ frontend/dist/
 frontend/test-results/
 frontend/src/editor2d/test-results/
 frontend/src/viewer3d/test/test-results/
+
+/datasets/cad/
+/cad-benchmark-results/

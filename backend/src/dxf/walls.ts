@@ -15,6 +15,14 @@ export interface Segment {
 export interface WallRun extends Segment {
   thicknessMm: number;
 }
+
+export interface WallFaceCandidate {
+  first: Segment;
+  second: Segment;
+  spacingMm: number;
+  overlapMm: number;
+  coverage: number;
+}
 type Interval = [start: number, end: number];
 const SNAP = DEFAULT_SNAP_TOLERANCE_MM;
 const MIN_LENGTH = 1e-5;
@@ -38,6 +46,7 @@ export function orderSegment<T extends Segment>(segment: T): T {
 export function pairWallFaces(
   input: Segment[],
   unpaired: (segment: Segment) => void,
+  onCandidate?: (candidate: WallFaceCandidate) => void,
 ): WallRun[] {
   const faces = input
     .map(orderSegment)
@@ -116,7 +125,20 @@ export function pairWallFaces(
     });
   }
 
-  for (const { firstFace, secondFace } of candidates) {
+  for (const {
+    firstFace,
+    secondFace,
+    spacing,
+    overlap,
+    coverage,
+  } of candidates) {
+    onCandidate?.({
+      first: firstFace.segment,
+      second: secondFace.segment,
+      spacingMm: spacing,
+      overlapMm: overlap,
+      coverage,
+    });
     const first = firstFace.line;
     const second = secondFace.line;
     for (const [lo, hi] of firstFace.free) {

@@ -1,4 +1,5 @@
 export * from "./api.js";
+export * from "./cad.js";
 export * from "./errors.js";
 export * from "./floorplan.js";
 export * from "./geometry.js";
