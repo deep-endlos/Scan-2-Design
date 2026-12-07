@@ -27,7 +27,7 @@ services:
           --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD"
           --eval 'try { if (!rs.status().ok) quit(1) } catch (e) {
             if (e.code !== 94) throw e;
-            rs.initiate({_id:"sd-rs",members:[{_id:0,host:"localhost:27017"}]});
+            rs.initiate({_id:"sd-rs",members:[{_id:0,host:process.env.SD_MONGO_MEMBER || "localhost:27017"}]});
           } quit(db.hello().isWritablePrimary ? 0 : 1)'
       interval: 5s
       timeout: 5s

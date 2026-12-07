@@ -183,7 +183,9 @@ export function createS3Storage(config: Config) {
     },
     async initializeBucket() {
       try {
-        await server.send(new HeadBucketCommand({ Bucket: config.S3_BUCKET }));
+        await server.send(new HeadBucketCommand({ Bucket: config.S3_BUCKET }), {
+          abortSignal: AbortSignal.timeout(15_000),
+        });
       } catch (error) {
         if (!isStatus(error, 404)) throw error;
         try {
@@ -199,6 +201,7 @@ export function createS3Storage(config: Config) {
                   }
                 : {}),
             }),
+            { abortSignal: AbortSignal.timeout(15_000) },
           );
         } catch (createError) {
           if (!(

@@ -27,7 +27,7 @@ const configSchema = z.object({
   S3_REGION: z.string().min(1).default("us-east-1"),
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
-  S3_BUCKET: z.string().min(3),
+  S3_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
   S3_FORCE_PATH_STYLE: z
     .enum(["true", "false"])
     .default("true")
@@ -37,6 +37,8 @@ const configSchema = z.object({
     .regex(/^[\w-]+(?:\/[\w-]+)*$/)
     .default("dev"),
   API_PORT: port.default(4100),
+  API_BIND_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("127.0.0.1"),
+  WORKER_HEALTH_PORT: port.optional(),
   CORS_ORIGIN: z
     .string()
     .transform((value) => value.split(",").map((origin) => origin.trim()))

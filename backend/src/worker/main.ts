@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
 import {
   detectRooms,
   suggestStructural,
@@ -31,8 +33,10 @@ async function run() {
   let events: Awaited<ReturnType<typeof createRedisEvents>> | undefined;
   const workers: {
     close(): Promise<unknown>;
+    isRunning(): boolean;
     waitUntilReady(): Promise<unknown>;
   }[] = [];
+  let healthServer: Server | undefined;
   const shutdown = new AbortController();
   const stopping = new Promise<void>((resolve) =>
     shutdown.signal.addEventListener("abort", () => resolve(), { once: true }),
@@ -72,6 +76,24 @@ async function run() {
       }),
     );
     await Promise.all(workers.map((worker) => worker.waitUntilReady()));
+    if (shutdown.signal.aborted) return;
+    if (config.WORKER_HEALTH_PORT) {
+      healthServer = createServer((req, res) => {
+        if (req.method !== "GET" || req.url !== "/health/ready") {
+          res.writeHead(404).end();
+          return;
+        }
+        const ready =
+          !shutdown.signal.aborted &&
+          mongo.readyState === 1 &&
+          redis.status === "ready" &&
+          workers.every((worker) => worker.isRunning());
+        res.writeHead(ready ? 200 : 503, { "Cache-Control": "no-store" }).end();
+      });
+      const listening = once(healthServer, "listening");
+      healthServer.listen(config.WORKER_HEALTH_PORT, "127.0.0.1");
+      await listening;
+    }
     function sweep() {
       sweeping ??= reclaimStorage(database, storage, config.S3_OBJECT_PREFIX)
         .catch(() =>
@@ -88,6 +110,10 @@ async function run() {
     await stopping;
   } finally {
     clearInterval(maintenance);
+    if (healthServer?.listening) {
+      const server = healthServer;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
     const closed = await Promise.allSettled(
       workers.map((worker) => worker.close()),
     );
@@ -101,6 +127,8 @@ async function run() {
     if (closed.some((result) => result.status === "rejected")) {
       process.exitCode = 1;
       console.error(JSON.stringify({ event: "worker.shutdown_failed" }));
+    } else if (shutdown.signal.aborted) {
+      console.info(JSON.stringify({ event: "worker.stopped" }));
     }
   }
 }

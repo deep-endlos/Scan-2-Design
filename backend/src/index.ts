@@ -1,3 +1,4 @@
+import { setMaxListeners } from "node:events";
 import { createConnection } from "mongoose";
 import { Redis } from "ioredis";
 import { createApp } from "./api/app.js";
@@ -33,6 +34,9 @@ async function start() {
     const storage = createS3Storage(config);
     const queues = createJobQueues(redis, config.REDIS_QUEUE_PREFIX);
     const dispatcher = createDispatcher(repository, queues);
+    const shutdownSignal = new AbortController();
+    // Active projects can leave many EventSource connections open at once.
+    setMaxListeners(0, shutdownSignal.signal);
     const app = createApp({
       repository,
       events,
@@ -44,18 +48,30 @@ async function start() {
       maxUploadBytes: config.MAX_UPLOAD_BYTES,
       presignTtl: config.PRESIGN_TTL_SECONDS,
       uploadRateLimit: config.UPLOAD_RATE_LIMIT_PER_MINUTE,
+      shutdown: shutdownSignal.signal,
+      async readiness() {
+        if (
+          !connection.db ||
+          connection.readyState !== 1 ||
+          redis.status !== "ready"
+        )
+          return false;
+        try {
+          await Promise.all([
+            connection.db.command({ ping: 1 }, { timeoutMS: 2_500 }),
+            redis.ping(),
+          ]);
+          return true;
+        } catch {
+          return false;
+        }
+      },
     });
-    const server = app.listen(config.API_PORT, "127.0.0.1");
-    const sockets = new Set<import("node:net").Socket>();
-    server.on("connection", (socket) => {
-      sockets.add(socket);
-      socket.once("close", () => sockets.delete(socket));
-    });
+    const server = app.listen(config.API_PORT, config.API_BIND_HOST);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopping = false;
     let reconciliation: Promise<void> | undefined;
     function schedule() {
-      if (stopping) return;
+      if (shutdownSignal.signal.aborted) return;
       timer = setTimeout(() => {
         reconciliation = dispatcher
           .reconcile()
@@ -71,26 +87,29 @@ async function start() {
       console.log(
         JSON.stringify({
           event: "api.listening",
-          address: "127.0.0.1",
+          address: config.API_BIND_HOST,
           port: config.API_PORT,
         }),
       ),
     );
     async function shutdown() {
-      if (stopping) return;
-      stopping = true;
+      if (shutdownSignal.signal.aborted) return;
       clearTimeout(timer);
       const closed = new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
-      for (const socket of sockets) socket.destroy();
+      shutdownSignal.abort();
+      const deadline = setTimeout(() => server.closeAllConnections(), 70_000);
+      deadline.unref();
       await closed;
+      clearTimeout(deadline);
       await reconciliation;
       events.close();
       storage.close();
       await queues.close();
       redis.disconnect();
       await connection.close();
+      console.info(JSON.stringify({ event: "api.stopped" }));
     }
     server.once("error", () => {
       console.error(

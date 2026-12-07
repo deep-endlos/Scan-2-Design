@@ -1,0 +1,130 @@
+name: scan-design
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: deploy/backend.Dockerfile
+  init: true
+  networks: [sd]
+  environment: &backend-environment
+    NODE_ENV: production
+    MONGODB_URI: mongodb://${MONGO_USER:?set MONGO_USER}:${MONGO_PASSWORD:?set MONGO_PASSWORD}@mongo:27017/${SD_DATABASE:-sd_dev}?authSource=admin&replicaSet=sd-rs
+    REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+    REDIS_QUEUE_PREFIX: ${REDIS_QUEUE_PREFIX:-sd}
+    S3_ENDPOINT: http://rustfs:9000
+    S3_BROWSER_ENDPOINT: http://127.0.0.1:${WEB_PORT:-8080}
+    S3_REGION: us-east-1
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+    S3_BUCKET: ${S3_BUCKET:-scan-design-local}
+    S3_FORCE_PATH_STYLE: "true"
+    S3_OBJECT_PREFIX: ${S3_OBJECT_PREFIX:-dev}
+    CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080},http://localhost:${WEB_PORT:-8080}}
+    MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+    MAX_DXF_ENTITIES: ${MAX_DXF_ENTITIES:-500000}
+    MAX_PDF_PAGES: ${MAX_PDF_PAGES:-20}
+    PRESIGN_TTL_SECONDS: ${PRESIGN_TTL_SECONDS:-120}
+    UPLOAD_RATE_LIMIT_PER_MINUTE: ${UPLOAD_RATE_LIMIT_PER_MINUTE:-30}
+
+x-node-health: &node-health
+  interval: 5s
+  timeout: 4s
+  start_period: 10s
+  retries: 12
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+      args:
+        MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+    environment:
+      NGINX_ENVSUBST_FILTER: ^S3_BUCKET$
+      S3_BUCKET: ${S3_BUCKET:-scan-design-local}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    networks: [edge, sd]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      <<: *node-health
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:8080/health/ready]
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-environment
+      API_BIND_HOST: 0.0.0.0
+    command: [node, dist/index.js]
+    depends_on:
+      worker:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 85s
+    healthcheck:
+      <<: *node-health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
+
+  worker:
+    <<: *backend
+    environment:
+      <<: *backend-environment
+      WORKER_HEALTH_PORT: 4101
+    command: [node, dist/worker/main.js]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 90s
+    healthcheck:
+      <<: *node-health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4101/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
+
+  storage-init:
+    <<: *backend
+    command: [node, dist/storage/initialize.js]
+    depends_on:
+      rustfs:
+        condition: service_healthy
+
+  mongo:
+    extends:
+      file: docker-compose.infra.yml
+      service: mongo
+    environment:
+      SD_MONGO_MEMBER: mongo:27017
+    ports: !reset []
+
+  redis:
+    extends:
+      file: docker-compose.infra.yml
+      service: redis
+    ports: !reset []
+
+  rustfs:
+    extends:
+      file: docker-compose.infra.yml
+      service: rustfs
+    environment:
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${CORS_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080},http://localhost:${WEB_PORT:-8080}}
+    profiles: !reset []
+    ports: !reset []
+
+networks:
+  edge:
+  sd:
+    internal: true
+
+volumes:
+  mongo-data:
+  mongo-config:
+  redis-data:
+  rustfs-data:

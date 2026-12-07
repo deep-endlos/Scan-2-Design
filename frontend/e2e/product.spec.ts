@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   API_BASE_PATH,
@@ -299,7 +299,7 @@ function health(page: Page) {
   return () => expect(problems).toEqual([]);
 }
 
-test("DXF resumes, edits and reviews structural suggestions, navigates an issue, and opens Design Studio", async ({
+test("DXF resumes, edits and reviews structural suggestions, navigates an issue, and opens Design Studio @compose-path", async ({
   page,
 }) => {
   const checkHealth = health(page);
@@ -356,7 +356,7 @@ test("DXF resumes, edits and reviews structural suggestions, navigates an issue,
   checkHealth();
 });
 
-test("PNG signed underlay renews, then calibration and a manually traced room reach Design Studio", async ({
+test("PNG signed underlay renews, then calibration and a manually traced room reach Design Studio @compose-path", async ({
   page,
 }) => {
   const checkHealth = health(page);
@@ -393,7 +393,7 @@ test("PNG signed underlay renews, then calibration and a manually traced room re
   checkHealth();
 });
 
-test("PDF renders a different page, resets the calibration form and completes validation", async ({
+test("PDF renders a different page, resets the calibration form and completes validation @compose-path", async ({
   page,
 }) => {
   const checkHealth = health(page);
@@ -418,6 +418,139 @@ test("PDF renders a different page, resets the calibration form and completes va
   await acceptModel(page);
   checkHealth();
 });
+
+const checkpointFile = process.env.SD_COMPOSE_CHECKPOINT;
+
+function rectangleDxfFile() {
+  const nodes = [
+    [0, 0],
+    [6000, 0],
+    [6000, 4000],
+    [0, 4000],
+  ] as const;
+  const header = [
+    0,
+    "SECTION",
+    2,
+    "HEADER",
+    9,
+    "$INSUNITS",
+    70,
+    4,
+    0,
+    "ENDSEC",
+    0,
+    "SECTION",
+    2,
+    "ENTITIES",
+  ];
+  const walls = nodes.flatMap(([x, y], index) => {
+    const [nextX, nextY] = nodes[(index + 1) % nodes.length]!;
+    return [0, "LINE", 8, "A-WALL", 10, x, 20, y, 11, nextX, 21, nextY];
+  });
+  return {
+    name: "rectangle-6000x4000.dxf",
+    mimeType: "application/dxf",
+    buffer: Buffer.from(
+      [...header, ...walls, 0, "ENDSEC", 0, "EOF", ""].join("\n"),
+    ),
+  };
+}
+
+test(
+  "deployed DXF streams job events and saves a validated model",
+  { tag: "@compose-seed" },
+  async ({ page }) => {
+    test.skip(!checkpointFile, "Run with the isolated Compose smoke runner.");
+    const checkHealth = health(page);
+    await createProject(page, "Compose persistence apartment");
+    const events = await fetch(
+      new URL(projectUrl(page) + "/events", page.url()),
+      {
+        signal: AbortSignal.timeout(45_000),
+      },
+    );
+    expect(events.headers.get("content-type")).toContain("text/event-stream");
+    const stream = events
+      .body!.pipeThrough(new TextDecoderStream())
+      .getReader();
+    try {
+      expect((await stream.read()).value).toContain(": connected");
+      await pickFile(page, rectangleDxfFile());
+      await expect(sourceReview(page)).toBeVisible();
+      let received = "";
+      while (!received.includes("event: job.done\n")) {
+        const chunk = await stream.read();
+        expect(chunk.done).toBe(false);
+        received += chunk.value;
+      }
+    } finally {
+      await stream.cancel().catch(() => undefined);
+    }
+    await page.reload();
+    await expect(sourceReview(page)).toBeVisible();
+    await normalize(page);
+    const extracted = (await readVersion(page)).document.levels[0]!;
+    expect(extracted.walls).toHaveLength(4);
+    expect(extracted.rooms).toHaveLength(1);
+    expect(Math.max(...extracted.nodes.map(({ x }) => x))).toBe(6000);
+    expect(Math.max(...extracted.nodes.map(({ y }) => y))).toBe(4000);
+    await confirmHeight(page);
+    await typeRooms(page);
+    await buildModel(page);
+    await acceptModel(page);
+    await page.reload();
+    await expect(studio(page)).toBeVisible();
+    const version = await readVersion(page);
+    const source = await readSource(page);
+    await writeFile(
+      checkpointFile!,
+      JSON.stringify({
+        path: new URL(page.url()).pathname,
+        versionId: version.id,
+        sourceId: source.id,
+      }),
+    );
+    checkHealth();
+  },
+);
+
+test(
+  "deployed model and signed source survive a complete stack restart",
+  { tag: "@compose-resume" },
+  async ({ page }) => {
+    test.skip(!checkpointFile, "Run with the isolated Compose smoke runner.");
+    const checkpoint = JSON.parse(await readFile(checkpointFile!, "utf8")) as {
+      path: string;
+      versionId: string;
+      sourceId: string;
+    };
+    const checkHealth = health(page);
+    await page.goto(checkpoint.path);
+    await expect(studio(page)).toBeVisible();
+    await expect(page.getByLabel("3D model", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Top-down" })).toBeEnabled();
+    expect((await readProject(page)).status).toBe("ready_for_design");
+    const version = await readVersion(page);
+    expect(version.id).toBe(checkpoint.versionId);
+    expect(version.validation?.final?.floorplanVersionId).toBe(
+      checkpoint.versionId,
+    );
+    expect(version.validation?.final?.report.passed).toBe(true);
+    expect(
+      version.document.levels[0]?.rooms.every((room) => room.type === "living"),
+    ).toBe(true);
+    const source = await readSource(page);
+    expect(source.id).toBe(checkpoint.sourceId);
+    const download = new URL(source.download!.url);
+    expect(download.origin).toBe(new URL(page.url()).origin);
+    const response = await page.request.get(download.href);
+    expect(response.ok()).toBe(true);
+    expect(await response.body()).toEqual(rectangleDxfFile().buffer);
+    checkHealth();
+  },
+);
+
 
 test("cancels a pending PUT, recovers retryable worker failure without SSE, and resets the source", async ({
   page,

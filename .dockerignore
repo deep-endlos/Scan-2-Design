@@ -1,0 +1,17 @@
+**
+!shared/
+!shared/**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+!deploy/
+!deploy/**
+**/.git
+**/.npmrc
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/coverage
+**/test-results

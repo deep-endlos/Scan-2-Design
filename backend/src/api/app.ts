@@ -35,6 +35,8 @@ interface ApiDependencies {
   objectPrefix: string;
   presignTtl: number;
   uploadRateLimit: number;
+  readiness?: () => Promise<boolean>;
+  shutdown?: AbortSignal;
   log?: (entry: Record<string, unknown>) => void;
 }
 
@@ -83,6 +85,11 @@ export function createApp(deps: ApiDependencies) {
       );
       return;
     }
+    if (deps.shutdown?.aborted) {
+      res.setHeader("Connection", "close");
+      res.sendStatus(503);
+      return;
+    }
     const origin = req.get("Origin");
     res.vary("Origin");
     if (origin) {
@@ -113,6 +120,13 @@ export function createApp(deps: ApiDependencies) {
     }
     next();
   });
+  if (deps.readiness) {
+    const ready = deps.readiness;
+    app.get("/health/ready", async (_req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.sendStatus((await ready()) ? 200 : 503);
+    });
+  }
   app.use(express.json({ limit: "10mb" }));
 
   function enforceUploadRate(res: Response) {
@@ -547,6 +561,11 @@ export function createApp(deps: ApiDependencies) {
 
   register("projectEvents", async (req, res) => {
     const project = await getProject(req);
+    if (deps.shutdown?.aborted) {
+      res.setHeader("Connection", "close");
+      res.sendStatus(503);
+      return;
+    }
     res.set({
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
@@ -563,9 +582,12 @@ export function createApp(deps: ApiDependencies) {
       ),
     );
     const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15_000);
+    const closeStream = () => res.end();
+    deps.shutdown?.addEventListener("abort", closeStream, { once: true });
     res.on("close", () => {
       clearInterval(heartbeat);
       unsubscribe();
+      deps.shutdown?.removeEventListener("abort", closeStream);
     });
   });
 

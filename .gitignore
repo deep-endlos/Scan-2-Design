@@ -1,9 +1,12 @@
 .env
 .env.*
 !.env.example
+!.env.compose.example
 backend/node_modules/
 backend/dist/
 backend/coverage/
 frontend/node_modules/
 frontend/dist/
 frontend/test-results/
+frontend/src/editor2d/test-results/
+frontend/src/viewer3d/test/test-results/

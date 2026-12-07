@@ -1,6 +1,6 @@
 # Scan To Design frontend
 
-The standalone React application opens at `/scan-design`. It uses the compiled Scan To Design API and worker, the existing Docker services, and direct signed RustFS uploads.
+The standalone React application opens at `/scan-design`. The full Compose stack builds and serves the frontend through an Nginx gateway. The steps below are for frontend development and tests using host processes and signed RustFS uploads. [Full-stack startup](../README.md)
 
 ## Run locally
 

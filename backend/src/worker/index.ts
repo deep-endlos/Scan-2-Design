@@ -64,6 +64,7 @@ export function startSourceWorker({
     return worker;
   });
   return {
+    isRunning: () => workers.every((worker) => worker.isRunning()),
     waitUntilReady: async () => {
       await Promise.all(workers.map((worker) => worker.waitUntilReady()));
     },
