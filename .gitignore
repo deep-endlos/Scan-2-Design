@@ -13,3 +13,8 @@ frontend/src/viewer3d/test/test-results/
 
 /datasets/cad/
 /cad-benchmark-results/
+/cad-engine/.venv/
+/cad-engine/build/
+/cad-engine/dist/
+/cad-engine/**/__pycache__/
+/cad-engine/**/*.egg-info/

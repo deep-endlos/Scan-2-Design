@@ -1,0 +1,553 @@
+{
+  "schemaVersion": 1,
+  "inputAscii": "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1014\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n5\n11\n8\nWALL\n10\n-10\n20\n15\n11\n77\n21\n15\n0\nENDSEC\n0\nEOF\n",
+  "records": {
+    "schemaVersion": 1,
+    "coordinateSystem": "wcs_drawing_units",
+    "insunits": null,
+    "modelBoundsWcs": {
+      "min": {
+        "x": -10,
+        "y": 15
+      },
+      "max": {
+        "x": 77,
+        "y": 65
+      }
+    },
+    "entities": [
+      {
+        "id": "entity_11",
+        "entityType": "LINE",
+        "ref": {
+          "handle": "11",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "WALL",
+        "effectiveLayer": "WALL",
+        "kind": "path",
+        "path": {
+          "pointsWcs": [
+            {
+              "x": -10,
+              "y": 15
+            },
+            {
+              "x": 77,
+              "y": 15
+            }
+          ],
+          "closed": false
+        }
+      },
+      {
+        "id": "entity_12",
+        "entityType": "LINE",
+        "ref": {
+          "handle": "12",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "WALL",
+        "effectiveLayer": "WALL",
+        "kind": "path",
+        "path": {
+          "pointsWcs": [
+            {
+              "x": 77,
+              "y": 15
+            },
+            {
+              "x": 77,
+              "y": 65
+            }
+          ],
+          "closed": false
+        }
+      },
+      {
+        "id": "entity_13",
+        "entityType": "LINE",
+        "ref": {
+          "handle": "13",
+          "insertPath": [
+            {
+              "handle": "21",
+              "block": "WALL_FACES",
+              "row": 0,
+              "column": 1
+            }
+          ]
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "0",
+        "effectiveLayer": "WALL",
+        "kind": "path",
+        "path": {
+          "pointsWcs": [
+            {
+              "x": 77,
+              "y": 65
+            },
+            {
+              "x": -10,
+              "y": 65
+            }
+          ],
+          "closed": false
+        }
+      },
+      {
+        "id": "entity_14",
+        "entityType": "LINE",
+        "ref": {
+          "handle": "14",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "WALL",
+        "effectiveLayer": "WALL",
+        "kind": "path",
+        "path": {
+          "pointsWcs": [
+            {
+              "x": -10,
+              "y": 65
+            },
+            {
+              "x": -10,
+              "y": 15
+            }
+          ],
+          "closed": false
+        }
+      },
+      {
+        "id": "entity_15",
+        "entityType": "LWPOLYLINE",
+        "ref": {
+          "handle": "15",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "paper",
+          "layout": "Sheet 1"
+        },
+        "authoredLayer": "WALL",
+        "effectiveLayer": "WALL",
+        "kind": "ignored",
+        "reason": "decoration"
+      },
+      {
+        "id": "entity_16",
+        "entityType": "TEXT",
+        "ref": {
+          "handle": "16",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "TEXT",
+        "effectiveLayer": "TEXT",
+        "kind": "text",
+        "anchorWcs": {
+          "x": 20,
+          "y": 30
+        },
+        "text": "BEDROOM 1"
+      },
+      {
+        "id": "entity_17",
+        "entityType": "DIMENSION",
+        "ref": {
+          "handle": "17",
+          "insertPath": []
+        },
+        "space": {
+          "kind": "model"
+        },
+        "authoredLayer": "DIM",
+        "effectiveLayer": "DIM",
+        "kind": "dimension",
+        "measuredDrawingUnits": 87,
+        "displayedText": "7'-3\""
+      }
+    ]
+  },
+  "cases": [
+    {
+      "request": {
+        "schemaVersion": 1,
+        "operation": "inspect",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-native",
+          "jobId": "job-native",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dxf",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014"
+          }
+        }
+      },
+      "response": {
+        "schemaVersion": 1,
+        "operation": "inspect",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-native",
+          "jobId": "job-native",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dxf",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014"
+          }
+        },
+        "engineVersion": "0.1.0",
+        "diagnostics": [],
+        "status": "ok",
+        "inspection": {
+          "modelBoundsWcs": {
+            "min": {
+              "x": -10,
+              "y": 15
+            },
+            "max": {
+              "x": 77,
+              "y": 65
+            }
+          },
+          "suggestedUnits": [
+            {
+              "unit": "in",
+              "evidence": [
+                "dimension"
+              ]
+            }
+          ],
+          "suggestedWallMode": "centerline",
+          "suggestedRegionWcs": {
+            "min": {
+              "x": -10,
+              "y": 15
+            },
+            "max": {
+              "x": 77,
+              "y": 65
+            }
+          },
+          "layers": [
+            {
+              "name": "WALL",
+              "modelEntityCount": 4,
+              "paperEntityCount": 1
+            },
+            {
+              "name": "TEXT",
+              "modelEntityCount": 1,
+              "paperEntityCount": 0
+            },
+            {
+              "name": "DIM",
+              "modelEntityCount": 1,
+              "paperEntityCount": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "schemaVersion": 1,
+        "operation": "extract",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-derived",
+          "jobId": "job-derived",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dwg",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014",
+            "conversion": {
+              "provider": "libredwg",
+              "providerVersion": "fixture-version",
+              "originalSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalRevision": "AC1032"
+            }
+          }
+        },
+        "overrides": {}
+      },
+      "response": {
+        "schemaVersion": 1,
+        "operation": "extract",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-derived",
+          "jobId": "job-derived",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dwg",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014",
+            "conversion": {
+              "provider": "libredwg",
+              "providerVersion": "fixture-version",
+              "originalSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalRevision": "AC1032"
+            }
+          }
+        },
+        "engineVersion": "0.1.0",
+        "diagnostics": [],
+        "status": "review_required",
+        "inspection": {
+          "modelBoundsWcs": {
+            "min": {
+              "x": -10,
+              "y": 15
+            },
+            "max": {
+              "x": 77,
+              "y": 65
+            }
+          },
+          "suggestedUnits": [
+            {
+              "unit": "in",
+              "evidence": [
+                "dimension"
+              ]
+            }
+          ],
+          "suggestedWallMode": "centerline",
+          "suggestedRegionWcs": {
+            "min": {
+              "x": -10,
+              "y": 15
+            },
+            "max": {
+              "x": 77,
+              "y": 65
+            }
+          },
+          "layers": [
+            {
+              "name": "WALL",
+              "modelEntityCount": 4,
+              "paperEntityCount": 1
+            },
+            {
+              "name": "TEXT",
+              "modelEntityCount": 1,
+              "paperEntityCount": 0
+            },
+            {
+              "name": "DIM",
+              "modelEntityCount": 1,
+              "paperEntityCount": 0
+            }
+          ]
+        },
+        "reasons": [
+          "AMBIGUOUS_REGION"
+        ]
+      }
+    },
+    {
+      "request": {
+        "schemaVersion": 1,
+        "operation": "extract",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-native",
+          "jobId": "job-native",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dxf",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014"
+          }
+        },
+        "overrides": {
+          "unit": "in"
+        }
+      },
+      "response": {
+        "schemaVersion": 1,
+        "operation": "extract",
+        "context": {
+          "projectId": "bench-project",
+          "sourceId": "source-native",
+          "jobId": "job-native",
+          "attempt": 2,
+          "baseVersion": null,
+          "artifact": {
+            "sourceKind": "dxf",
+            "sha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+            "sizeBytes": 128,
+            "dxfRevision": "AC1014"
+          }
+        },
+        "engineVersion": "0.1.0",
+        "diagnostics": [],
+        "status": "ok",
+        "registration": {
+          "sourceId": "source-native",
+          "dxfSha256": "ecb75c85efe47b3300c6a6db4c202e9102b262439d674ca5682d7bbad1a72ea3",
+          "space": "model",
+          "measurement": {
+            "unit": "in",
+            "mmPerDrawingUnit": 25.4
+          }
+        },
+        "document": {
+          "schemaVersion": 1,
+          "units": "mm",
+          "levels": [
+            {
+              "id": "level_benchmark",
+              "index": 0,
+              "name": "Ground Floor",
+              "elevationMm": 0,
+              "ceilingHeightMm": null,
+              "nodes": [
+                {
+                  "id": "node_0",
+                  "x": -254,
+                  "y": 381
+                },
+                {
+                  "id": "node_1",
+                  "x": 1955.8,
+                  "y": 381
+                },
+                {
+                  "id": "node_2",
+                  "x": 1955.8,
+                  "y": 1651
+                },
+                {
+                  "id": "node_3",
+                  "x": -254,
+                  "y": 1651
+                }
+              ],
+              "walls": [
+                {
+                  "id": "wall_0",
+                  "startNodeId": "node_0",
+                  "endNodeId": "node_1",
+                  "thicknessMm": 150,
+                  "loadBearing": null,
+                  "source": {
+                    "kind": "dxf",
+                    "ref": "11"
+                  }
+                },
+                {
+                  "id": "wall_1",
+                  "startNodeId": "node_1",
+                  "endNodeId": "node_2",
+                  "thicknessMm": 150,
+                  "loadBearing": null,
+                  "source": {
+                    "kind": "dxf",
+                    "ref": "12"
+                  }
+                },
+                {
+                  "id": "wall_2",
+                  "startNodeId": "node_2",
+                  "endNodeId": "node_3",
+                  "thicknessMm": 150,
+                  "loadBearing": null,
+                  "source": {
+                    "kind": "dxf",
+                    "ref": "13"
+                  }
+                },
+                {
+                  "id": "wall_3",
+                  "startNodeId": "node_3",
+                  "endNodeId": "node_0",
+                  "thicknessMm": 150,
+                  "loadBearing": null,
+                  "source": {
+                    "kind": "dxf",
+                    "ref": "14"
+                  }
+                }
+              ],
+              "openings": [],
+              "structural": [],
+              "rooms": [
+                {
+                  "id": "room_0",
+                  "type": "bedroom",
+                  "label": "BEDROOM 1",
+                  "boundaryWallIds": [
+                    "wall_0",
+                    "wall_1",
+                    "wall_2",
+                    "wall_3"
+                  ],
+                  "areaSqMm": 2306976,
+                  "polygon": [
+                    {
+                      "x": -179,
+                      "y": 456
+                    },
+                    {
+                      "x": 1880.8,
+                      "y": 456
+                    },
+                    {
+                      "x": 1880.8,
+                      "y": 1576
+                    },
+                    {
+                      "x": -179,
+                      "y": 1576
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "invalidRequestResponse": {
+    "schemaVersion": 1,
+    "engineVersion": "0.1.0",
+    "operation": "extract",
+    "context": null,
+    "status": "error",
+    "error": { "code": "INVALID_REQUEST" }
+  }
+}

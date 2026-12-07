@@ -145,6 +145,7 @@ export const cadSourceManifestSchema = z.strictObject({
   conversion: cadConversionSchema.optional(),
 });
 
+/** Historical benchmark schema. CAD V2 serves verified DXF bytes via cadArtifactAccessSchema. */
 export const cadSourcePageSchema = z.strictObject({
   schemaVersion: z.literal(1),
   sourceId: name,
