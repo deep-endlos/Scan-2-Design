@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 import signal
 import tempfile
@@ -47,13 +48,17 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 def encode(value: dict) -> bytes:
+    buffer = bytearray()
+    encoder = json.JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     try:
-        data = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        for fragment in encoder.iterencode(value):
+            if len(buffer) + len(fragment) + 1 > RESPONSE_MAX_BYTES:
+                raise EngineError("LIMIT_EXCEEDED")
+            buffer.extend(fragment.encode("ascii"))
     except (ValueError, TypeError):
         raise EngineError("ENGINE_FAILURE") from None
-    if len(data) + 1 > RESPONSE_MAX_BYTES:
-        raise EngineError("LIMIT_EXCEEDED")
-    return (data + "\n").encode("utf-8")
+    buffer.append(10)
+    return bytes(buffer)
 
 
 def error_status(code: ErrorCode) -> int:
@@ -95,6 +100,11 @@ def main(
         "context": None,
     }
     previous_term_handler = signal.signal(signal.SIGTERM, _interrupt)
+    library_log = logging.getLogger("ezdxf")
+    previous_propagation = library_log.propagate
+    library_log.propagate = False
+    silent = logging.NullHandler()
+    library_log.addHandler(silent)
     try:
         try:
             try:
@@ -109,7 +119,10 @@ def main(
                 raise EngineError("INVALID_REQUEST") from None
             request = parse_request(raw_request, args.operation)
             envelope["context"] = request["context"]
-            verify_artifact(args.input, request["context"])
+            # The production reader verifies and decodes the same byte snapshot.
+            # Preserve the verification gate for injected readers as well.
+            if reader is not read_dxf:
+                verify_artifact(args.input, request["context"])
             drawing = reader(args.input, request)
             operation = inspect if args.operation == "inspect" else extract
             result = operation(drawing, request)
@@ -133,4 +146,6 @@ def main(
             return 1
         return status
     finally:
+        library_log.removeHandler(silent)
+        library_log.propagate = previous_propagation
         signal.signal(signal.SIGTERM, previous_term_handler)

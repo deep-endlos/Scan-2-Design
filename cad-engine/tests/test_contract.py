@@ -54,18 +54,29 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(list(self.root.glob(".cad-response-*")), [])
                 self.response.unlink()
 
-    def test_module_entry_point_and_sanitized_unimplemented_error(self):
+    def test_module_entry_point_reports_ambiguous_units(self):
         request = VECTORS["cases"][0]["request"]
         process = subprocess.run(
             [sys.executable, "-m", "cad_engine", *self.arguments(request)],
             env=os.environ.copy(), capture_output=True, timeout=10, check=False,
         )
-        self.assertEqual(process.returncode, 1)
+        self.assertEqual(process.returncode, 0)
         self.assertEqual(process.stdout, b"")
         self.assertEqual(process.stderr, b"")
         self.assertEqual(self.result(), {
             "schemaVersion": 1, "engineVersion": "0.1.0", "operation": "inspect",
-            "context": request["context"], "status": "error", "error": {"code": "NOT_IMPLEMENTED"},
+            "context": request["context"], "status": "review_required",
+            "diagnostics": [{"code": "AMBIGUOUS_UNITS", "stage": "ingestion", "severity": "warning", "count": 1, "examples": []}],
+            "inspection": {
+                "modelBoundsWcs": {"min": {"x": -10, "y": 15}, "max": {"x": 77, "y": 15}},
+                "layers": [
+                    {"name": "0", "modelEntityCount": 0, "paperEntityCount": 0},
+                    {"name": "Defpoints", "modelEntityCount": 0, "paperEntityCount": 0},
+                    {"name": "WALL", "modelEntityCount": 1, "paperEntityCount": 0},
+                ],
+                "suggestedUnits": [], "suggestedWallMode": None, "suggestedRegionWcs": None,
+            },
+            "reasons": ["AMBIGUOUS_UNITS"],
         })
 
     def test_digest_mismatch_does_not_call_decoder(self):
