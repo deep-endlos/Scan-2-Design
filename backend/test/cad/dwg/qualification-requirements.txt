@@ -1,0 +1,1 @@
+shapely==2.1.2 --hash=sha256:1e7d4d7ad262a48bb44277ca12c7c78cb1b0f56b32c10734ec9a1d30c0b0c54b
