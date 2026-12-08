@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 from collections import Counter
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal, overload
@@ -22,7 +23,7 @@ from ..contracts.wire import Diagnostic, IngestedDrawing, LayerInventory, Reques
 from . import limits
 from .annotations import dimension_record, text_record
 from .limits import ExpansionBudget
-from .metadata import DrawingMetadata, EntityDetails, EntityStyle, drawing_with_metadata
+from .metadata import AuthoredArc, DrawingMetadata, EntityDetails, EntityStyle, drawing_with_metadata, insert_key
 from .paths import (
     PATH_TYPES, UnsupportedCoordinates, UnsupportedPath, entity_path, hatch_footprints, valid_vector, xy,
 )
@@ -146,7 +147,7 @@ class Reader:
 
     def ignore(self, common: Record, details: EntityDetails, reason: IgnoredReason, code: IngestionCode) -> None:
         self.report(code, common["ref"])
-        self.add({**common, "kind": "ignored", "reason": reason}, details)
+        self.add({**common, "kind": "ignored", "reason": reason}, replace(details, ingestion_code=code))
 
     def visit(
         self, entity: DXFEntity, space: Space, transform: Matrix44,
@@ -188,7 +189,10 @@ class Reader:
                 if isinstance(entity, Arc):
                     ocs = entity.ocs()
                     center = xy(transform.transform(ocs.to_wcs(entity.dxf.center)))
-                    details = replace(details, arc_center_wcs=center)
+                    details = replace(details, arc_center_wcs=center, authored_arc=AuthoredArc(
+                        entity.dxf.center.xyz, entity.dxf.extrusion.xyz, entity.dxf.radius,
+                        entity.dxf.start_angle, entity.dxf.end_angle,
+                    ))
                     u, v = transform.transform_direction(ocs.ux), transform.transform_direction(ocs.uy)
                     if math.isclose(u.magnitude, v.magnitude, rel_tol=1e-9) and abs(u.dot(v)) <= 1e-9 * u.magnitude * v.magnitude:
                         path["arcCenterWcs"] = center
@@ -254,6 +258,9 @@ class Reader:
                 instance = {"handle": common["ref"]["handle"], "block": block_name, "row": row, "column": column}
                 path = [*common["ref"]["insertPath"], instance]
                 transform = matrix * Matrix44.translate(*offset) * parent if offset else matrix * parent
+                matrix_values = tuple(transform)
+                if all(map(math.isfinite, matrix_values)):
+                    self.metadata.insert_matrices[insert_key(path)] = matrix_values
                 for child in block:
                     self.visit(child, common["space"], transform, path, (*active, key), common["effectiveLayer"], details.style)
                 # Attached attributes already use the INSERT's containing coordinate
@@ -356,11 +363,12 @@ def source_space(
 
 
 def read_dxf(input_path: Path, request: Request) -> IngestedDrawing:
-    artifact = request["context"]["artifact"]
+    artifact = deepcopy(request["context"]["artifact"])
     doc, source, recovered, audit = decode(verified_bytes(input_path, artifact), artifact["dxfRevision"])
     metadata = DrawingMetadata(
         original_revision=source.header["$ACADVER"], decoded_revision=doc.dxfversion,
         length_format=header_number(source, "$LUNITS", int), measurement_system=header_number(source, "$MEASUREMENT", int),
         dimension_length_factor=header_number(source, "$DIMLFAC", float), recovered=recovered, audit_fixes=audit,
+        artifact=artifact,
     )
     return Reader(doc, source, artifact["sha256"], metadata).draw()

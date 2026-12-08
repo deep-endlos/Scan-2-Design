@@ -1,19 +1,27 @@
 """Admit model-space architectural evidence and select one working region."""
 
+from __future__ import annotations
+
 import re
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from math import dist
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from shapely import LineString, Point as GeometryPoint, box, union_all
 from shapely.geometry.base import BaseGeometry
 
 from ..contracts.records import Bounds, CadRecords, EntityRef, Point, Unit
-from ..contracts.wire import LayerRole, Overrides
+from ..contracts.wire import LayerRole, MM_PER_UNIT, Overrides
 from ..geometry import wcs_to_mm
+from ..ingest.architecture import (
+    DECORATIVE_ROLES, ArchitecturalObservations, Role as EvidenceRole, named_roles, override_roles,
+)
 from .model import Axis, BoundsTuple, Budget, Diagnostics, SNAP, SpatialIndex, XY, ordered_axis, point
+
+if TYPE_CHECKING:
+    from ..ingest.reader import CadEntity
 
 Role = Literal["wall", "door", "window", "column", "beam", "structure"]
 
@@ -46,6 +54,134 @@ def model_roles(name: str) -> set[Role]:
     if len(roles) > 1:
         roles.discard("structure")
     return roles
+
+
+RoleOrigin = Literal[
+    "user", "entity_type", "effective_layer", "authored_layer", "insert_name",
+    "swing_leaf", "parallel_faces_at_swing", "opening_assembly",
+]
+RoleConfidence = Literal["confirmed", "high", "medium", "low", "conflicting", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class RoleSignal:
+    role: EvidenceRole | Literal["ignore"]
+    origin: RoleOrigin
+    supporting_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RoleDecision:
+    role: EvidenceRole | None
+    confidence: RoleConfidence
+    signals: tuple[RoleSignal, ...]
+    reason: str
+
+
+def compatible_shape(record: CadEntity, role: EvidenceRole, architecture: ArchitecturalObservations) -> bool:
+    if record["kind"] not in ("path", "hatch"):
+        return False
+    kind = record["entityType"]
+    if role == "wall":
+        return kind in _WALL_ENTITY_TYPES
+    if role == "door":
+        return (kind == "ARC" and record["id"] in architecture.swings) or kind in _WALL_ENTITY_TYPES
+    if role in ("window", "beam"):
+        return kind in _WALL_ENTITY_TYPES
+    if role in ("column", "structure"):
+        return record["kind"] == "hatch" or record["path"]["closed"]
+    return True
+
+
+def classify_evidence(
+    records: CadRecords, layer_roles: dict[str, LayerRole], architecture: ArchitecturalObservations, unit: Unit | None,
+) -> dict[str, RoleDecision]:
+    """Classify source primitives for downstream V3 consumers."""
+    overrides = override_roles(layer_roles)
+    lexicon: dict[str, frozenset[EvidenceRole]] = {}
+    wall_support: dict[str, set[str]] = defaultdict(set)
+    door_support: dict[str, set[str]] = defaultdict(set)
+    wall_verified_swings: dict[str, set[str]] = defaultdict(set)
+    factor = MM_PER_UNIT[unit] if unit else None
+    for swing_id, leaf_id in architecture.leaves.items():
+        door_support[swing_id].add(leaf_id)
+        door_support[leaf_id].add(swing_id)
+    for pair in architecture.wall_pairs:
+        for swing_id in pair.swing_ids:
+            swing = architecture.swings[swing_id]
+            if factor and not (50 <= pair.width * factor <= 650 and pair.overlap * factor >= 1000
+                               and 500 <= swing.radius * factor <= 1500):
+                continue
+            wall_verified_swings[swing_id].update(pair.ids)
+            wall_verified_swings[architecture.leaves[swing_id]].update(pair.ids)
+            for own, other in (pair.ids, pair.ids[::-1]):
+                wall_support[own].update((other, swing_id, architecture.leaves[swing_id]))
+
+    result: dict[str, RoleDecision] = {}
+    for record in sorted(records["entities"], key=lambda row: row["id"]):
+        record_id = record["id"]
+        layer = record["effectiveLayer"]
+        override = overrides.get(layer.casefold())
+        names: list[tuple[RoleOrigin, str]] = [("effective_layer", layer)]
+        if record["authoredLayer"] != layer:
+            names.append(("authored_layer", record["authoredLayer"]))
+        names.extend(("insert_name", step["block"]) for step in record["ref"]["insertPath"])
+        signals: dict[RoleSignal, None] = {}
+        if override:
+            signals[RoleSignal(override, "user")] = None
+        for origin, name in names:
+            if name not in lexicon:
+                lexicon[name] = named_roles(name)
+            for role in sorted(lexicon[name]):
+                signals[RoleSignal(role, origin)] = None
+        lexical_roles = {signal.role for signal in signals if signal.origin != "user"}
+        if peers := door_support.get(record_id):
+            signals[RoleSignal("door", "swing_leaf", tuple(sorted(peers)[:20]))] = None
+            if faces := wall_verified_swings.get(record_id):
+                signals[RoleSignal("door", "opening_assembly", tuple(sorted(faces)[:20]))] = None
+        if peers := wall_support.get(record_id):
+            signals[RoleSignal("wall", "parallel_faces_at_swing", tuple(sorted(peers)[:20]))] = None
+
+        role: EvidenceRole | None = None
+        confidence: RoleConfidence
+        if override == "ignore":
+            confidence, reason = "confirmed", "user_excluded"
+        elif record["kind"] in ("dimension", "text"):
+            role = "dimension" if record["kind"] == "dimension" else "annotation"
+            signals[RoleSignal(role, "entity_type")] = None
+            confidence, reason = "high", "entity_type"
+        elif override:
+            role, confidence, reason = override, "confirmed", "user_role"
+        elif lexical_roles & DECORATIVE_ROLES:
+            if lexical_roles - DECORATIVE_ROLES:
+                confidence, reason = "conflicting", "conflicting_roles"
+            else:
+                role = next(iter(lexical_roles)) if len(lexical_roles) == 1 else "decoration"
+                confidence, reason = "medium", "decorative_context"
+        elif record["kind"] == "ignored" and record["reason"] == "decoration":
+            role, confidence, reason = "decoration", "high", "entity_type"
+            signals[RoleSignal(role, "entity_type")] = None
+        else:
+            hypotheses = {signal.role for signal in signals if signal.role != "ignore"}
+            if len(hypotheses) > 1:
+                hypotheses.discard("structure")
+            if len(hypotheses) > 1:
+                confidence, reason = "conflicting", "conflicting_roles"
+            elif not hypotheses:
+                confidence, reason = "unknown", "no_role_evidence"
+            else:
+                hypothesis = next(iter(hypotheses))
+                corroborated = not architecture.limited and any(
+                    signal.origin in ("opening_assembly", "parallel_faces_at_swing") for signal in signals
+                )
+                if not compatible_shape(record, hypothesis, architecture):
+                    confidence, reason = "conflicting", "incompatible_shape"
+                elif (corroborated and factor) or hypothesis in lexical_roles:
+                    role, confidence, reason = hypothesis, "medium", "corroborated_geometry" if corroborated else "named_shape"
+                else:
+                    confidence, reason = "low", "uncorroborated_geometry"
+        result[record_id] = RoleDecision(role, confidence, tuple(signals), reason)
+    return result
 
 
 def metric_xy(p: Point, unit: Unit) -> XY:

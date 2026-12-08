@@ -1,0 +1,26 @@
+{
+  "unit": "mm",
+  "unitReason": "corroborated_geometry",
+  "region": "unresolved",
+  "rows": {
+    "face-a": ["accepted", "wall"],
+    "face-b": ["accepted", "wall"],
+    "leaf": ["accepted", "door"],
+    "stair": ["accepted", "stair"],
+    "window": ["accepted", "window"],
+    "beam": ["accepted", "beam"],
+    "unknown": ["unresolved", null],
+    "swing": ["accepted", "door"],
+    "plumbing": ["unresolved", null],
+    "furniture": ["excluded", "furniture"],
+    "enclosure-a": ["accepted", "wall"],
+    "enclosure-b": ["accepted", "wall"],
+    "column": ["accepted", "column"],
+    "unknown-box": ["unresolved", null]
+  },
+  "shortCopyGroup": {
+    "pointsMmUnoriented": [[4100, 0], [4100.25, 0]],
+    "sourceKeysUnordered": ["short", "short-copy"],
+    "dispositionsUnordered": ["accepted", "excluded"]
+  }
+}

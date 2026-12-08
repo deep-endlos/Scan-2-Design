@@ -3,8 +3,15 @@
 from dataclasses import dataclass, field
 from typing import cast
 
-from ..contracts.records import CadRecords, Point
-from ..contracts.wire import Diagnostic, IngestedDrawing, LayerInventory
+from ..contracts.records import CadRecords, InsertInstance, Point
+from ..contracts.wire import Artifact, Diagnostic, IngestedDrawing, LayerInventory
+
+InsertKey = tuple[tuple[str, int, int], ...]
+MatrixValues = tuple[float, ...]
+
+
+def insert_key(path: list[InsertInstance]) -> InsertKey:
+    return tuple((step["handle"], step["row"], step["column"]) for step in path)
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +22,15 @@ class EntityStyle:
     lineweight: int = -3
     visible: bool = True
     transparency: float = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoredArc:
+    center_ocs: tuple[float, float, float]
+    extrusion: tuple[float, float, float]
+    radius: float
+    start_angle_deg: float
+    end_angle_deg: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +54,8 @@ class EntityDetails:
     dimension_length_factor: float | None = None
     dimension_format: int | None = None
     dimension_precision: int | None = None
+    authored_arc: AuthoredArc | None = None
+    ingestion_code: str | None = None
 
 
 @dataclass(slots=True)
@@ -54,6 +72,8 @@ class DrawingMetadata:
     block_units: dict[str, int] = field(default_factory=dict)
     top_level_types: dict[str, dict[str, int]] = field(default_factory=dict)
     entities: dict[str, EntityDetails] = field(default_factory=dict)
+    artifact: Artifact | None = None
+    insert_matrices: dict[InsertKey, MatrixValues] = field(default_factory=dict)
 
 
 class _Drawing(dict):
