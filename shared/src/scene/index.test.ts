@@ -236,6 +236,75 @@ describe("buildSceneModel", () => {
     expect(sceneModelSchema.safeParse(model).success).toBe(true);
   });
 
+  it("keeps a floor-level door cut beneath an independently elevated continuous beam", () => {
+    const document = plan({
+      nodes: [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 5000, y: 0 },
+      ],
+      walls: [wall("shared", "a", "b")],
+      openings: [
+        {
+          id: "door_bedroom_living",
+          kind: "door",
+          wallId: "shared",
+          offsetMm: 1100,
+          widthMm: 900,
+          heightMm: 2100,
+          sillHeightMm: 0,
+        },
+      ],
+    });
+    document.levels[0]!.structural.push({
+      id: "beam_over_shared_wall",
+      kind: "beam",
+      geometry: {
+        shape: "segment",
+        a: { x: 75, y: 0 },
+        b: { x: 4925, y: 0 },
+        widthMm: 250,
+        depthMm: 300,
+      },
+      elevation: { bottomMm: 2400, topMm: 2700 },
+      status: "confirmed",
+      detectedBy: "user",
+      confidence: 1,
+    });
+
+    const model = buildSceneModel(document);
+    const sideFaces = model.meshes.filter(
+      (mesh) => mesh.name === "wall:shared:A" || mesh.name === "wall:shared:B",
+    );
+    expect(sideFaces).toHaveLength(2);
+    expect(
+      projectionHits(model, { x: 1500, y: 1000 }, "z", (mesh) =>
+        sideFaces.includes(mesh as SceneSurface),
+      ),
+    ).toHaveLength(0);
+    expect(
+      projectionHits(model, { x: 1500, y: 2200 }, "z", (mesh) =>
+        sideFaces.includes(mesh as SceneSurface),
+      ),
+    ).toHaveLength(2);
+    const beam = model.meshes.find(
+      ({ name }) => name === "beam:beam_over_shared_wall",
+    );
+    expect(beam).toMatchObject({
+      geometry: "box",
+      center: { y: 2550 },
+      size: { y: 300 },
+      metadata: { kind: "beam", id: "beam_over_shared_wall" },
+    });
+    if (beam?.geometry === "box") {
+      expect(beam.center.y - beam.size.y / 2).toBeGreaterThan(2100);
+    }
+    expect(
+      model.meshes.find(({ name }) => name === "opening:door_bedroom_living"),
+    ).toMatchObject({
+      metadata: { kind: "opening", id: "door_bedroom_living" },
+    });
+  });
+
   it.each([
     ["left", ["leaf-start"], [75]],
     ["right", ["leaf-end"], [105]],

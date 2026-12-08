@@ -116,6 +116,59 @@ function makeSixtyWalls(): FloorplanDocument {
   return { ...fixture, levels: [level] };
 }
 
+function makeDoorBeamOverlap(): FloorplanDocument {
+  const level: Level = {
+    ...fixtureLevel,
+    id: "level_door_beam_overlap",
+    openings: [
+      {
+        id: "open_overlap_near_column",
+        wallId: "wall_1",
+        kind: "door",
+        offsetMm: 350,
+        widthMm: 950,
+        heightMm: 2100,
+        sillHeightMm: 0,
+      },
+      {
+        id: "open_overlap_second",
+        wallId: "wall_1",
+        kind: "door",
+        offsetMm: 2700,
+        widthMm: 800,
+        heightMm: 2100,
+        sillHeightMm: 0,
+      },
+    ],
+    structural: fixtureLevel.structural.map((item) =>
+      item.kind === "beam"
+        ? {
+            ...item,
+            id: "beam_overlapping_doors",
+            geometry: {
+              shape: "segment",
+              a: { x: 75, y: 0 },
+              b: { x: 4525, y: 0 },
+              widthMm: 250,
+              depthMm: 300,
+            },
+            elevation: { bottomMm: 2400, topMm: 2700 },
+          }
+        : {
+            ...item,
+            geometry: {
+              shape: "rect",
+              center: { x: 1450, y: 0 },
+              widthMm: 300,
+              depthMm: 300,
+              rotationDeg: 0,
+            },
+          },
+    ),
+  };
+  return { ...fixture, levels: [level] };
+}
+
 const raster = { widthPx: 640, heightPx: 480 };
 function makeRaster() {
   const canvas = window.document.createElement("canvas");
@@ -248,6 +301,7 @@ const names = [
   "raster",
   "dxf-layers",
   "60-walls",
+  "door-beam-overlap",
   "save-acknowledgement",
 ];
 const story =
@@ -281,7 +335,13 @@ createRoot(root).render(
       <DxfStory />
     ) : (
       <DocumentStory
-        initial={story === "60-walls" ? makeSixtyWalls() : selected}
+        initial={
+          story === "60-walls"
+            ? makeSixtyWalls()
+            : story === "door-beam-overlap"
+              ? makeDoorBeamOverlap()
+              : selected
+        }
         acknowledgeSaves={story === "save-acknowledgement"}
       />
     )}

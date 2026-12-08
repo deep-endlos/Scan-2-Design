@@ -101,6 +101,44 @@ test("edits DXF fixture geometry and metadata with accessible controls and keybo
   expect((await readLevel(page)).openings).toHaveLength(level.openings.length);
 });
 
+test("keeps multiple doors visible and independently pickable beneath a continuous beam", async ({
+  page,
+}) => {
+  await page.goto("/?story=door-beam-overlap");
+  const level = await readLevel(page);
+  expect(level.openings).toHaveLength(2);
+  expect(level.openings.every(({ wallId }) => wallId === "wall_1")).toBe(true);
+  const canvas = page.getByLabel(
+    "Floor plan. Use arrow keys to pan and plus or minus to zoom.",
+  );
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  const viewport = page.locator("[data-plan-viewport]");
+  const box = (await viewport.boundingBox())!;
+  const fitted = fitPlan(
+    { width: box.width, height: box.height },
+    { min: { x: -75, y: -75 }, max: { x: 8075, y: 6575 } },
+  );
+
+  const firstDoor = planToScreen({ x: 825, y: 0 }, fitted);
+  await page.mouse.click(box.x + firstDoor.x, box.y + firstDoor.y);
+  await expect(page.getByLabel("Plan element")).toHaveValue(
+    JSON.stringify(["opening", level.openings[0]!.id]),
+  );
+
+  const exposedBeam = planToScreen({ x: 2200, y: 0 }, fitted);
+  await page.mouse.click(box.x + exposedBeam.x, box.y + exposedBeam.y);
+  await expect(page.getByLabel("Plan element")).toHaveValue(
+    JSON.stringify(["structural", "beam_overlapping_doors"]),
+  );
+
+  const secondDoor = planToScreen({ x: 3100, y: 0 }, fitted);
+  await page.mouse.click(box.x + secondDoor.x, box.y + secondDoor.y);
+  await expect(page.getByLabel("Plan element")).toHaveValue(
+    JSON.stringify(["opening", level.openings[1]!.id]),
+  );
+  await expect(canvas.locator("canvas")).toHaveCount(2);
+});
+
 test("picks image calibration points and traces a numeric-length wall in millimetres", async ({
   page,
 }) => {

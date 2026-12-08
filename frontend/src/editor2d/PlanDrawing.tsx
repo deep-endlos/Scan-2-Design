@@ -239,47 +239,6 @@ export const PlanDrawing = memo(function PlanDrawing({
                 onTap={pickWall}
               />
             ))}
-            {openings.map((opening) => {
-              // Keep invalid imported openings visible at their stored positions for correction.
-              const from = pointAlong(a, b, opening.offsetMm);
-              const to = pointAlong(a, b, opening.offsetMm + opening.widthMm);
-              const pick = () => onPick({ type: "opening", id: opening.id });
-              const stroke = selected("opening", opening.id)
-                ? selectedColor
-                : "#527a95";
-              const tick = (point: Point) => {
-                const half = wall.thicknessMm / 2;
-                const dx = -Math.sin(angle) * half;
-                const dy = -Math.cos(angle) * half;
-                return points([
-                  { x: point.x + dx, y: point.y + dy },
-                  { x: point.x - dx, y: point.y - dy },
-                ]);
-              };
-              return (
-                <Group key={opening.id} onClick={pick} onTap={pick}>
-                  <Line
-                    points={points([from, to])}
-                    stroke={stroke}
-                    strokeWidth={2 / scale}
-                    hitStrokeWidth={Math.max(wall.thicknessMm, 14 / scale)}
-                    dash={
-                      opening.kind === "window" ? [] : [5 / scale, 3 / scale]
-                    }
-                  />
-                  <Line
-                    points={tick(from)}
-                    stroke={stroke}
-                    strokeWidth={2 / scale}
-                  />
-                  <Line
-                    points={tick(to)}
-                    stroke={stroke}
-                    strokeWidth={2 / scale}
-                  />
-                </Group>
-              );
-            })}
             {(active || length * scale >= 86) && (
               <Text
                 x={center.x + Math.sin(angle) * labelOffset - labelWidth / 2}
@@ -306,6 +265,7 @@ export const PlanDrawing = memo(function PlanDrawing({
           return (
             <Line
               key={item.id}
+              name={`structural-${item.id}`}
               points={points(structureOutline(item))}
               closed
               fill={item.status === "suggested" ? "#ffd88d" : "#91a5b5"}
@@ -317,6 +277,56 @@ export const PlanDrawing = memo(function PlanDrawing({
             />
           );
         })}
+      {/* Aperture marks sit above structural footprints so overlapping beams remain
+          visible while the door retains the topmost, independent hit target. */}
+      {level.walls.flatMap((wall) => {
+        const a = nodes.get(wall.startNodeId);
+        const b = nodes.get(wall.endNodeId);
+        if (!a || !b) return [];
+        const length = distance(a, b);
+        if (!length) return [];
+        const angle = Math.atan2(a.y - b.y, b.x - a.x);
+        return (byWall.get(wall.id) ?? []).map((opening) => {
+          // Keep invalid imported openings visible at their stored positions for correction.
+          const from = pointAlong(a, b, opening.offsetMm);
+          const to = pointAlong(a, b, opening.offsetMm + opening.widthMm);
+          const pick = () => onPick({ type: "opening", id: opening.id });
+          const stroke = selected("opening", opening.id)
+            ? selectedColor
+            : "#527a95";
+          const tick = (point: Point) => {
+            const half = wall.thicknessMm / 2;
+            const dx = -Math.sin(angle) * half;
+            const dy = -Math.cos(angle) * half;
+            return points([
+              { x: point.x + dx, y: point.y + dy },
+              { x: point.x - dx, y: point.y - dy },
+            ]);
+          };
+          return (
+            <Group
+              key={opening.id}
+              name={`opening-${opening.id}`}
+              onClick={pick}
+              onTap={pick}
+            >
+              <Line
+                points={points([from, to])}
+                stroke={stroke}
+                strokeWidth={2 / scale}
+                hitStrokeWidth={Math.max(wall.thicknessMm, 14 / scale)}
+                dash={opening.kind === "window" ? [] : [5 / scale, 3 / scale]}
+              />
+              <Line
+                points={tick(from)}
+                stroke={stroke}
+                strokeWidth={2 / scale}
+              />
+              <Line points={tick(to)} stroke={stroke} strokeWidth={2 / scale} />
+            </Group>
+          );
+        });
+      })}
       {showNodes &&
         level.nodes.map((node) => {
           const pick = () => onPick({ type: "node", id: node.id });
