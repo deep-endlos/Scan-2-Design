@@ -24,6 +24,19 @@ Open [the dashboard](http://127.0.0.1:8080/scan-design). The same gateway serves
 
 `docker compose up -d --build --wait` waits for the running services to report healthy. `storage-init` should exit with code 0 after verifying or creating the bucket. [Service inventory, configuration and troubleshooting](docs/INFRASTRUCTURE.md)
 
+## Inspect MongoDB and Redis from the host
+
+Use the desktop override with the same project name and environment file as your running stack. This recreates MongoDB and Redis with loopback ports and keeps their named volumes. For the `sd-cad-local` project:
+
+```powershell
+docker compose --env-file .env.compose -p sd-cad-local -f compose.yaml -f compose.desktop.yaml up -d --no-deps --wait mongo redis
+```
+
+- In MongoDB Compass, connect to `mongodb://127.0.0.1:27019/?authSource=admin&directConnection=true` and use `MONGO_USER` and `MONGO_PASSWORD` in the authentication settings. Select the database configured by `SD_DATABASE`. Direct connection keeps Compass on the loopback address instead of following the replica set's internal hostname.
+- In Redis Insight, use host `127.0.0.1`, port `6382`, username `default`, and the value of `REDIS_PASSWORD`.
+
+Set `MONGO_PORT` or `REDIS_PORT` in the full-stack environment file to use a different host port. Include the override in subsequent `up` commands to keep the ports published.
+
 ## Logs, stop and resume
 
 ```powershell
