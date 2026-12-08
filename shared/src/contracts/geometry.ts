@@ -18,6 +18,7 @@ export interface GeometryOptions {
 }
 
 export interface ValidateFloorplanOptions extends GeometryOptions {
+  requireRoomAgreement?: boolean;
   stage: ValidationStage;
 }
 

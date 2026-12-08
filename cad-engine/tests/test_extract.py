@@ -17,8 +17,7 @@ from cad_engine.contracts.wire import MM_PER_UNIT
 from cad_engine.extraction import extract_drawing
 from cad_engine.extraction.classification import classify
 from cad_engine.extraction.model import Budget, Diagnostics, ref_key
-from cad_engine.extraction.structure import extract_structure
-from cad_engine.extraction.walls import infer_wall_runs, merge_runs, split_junctions
+from cad_engine.extraction.walls import infer_wall_runs
 
 ROOT = Path(__file__).resolve().parents[2]
 MOCKS = Path(__file__).parent / "fixtures" / "extraction"
@@ -67,7 +66,7 @@ def request(digest="0" * 64, size=100, revision="AC1024", overrides=None):
     }
 
 
-def mock_extract(entities, *, unit="mm", overrides=None, bounds=None):
+def mock_extract(entities, *, unit="mm", overrides=None, bounds=None, editable_draft=False):
     drawing = {"diagnostics": [], "records": {"schemaVersion": 1, "coordinateSystem": "wcs_drawing_units",
                "modelBoundsWcs": bounds, "insunits": None, "entities": entities}}
     inspection = {"modelBoundsWcs": bounds, "suggestedRegionWcs": None, "suggestedWallMode": None,
@@ -76,7 +75,7 @@ def mock_extract(entities, *, unit="mm", overrides=None, bounds=None):
         "status": "review_required", "inspection": inspection, "diagnostics": [], "reasons": ["AMBIGUOUS_UNITS"],
     }
     with patch("cad_engine.extraction.inspect_drawing", return_value=inspected):
-        return extract_drawing(drawing, request(overrides=overrides))
+        return extract_drawing(drawing, request(overrides=overrides), editable_draft=editable_draft)
 
 
 def assert_fixture(test, candidate, name):
@@ -316,9 +315,61 @@ class ExtractionMocks(unittest.TestCase):
         self.assertEqual({structure["status"] for structure in structures}, {"suggested"})
 
 
-@unittest.skipUnless(os.environ.get("CAD_EXTRACTION_REAL") == "1", "Set CAD_EXTRACTION_REAL=1 with Agent 10 and local datasets")
+    def test_structural_boundary_closes_interrupted_wall_and_dissolves_overlaps(self):
+        records = [
+            line("A", (0, 0), (6000, 0)),
+            line("B", (6000, 0), (6000, 4000)),
+            line("C", (6000, 4000), (3000, 4000)),
+            line("D", (2400, 4000), (0, 4000)),
+            line("E", (0, 4000), (0, 0)),
+            line("F", (2000, 0), (6000, 0)),
+            line("10", (0, 0), (6000, 0)),
+            shape("11", rectangle(2400, 3800, 3000, 4200), "COLUMNS"),
+            shape("12", rectangle(7020, 3950, 7620, 4450), "COLUMNS"),
+        ]
+        result = mock_extract(records)
+        level, = result["document"]["levels"]
+        room, = level["rooms"]
+        self.assertAlmostEqual(room["areaSqMm"], 6000 * 4000 - 600 * 200)
+        column, = level["structural"]
+        self.assertEqual(column["geometry"]["center"], point(2700, 4000))
+        self.assertFalse(any("11" in wall["source"]["ref"].split("+") for wall in level["walls"]))
+        self.assertEqual(mock_extract(records[::-1]), result)
+
+        rcc = shape("11", rectangle(2400, 3800, 3000, 4200), "S-RCC")
+        result = mock_extract([*records[:7], rcc])
+        self.assertEqual(len(result["document"]["levels"][0]["rooms"]), 1)
+
+    def test_glazing_closes_room_and_does_not_bridge_large_gaps(self):
+        records = [
+            line("A", (0, 0), (6000, 0)),
+            line("B", (6000, 0), (6000, 4000)),
+            line("C", (0, 4000), (0, 0)),
+            line("D", (0, 4000), (6000, 4000), "GLAZING"),
+        ]
+        level, = mock_extract(records)["document"]["levels"]
+        self.assertEqual(len(level["walls"]), 3)
+        self.assertEqual(level["rooms"][0]["areaSqMm"], 24_000_000)
+        short_gap = [*records[:3], line("D", (0, 4000), (5995, 4000), "GLAZING")]
+        self.assertEqual(len(mock_extract(short_gap)["document"]["levels"][0]["rooms"]), 1)
+        long_gap = [*records[:3], line("D", (0, 4000), (5900, 4000), "GLAZING")]
+        self.assertIn("INCOMPLETE_TOPOLOGY", mock_extract(long_gap)["reasons"])
+
+    def test_open_layout_can_return_editable_walls_without_a_selected_region(self):
+        records = [line("A", (0, 0), (6000, 0)), line("B", (6000, 0), (6000, 4000)),
+                   line("C", (0, 0), (0, 4000))]
+        self.assertEqual(mock_extract(records)["reasons"], ["INCOMPLETE_TOPOLOGY"])
+        candidate = mock_extract(records, editable_draft=True)
+        level, = candidate["document"]["levels"]
+        self.assertEqual(len(level["walls"]), 3)
+        self.assertEqual(level["rooms"], [])
+        self.assertIsNone(level["ceilingHeightMm"])
+        self.assertTrue(any(row["code"] == "INCOMPLETE_TOPOLOGY" for row in candidate["diagnostics"]))
+
+
+@unittest.skipUnless(os.environ.get("CAD_EXTRACTION_REAL") == "1", "Set CAD_EXTRACTION_REAL=1 with the local datasets")
 class RealIngestion(unittest.TestCase):
-    def run_cli(self, name, *, revision="AC1024", operation="extract", overrides=None):
+    def run_cli(self, name, *, revision="AC1024", operation="extract", overrides=None, editable_draft=False):
         source = DATASETS / f"{name}.dxf"
         data = source.read_bytes()
         control = request(hashlib.sha256(data).hexdigest(), len(data), revision, overrides)
@@ -329,7 +380,8 @@ class RealIngestion(unittest.TestCase):
             input_json, output_json = Path(scratch) / "request.json", Path(scratch) / "output.json"
             input_json.write_text(json.dumps(control), encoding="utf-8")
             result = subprocess.run([sys.executable, "-m", "cad_engine", operation, str(source),
-                                     "--request", str(input_json), "--output", str(output_json)],
+                                     "--request", str(input_json), "--output", str(output_json),
+                                     *(["--editable-draft"] if editable_draft else [])],
                                     capture_output=True, timeout=45)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, b"")
@@ -344,18 +396,18 @@ class RealIngestion(unittest.TestCase):
                 self.assertEqual(output["registration"]["dxfSha256"], load(REFERENCES / f"{name}.json")["sha256"])
                 assert_fixture(self, output, name)
 
-    def test_office_dimensional_evidence_region_review_and_exclusions(self):
+    def test_office_dimensional_evidence_and_exclusions(self):
         from cad_engine.ingest import read_dxf
 
+        inspection = self.run_cli("704", revision="AC1014", operation="inspect")
+        self.assertEqual(inspection["inspection"]["suggestedUnits"], [{"unit": "in", "evidence": ["dimension"]}])
         output = self.run_cli("704", revision="AC1014")
-        self.assertEqual(output["inspection"]["suggestedUnits"], [{"unit": "in", "evidence": ["dimension"]}])
-        self.assertEqual(output["status"], "review_required")
-        self.assertIn("AMBIGUOUS_REGION", output["reasons"])
-        self.assertNotIn("document", output)
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["registration"]["measurement"], {"unit": "in", "mmPerDrawingUnit": 25.4})
+        self.assertEqual(output["registration"]["dxfSha256"],
+                         "ef38a03094f1560c9a5243dcd686c4298779c9168bdf278f886635a2c43ee759")
+        self.assertTrue(any(row["code"] == "INCOMPLETE_TOPOLOGY" for row in output["diagnostics"]))
 
-        # The suggested region is a diagnostic probe and has no independent office reference.
-        region = output["inspection"]["suggestedRegionWcs"]
-        self.assertIsNotNone(region)
         drawing = read_dxf(DATASETS / "704.dxf", {"schemaVersion": 1, "operation": "extract", "overrides": {},
                                                   "context": output["context"]})
         diagnostics = Diagnostics(drawing["diagnostics"])
@@ -364,16 +416,35 @@ class RealIngestion(unittest.TestCase):
         false_faces = [feature for feature in all_features if feature.ref["handle"] in false_handles]
         self.assertEqual(len(false_faces), 2)
         self.assertAlmostEqual(abs(false_faces[0].points[0][0] - false_faces[1].points[0][0]), 369 * MM_PER_UNIT["in"])
-        curated, _ = classify(drawing["records"], "in", {"regionWcs": region}, diagnostics)
-        budget = Budget()
-        walls, _ = infer_wall_runs([feature for feature in curated if feature.role == "wall"], None, budget, diagnostics)
-        wall_refs = [{ref["handle"] for ref in wall.refs} for wall in walls]
+        level, = output["document"]["levels"]
+        wall_refs = [set(wall["source"]["ref"].split("+")) for wall in level["walls"]]
         self.assertTrue(wall_refs)
         self.assertFalse(any(false_handles <= refs for refs in wall_refs))
         self.assertFalse({"7CAA0F", "7CAABD"} & set().union(*wall_refs))
-        structures = extract_structure(curated, split_junctions(merge_runs(walls, budget), budget), [], budget, diagnostics)
+        structures = level["structural"]
         self.assertTrue(structures)
         self.assertTrue(all(structure["status"] == "suggested" for structure in structures))
         self.assertTrue(all(all(ref not in structure["reason"] for ref in ("7CAAC4", "7CAABE", "8B304B"))
                             for structure in structures))
         self.assertEqual(len(structures), len({(structure["kind"], xy(structure["geometry"]["center"])) for structure in structures}))
+        self.assertEqual(Counter(item["kind"] for item in level["openings"]), {"door": 2, "window": 1})
+        self.assertIn("TOILET", {room["label"] for room in level["rooms"]})
+        office, = [room for room in level["rooms"] if room["label"] == "OFFICE"]
+        self.assertTrue(Polygon([xy(p) for p in office["polygon"]]).is_valid)
+        self.assertIsNone(level["ceilingHeightMm"])
+        # Compare with the diagnostic source-line experiment using a range rather than an architectural golden.
+        self.assertAlmostEqual(office["areaSqMm"] / 1e6, 245.764, delta=1)
+
+    def test_office_returns_an_editable_candidate_only_on_explicit_request(self):
+        overrides = {"regionWcs": {"min": point(-15949.54, 13325.82), "max": point(-15816.98, 14437.88)}}
+        strict = self.run_cli("704", revision="AC1014", overrides=overrides)
+        self.assertEqual(strict["status"], "review_required")
+        self.assertIn("INCOMPLETE_TOPOLOGY", strict["reasons"])
+        self.assertNotIn("document", strict)
+        draft = self.run_cli("704", revision="AC1014", overrides=overrides, editable_draft=True)
+        self.assertEqual(draft["status"], "ok")
+        self.assertEqual(draft["registration"]["dxfSha256"], strict["context"]["artifact"]["sha256"])
+        self.assertEqual(draft["registration"]["measurement"], {"unit": "in", "mmPerDrawingUnit": 25.4})
+        level, = draft["document"]["levels"]
+        self.assertTrue(level["walls"])
+        self.assertIsNone(level["ceilingHeightMm"])

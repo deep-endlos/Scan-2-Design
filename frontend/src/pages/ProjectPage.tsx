@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type FloorplanVersion,
   type Job,
@@ -12,7 +12,11 @@ import {
   toCadPlanCamera,
   toCadSourceCamera,
 } from "@scan-design/shared";
-import { detectRooms, suggestStructural } from "@scan-design/shared/geometry";
+import {
+  detectRooms,
+  suggestStructural,
+  validateFloorplan,
+} from "@scan-design/shared/geometry";
 import { errorMessage, request } from "../api/client";
 import { PlanEditor, type PlanSelection } from "../editor2d";
 import type { CadSourceView } from "../cad-source";
@@ -210,6 +214,24 @@ function ProjectFlow({
       ? version
       : undefined;
   const review = saved?.validation?.review;
+  const persistedCadDraft = save.base?.cad?.importedForRepair
+    ? save.base.document
+    : undefined;
+  const draftJunctions = useMemo(
+    () =>
+      persistedCadDraft && !review
+        ? validateFloorplan(persistedCadDraft, {
+            stage: "review",
+            requireRoomAgreement: true,
+          }).issues.filter(
+            (issue) =>
+              (issue.code === "OPEN_ROOM_LOOP" ||
+                issue.code === "DANGLING_WALL") &&
+              (issue.point || issue.ref),
+          )
+        : [],
+    [persistedCadDraft, review],
+  );
   const final = saved?.validation?.final;
   const approved = status === "ready_for_design" && !!final?.report.passed;
   const hasModelStage =
@@ -620,6 +642,36 @@ function ProjectFlow({
               aria-labelledby="layout-heading"
             >
               <h2 id="layout-heading">Review the 2D layout</h2>
+              {cad?.importedForRepair && !review?.report.passed && (
+                <div className="notice">
+                  <p role="status">
+                    This CAD draft may have missing or disconnected walls and
+                    openings. Compare it with the source drawing, repair the
+                    layout, and pass validation to generate 3D.
+                  </p>
+                  {draftJunctions.length > 0 && (
+                    <details>
+                      <summary>Wall junctions to inspect</summary>
+                      <ul className="issue-list">
+                        {draftJunctions.slice(0, 12).map((issue, index) => (
+                          <li key={`${issue.code}:${index}`}>
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => showIssue(issue)}
+                            >
+                              {issue.message}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {draftJunctions.length > 12 && (
+                        <p>Run layout validation to see the full report.</p>
+                      )}
+                    </details>
+                  )}
+                </div>
+              )}
               {cad && (
                 <label className="cad-link">
                   <input

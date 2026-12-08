@@ -61,6 +61,7 @@ export const floorplanVersionSchema = floorplanVersionMetadataSchema
       .strictObject({
         registration: cadRegistrationSchema,
         dimensionsConfirmed: z.boolean(),
+        importedForRepair: z.literal(true).optional(),
       })
       .optional(),
     validation: z

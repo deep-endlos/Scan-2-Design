@@ -8,6 +8,7 @@ import {
   floorplanVersionSchema,
   projectDetailsSchema,
 } from "@scan-design/shared";
+import { fitPlan, planToScreen } from "../src/editor2d/coordinates";
 
 const files = {
   rectangle: [
@@ -424,63 +425,195 @@ test("@cad house preserves architecture and requires provisional dimension revie
   });
 });
 
-test("@cad Office 704 source renders and requires region confirmation", async ({
+test("@cad Office 704 opens a provisional layout automatically", async ({
   page,
 }, info) => {
   test.setTimeout(130_000);
   const path = await createProject(page, "CAD acceptance Office");
   const input = await upload(page, path, "office");
   await expect(
-    page.getByText("Choose the model-space region containing one floor."),
+    page.getByRole("heading", { name: "Review the 2D layout" }),
   ).toBeVisible({ timeout: 65_000 });
-  const reviewReady = performance.now();
-  const initial = await project(page, path);
-  const result =
-    initial.currentJob?.status === "done" && initial.currentJob.result;
-  if (
-    !result ||
-    result.kind !== "cad-process" ||
-    result.outcome.status !== "review_required"
-  )
-    throw new Error("Expected typed CAD review.");
-  expect(result.outcome.inspection.suggestedUnits).toEqual([
-    { unit: "in", evidence: ["dimension"] },
-  ]);
-  expect(initial.currentFloorplanVersionId).toBeUndefined();
+  const layoutReady = performance.now();
   await expect(drawing(page)).toBeVisible();
   const viewerReady = performance.now();
-  const browser = await browserMetrics(page);
   const { access } = await artifact(page, path, input);
   expect(access.artifact.dxfRevision).toBe("AC1014");
-  await page.getByRole("button", { name: "Show suggested area" }).click();
-  await page.getByRole("button", { name: "Use visible area" }).click();
-  await expect(page.getByText(/Selected drawing bounds/)).toBeVisible();
-  await page.getByRole("button", { name: "Use suggested area" }).click();
-  const selectedAt = performance.now();
-  await page.getByRole("button", { name: "Extract selected floor" }).click();
-  await expect
-    .poll(
-      async () => {
-        const next = (await project(page, path)).currentJob;
-        return next?.id !== initial.currentJobId ? next?.status : undefined;
-      },
-      { timeout: 40_000 },
-    )
-    .toBe("done");
-  const reviewed = await project(page, path);
-  const next =
-    reviewed.currentJob?.status === "done" && reviewed.currentJob.result;
-  if (!next || next.kind !== "cad-process")
-    throw new Error("Expected the selected region's processing result.");
+  const draft = await floorplan(page, path);
+  expect(draft.cad?.importedForRepair).toBe(true);
+  expect(draft.cad?.registration.dxfSha256).toBe(input.sha256);
+  expect(draft.cad?.registration.measurement).toEqual({
+    unit: "in",
+    mmPerDrawingUnit: 25.4,
+  });
+  const level = draft.document.levels[0]!;
+  const office = level.rooms.find((room) => room.label === "OFFICE");
+  expect(office?.areaSqMm).toBeGreaterThan(240_000_000);
+  expect(office?.areaSqMm).toBeLessThan(250_000_000);
+  expect(level.rooms.some((room) => room.label === "TOILET")).toBe(true);
+  expect(level.openings.map((opening) => opening.kind).sort()).toEqual([
+    "door",
+    "door",
+    "window",
+  ]);
+  expect(
+    level.structural.every((element) => element.status === "suggested"),
+  ).toBe(true);
+  expect(level.structural.some((element) => element.kind === "column")).toBe(
+    true,
+  );
+  await expect(page.getByRole("button", { name: "Add wall" })).toBeEnabled();
+  await expect(page.getByText(/This CAD draft may have missing/)).toBeVisible();
+  await expect(page.getByText("Wall junctions to inspect")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Generate 3D model" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  await page
+    .locator(".editor-panel")
+    .getByRole("button", { name: "Zoom out", exact: true })
+    .click();
+  await page.screenshot({
+    path: info.outputPath("office-after.png"),
+    fullPage: true,
+  });
+  await info.attach("office-draft-geometry", {
+    contentType: "application/json",
+    body: JSON.stringify({ registration: draft.cad?.registration, level }),
+  });
   await info.attach("office-timings", {
     contentType: "application/json",
     body: JSON.stringify({
       uploadToAcceptanceMs: input.accepted - input.started,
-      uploadToFirstReviewMs: reviewReady - input.started,
+      uploadToLayoutMs: layoutReady - input.started,
       uploadToViewerMs: viewerReady - input.started,
-      selectedRegionProcessingMs: performance.now() - selectedAt,
-      selectedRegionOutcome: next.outcome.status,
-      ...browser,
+      ...(await browserMetrics(page)),
     }),
   });
+
+  await page.reload();
+  await expect(page.getByText(/This CAD draft may have missing/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm height" }).click();
+  await page
+    .getByRole("button", { name: "Confirm reviewed CAD dimensions" })
+    .click();
+  await page.getByRole("button", { name: "Run layout validation" }).click();
+  await expect(
+    page.getByRole("region", { name: "Layout validation" }),
+  ).toContainText("Corrections required");
+  const reviewed = await floorplan(page, path);
+  expect(
+    reviewed.validation?.review?.report.issues.map((issue) => issue.code),
+  ).toContain("OPEN_ROOM_LOOP");
+  await expect(
+    page.getByRole("button", { name: "Generate 3D model" }),
+  ).toHaveCount(0);
+  expect(
+    (
+      await page.request.post(path + "/transitions", {
+        data: { to: "model_review" },
+      })
+    ).status(),
+  ).toBe(409);
+});
+
+test("@cad repairs an open DXF in Konva before generating 3D", async ({
+  page,
+}) => {
+  const path = await createProject(page, "CAD manual repair");
+  const source = await readFile(
+    new URL("../../datasets/cad/" + files.rectangle[0], import.meta.url),
+  );
+  expect(digest(source)).toBe(files.rectangle[1]);
+  const groups = source.toString("ascii").trimEnd().split(/\r?\n/);
+  const north = groups.findIndex(
+    (value, index) =>
+      index % 2 === 0 &&
+      value.trim() === "0" &&
+      groups[index + 1]?.trim() === "LINE" &&
+      groups[index + 2]?.trim() === "5" &&
+      groups[index + 3]?.trim() === "32",
+  );
+  const next = groups.findIndex(
+    (value, index) => index > north && index % 2 === 0 && value.trim() === "0",
+  );
+  expect(north).toBeGreaterThan(0);
+  expect(next).toBeGreaterThan(north);
+  groups.splice(north, next - north);
+  const input = await uploadBytes(
+    page,
+    path,
+    "open-rectangle.dxf",
+    Buffer.from(groups.join("\n") + "\n", "ascii"),
+  );
+
+  await page.getByRole("button", { name: "Edit extracted layout" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review the 2D layout" }),
+  ).toBeVisible();
+  const draft = await floorplan(page, path);
+  expect(draft.cad?.importedForRepair).toBe(true);
+  expect(draft.cad?.registration.dxfSha256).toBe(input.sha256);
+  expect(draft.document.levels[0]?.walls).toHaveLength(3);
+  expect(draft.document.levels[0]?.rooms).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Confirm height" }).click();
+  await page.getByRole("button", { name: "Run layout validation" }).click();
+  const report = page.getByRole("region", { name: "Layout validation" });
+  await expect(report).toContainText("Corrections required");
+  expect(
+    (await floorplan(page, path)).validation?.review?.report.issues.map(
+      (issue) => issue.code,
+    ),
+  ).toContain("OPEN_ROOM_LOOP");
+  await expect(
+    page.getByRole("button", { name: "Generate 3D model" }),
+  ).toHaveCount(0);
+
+  const link = page.getByRole("checkbox", {
+    name: "Link Model and plan views",
+  });
+  await expect(link).toBeChecked();
+  await link.uncheck();
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  await page.getByRole("button", { name: "Add wall" }).click();
+  const viewport = page.locator("[data-plan-viewport] .konvajs-content");
+  await viewport.scrollIntoViewIfNeeded();
+  const box = (await viewport.boundingBox())!;
+  const camera = fitPlan(box, {
+    min: { x: -75, y: -75 },
+    max: { x: 6075, y: 4075 },
+  });
+  for (const x of [0, 6000])
+    await viewport.click({ position: planToScreen({ x, y: 4000 }, camera) });
+  await expect
+    .poll(
+      async () =>
+        (await floorplan(page, path)).document.levels[0]?.rooms.length,
+    )
+    .toBe(1);
+  const repaired = await floorplan(page, path);
+  expect(repaired.document.levels[0]?.walls).toHaveLength(4);
+  const room = repaired.document.levels[0]!.rooms[0]!;
+  await page
+    .getByLabel("Plan element")
+    .selectOption(JSON.stringify(["room", room.id]));
+  await page.getByLabel("Room type").selectOption("other");
+  await expect
+    .poll(
+      async () =>
+        (await floorplan(page, path)).document.levels[0]?.rooms[0]?.type,
+    )
+    .toBe("other");
+
+  await page.getByRole("button", { name: "Run layout validation" }).click();
+  await expect(report).toContainText("Passed");
+  await page.getByRole("button", { name: "Generate 3D model" }).click();
+  await expect(page.getByLabel("3D model", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Top-down" })).toBeEnabled();
+  await page.getByRole("button", { name: "Run final validation" }).click();
+  await page.getByRole("button", { name: "Continue to Design Studio" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Design Studio" }),
+  ).toBeVisible();
 });

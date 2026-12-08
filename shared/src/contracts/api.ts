@@ -162,7 +162,9 @@ export const apiRoutes = {
   extractCad: {
     method: "POST",
     path: "/projects/:id/sources/:sourceId/cad-extract",
-    body: cadExtractionOverridesSchema,
+    body: cadExtractionOverridesSchema.extend({
+      editableDraft: z.literal(true).optional(),
+    }),
     responses: { 202: jobAcceptedResponseSchema },
   },
   calibrateSource: {

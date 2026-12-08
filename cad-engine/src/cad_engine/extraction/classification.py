@@ -7,15 +7,15 @@ from dataclasses import dataclass
 from math import dist
 from typing import Literal
 
-from shapely import LineString, Point as GeometryPoint, box
+from shapely import LineString, Point as GeometryPoint, box, union_all
 from shapely.geometry.base import BaseGeometry
 
 from ..contracts.records import Bounds, CadRecords, EntityRef, Point, Unit
 from ..contracts.wire import LayerRole, Overrides
 from ..geometry import wcs_to_mm
-from .model import Axis, BoundsTuple, Budget, Diagnostics, SpatialIndex, XY, ordered_axis, point
+from .model import Axis, BoundsTuple, Budget, Diagnostics, SNAP, SpatialIndex, XY, ordered_axis, point
 
-Role = Literal["wall", "door", "window", "column", "beam"]
+Role = Literal["wall", "door", "window", "column", "beam", "structure"]
 
 _ROLE_TOKENS: dict[Role, set[str]] = {
     "wall": {"WALL", "WALLS", "PARTITION", "PARTITIONS", "MASONRY"},
@@ -23,6 +23,7 @@ _ROLE_TOKENS: dict[Role, set[str]] = {
     "window": {"WIN", "WIND", "WINDOW", "WINDOWS", "GLAZING"},
     "column": {"COL", "COLS", "COLUMN", "COLUMNS", "PILLAR", "PILLARS"},
     "beam": {"BM", "BMS", "BEAM", "BEAMS"},
+    "structure": {"RCC", "CONCRETE", "STRUCTURAL"},
 }
 _DECORATION = {
     "BORDER", "BORDERS", "DIM", "DIMS", "DIMENSION", "DIMENSIONS", "FURN", "FURNITURE",
@@ -41,7 +42,10 @@ def tokens(name: str) -> set[str]:
 
 def model_roles(name: str) -> set[Role]:
     names = tokens(name)
-    return {role for role, keywords in _ROLE_TOKENS.items() if names & keywords}
+    roles = {role for role, keywords in _ROLE_TOKENS.items() if names & keywords}
+    if len(roles) > 1:
+        roles.discard("structure")
+    return roles
 
 
 def metric_xy(p: Point, unit: Unit) -> XY:
@@ -171,14 +175,16 @@ def source_bounds(bounds: BoundsTuple, factor: float) -> Bounds | None:
 
 
 def select_region(
-    features: list[Feature], aperture_axes: list[Axis], budget: Budget, diagnostics: Diagnostics,
+    features: list[Feature], boundary_features: list[Feature], aperture_axes: list[Axis],
+    annotation_anchors: list[XY], dimension_anchors: list[XY], budget: Budget, diagnostics: Diagnostics,
 ) -> tuple[set[str], BoundsTuple | None, bool]:
     walls = [feature for feature in features if feature.role == "wall"]
     if not walls:
         return set(), None, False
-    geometries = [wall.geometry() for wall in walls]
+    connectors = [feature for feature in boundary_features if feature.role != "wall"]
+    geometries = [feature.geometry() for feature in [*walls, *connectors]]
     index = SpatialIndex(geometries, budget)
-    parent = list(range(len(walls)))
+    parent = list(range(len(geometries)))
 
     def root(i: int) -> int:
         while i != parent[i]:
@@ -188,7 +194,8 @@ def select_region(
 
     for i, geometry in enumerate(geometries):
         for j in index.nearby(geometry, 600):
-            if j > i and geometry.distance(geometries[j]) <= 600:
+            tolerance = 600 if j < len(walls) else SNAP
+            if j > i and geometry.distance(geometries[j]) <= tolerance:
                 parent[root(j)] = root(i)
 
     # A drawn aperture can connect interrupted clusters before wall reconstruction.
@@ -208,11 +215,23 @@ def select_region(
     for i in range(len(walls)):
         groups[root(i)].append(i)
     # Count supporting length without letting duplicate hatch strokes dominate the decision.
-    def support(group: list[int]) -> float:
-        return sum({geometry.normalize().wkb: geometry.length for geometry in (geometries[i] for i in group)}.values())
+    def evidence(group: list[int]) -> tuple[int, int, float]:
+        lines = [geometries[i] for i in group]
+        limits = list(zip(*(geometry.bounds for geometry in lines)))
+        bounds = box(min(limits[0]), min(limits[1]), max(limits[2]), max(limits[3]))
+        nearby = bounds.buffer(600)
+        budget.spend(len(annotation_anchors) + len(dimension_anchors))
+        return (sum(bounds.covers(GeometryPoint(p)) for p in annotation_anchors),
+                sum(nearby.covers(GeometryPoint(p)) for p in dimension_anchors),
+                union_all(lines).length)
 
-    ordered = sorted(((support(group), group) for group in groups.values()), key=lambda entry: (-entry[0], entry[1][0]))
-    main_support, main = ordered[0]
+    ranked = [(evidence(group), group) for group in groups.values()]
+    strongest_length = max(score[2] for score, _ in ranked)
+    plausible = max(2500, strongest_length * 0.25)
+    ordered = sorted(ranked, key=lambda entry: (
+        entry[0][2] < plausible, -entry[0][0], -entry[0][1], -entry[0][2], entry[1][0],
+    ))
+    main_evidence, main = ordered[0]
     other_groups = ordered[1:]
     if other_groups:
         from ..geometry.planar import polygonize_lines
@@ -233,8 +252,11 @@ def select_region(
                 if any(all(enclosure.covers(geometries[i]) for i in group) for enclosure in enclosures):
                     main.extend(group)
                     nested.add(group[0])
-            other_groups = [(length, group) for length, group in other_groups if group[0] not in nested]
-    competing = [group for length, group in other_groups if length >= max(2500, main_support * 0.25)]
+            other_groups = [(score, group) for score, group in other_groups if group[0] not in nested]
+    competing = [group for score, group in other_groups if score[2] >= plausible and
+                 (score[:2] == main_evidence[:2] or
+                  (score[0] > 0 and main_evidence[0] > 0) or
+                  (main_evidence[0] == 0 and main_evidence[1] - score[1] < 2))]
     if competing:
         diagnostics.add(
             "AMBIGUOUS_REGION", (walls[i].ref for group in [main, *competing] for i in group),

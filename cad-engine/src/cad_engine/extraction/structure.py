@@ -8,7 +8,7 @@ from shapely import Point as GeometryPoint, Polygon
 
 from ..contracts.records import EntityRef
 from .classification import Feature
-from .model import Budget, Diagnostics, SpatialIndex, XY, geometry_id, point, ref_key, refs_union, rounded
+from .model import Budget, Diagnostics, SNAP, SpatialIndex, XY, geometry_id, point, ref_key, refs_union, rounded
 from .walls import Run
 
 SUGGESTED_CEILING_MM = 2700
@@ -93,7 +93,10 @@ def extract_structure(
     for footprint in footprints:
         footprint_shape = footprint.polygon
         center = GeometryPoint(footprint.center)
-        related = any(rooms[i].covers(center) for i in room_index.nearby(center, 0))
+        related = any(
+            rooms[i].covers(center) or rooms[i].boundary.distance(footprint_shape) <= SNAP
+            for i in room_index.nearby(footprint_shape, SNAP)
+        )
         if not related:
             related = any(
                 wall_geometry[i].distance(footprint_shape) <= walls[i].thickness / 2 + 120

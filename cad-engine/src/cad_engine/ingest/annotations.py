@@ -83,6 +83,7 @@ def dimension_record(
         if len(texts) == 1:
             displayed, graphic_handle = texts[0]
     override = entity.override()
+    anchor = transform.transform((entity.dxf.defpoint2 + entity.dxf.defpoint3) * 0.5) if span and entity.dimtype in (0, 1) else None
     details = replace(
         details,
         dimension_style=entity.dxf.dimstyle,
@@ -92,6 +93,7 @@ def dimension_record(
         dimension_type=entity.dimtype,
         dimension_value=value,
         dimension_vector=measurement.xyz if isinstance(measurement, Vec3) and all(math.isfinite(p) for p in measurement) else None,
+        dimension_anchor_wcs=xy(anchor) if anchor is not None and all(map(math.isfinite, anchor)) else None,
         dimension_length_factor=override.get("dimlfac", None),
         dimension_format=override.get("dimlunit", None),
         dimension_precision=override.get("dimdec", None),

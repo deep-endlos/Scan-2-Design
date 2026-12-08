@@ -570,6 +570,7 @@ export function validateFloorplan(
     const { segments, rooms, pinched } = analyzeRooms(level, options);
     const alignedWalls = readWallSegments(alignWallEndpoints(level, options));
     const endpoints = danglingEndpoints(segments);
+    const supportedRooms = new Set(rooms.map(({ id }) => id));
     return [
       ...ceilingIssues(level),
       ...zeroLengthIssues(alignedWalls),
@@ -587,6 +588,19 @@ export function validateFloorplan(
         config.gapToleranceMm,
         segments,
       ),
+      ...(options.requireRoomAgreement
+        ? level.rooms
+            .filter(({ id }) => !supportedRooms.has(id))
+            .map(({ id, polygon }) =>
+              issue(
+                "OPEN_ROOM_LOOP",
+                "error",
+                "An extracted room lacks a closed editable wall boundary.",
+                ref("room", id),
+                polygon[0],
+              ),
+            )
+        : []),
       ...roomSizeIssues(rooms, config),
       ...openingBoundsIssues(
         level.openings,

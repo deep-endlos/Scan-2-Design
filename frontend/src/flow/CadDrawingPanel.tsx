@@ -31,7 +31,9 @@ export function CadDrawingPanel({
     drawing: { view: CadSourceView; access: CadArtifactAccess } | null,
   ) => void;
   review?: Review | undefined;
-  onExtract: (choices: CadExtractionOverrides) => void;
+  onExtract: (
+    choices: CadExtractionOverrides & { editableDraft?: true },
+  ) => void;
   busy: boolean;
 }) {
   const [access, setAccess] = useState<CadArtifactAccess>();
@@ -147,7 +149,9 @@ function CadChoices({
   review: Review;
   view: CadSourceView | null;
   busy: boolean;
-  onExtract: (overrides: CadExtractionOverrides) => void;
+  onExtract: (
+    choices: CadExtractionOverrides & { editableDraft?: true },
+  ) => void;
   visibleRegion: () => CadExtractionOverrides["regionWcs"];
 }) {
   const [unit, setUnit] = useState<string>(review.overrides?.unit ?? "");
@@ -158,28 +162,39 @@ function CadChoices({
   );
   const [error, setError] = useState<string>();
   const suggested = review.inspection.suggestedRegionWcs;
+  const canEditIncomplete = review.reasons.includes("INCOMPLETE_TOPOLOGY");
+
+  function submit(editableDraft = false) {
+    const choices = cadExtractionOverridesSchema.safeParse({
+      ...(unit ? { unit } : {}),
+      ...(mode ? { wallMode: mode } : {}),
+      ...(region ? { regionWcs: region } : {}),
+      ...(Object.keys(layers).length ? { layerRoles: layers } : {}),
+    });
+    if (review.reasons.includes("AMBIGUOUS_REGION") && !region) {
+      setError("Choose the drawing area first.");
+      return;
+    }
+    if (
+      !choices.success ||
+      (review.reasons.includes("AMBIGUOUS_UNITS") && !unit) ||
+      (review.reasons.includes("AMBIGUOUS_WALL_MODE") && !mode)
+    ) {
+      setError("Provide the drawing choices requested above.");
+      return;
+    }
+    setError(undefined);
+    onExtract(
+      editableDraft ? { ...choices.data, editableDraft: true } : choices.data,
+    );
+  }
+
   return (
     <form
       className="cad-review-form"
       onSubmit={(event) => {
         event.preventDefault();
-        const choices = cadExtractionOverridesSchema.safeParse({
-          ...(unit ? { unit } : {}),
-          ...(mode ? { wallMode: mode } : {}),
-          ...(region ? { regionWcs: region } : {}),
-          ...(Object.keys(layers).length ? { layerRoles: layers } : {}),
-        });
-        if (
-          !choices.success ||
-          (review.reasons.includes("AMBIGUOUS_REGION") && !region) ||
-          (review.reasons.includes("AMBIGUOUS_UNITS") && !unit) ||
-          (review.reasons.includes("AMBIGUOUS_WALL_MODE") && !mode)
-        ) {
-          setError("Provide the drawing choices requested above.");
-          return;
-        }
-        setError(undefined);
-        onExtract(choices.data);
+        submit();
       }}
     >
       <h3>Extraction review</h3>
@@ -306,6 +321,13 @@ function CadChoices({
       <button className="primary" type="submit" disabled={busy}>
         Extract selected floor
       </button>
+      {canEditIncomplete && (
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => submit(true)}>
+            Edit extracted layout
+          </button>
+        </div>
+      )}
     </form>
   );
 }

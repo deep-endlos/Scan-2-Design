@@ -10,18 +10,18 @@
 
 - **Rectangle.** The exact-file architectural scorer accepted four centerline walls and one room.
 - **House.** The exact-file scorer accepted 15 walls, seven junctions, five doors, seven windows, two columns, one beam and five rooms with matched room labels. The wall endpoint and thickness errors were zero and room IoU was 1.00.
-- **Office 704.** The original AC1014 drawing resolved to inches from dimension evidence. The audited 369-unit separation is 9,372.6 mm. The real Python probe asked for region review and reproduced exclusion of the known false wall pair and remote wall and structural candidates, with no duplicate structural footprints in the probed set. This is diagnostic acceptance. The office architectural accuracy gate requires an approved region and independent geometric reference.
+- **Office 704.** The original AC1014 drawing resolves to inches from dimension evidence. Extraction automatically selects the working area and recovers a provisional office enclosure with glazing and structural boundary evidence. The false wall pairing, remote structural footprints and known sheet geometry are excluded. See the [Office 704 correction report](CAD_OFFICE_704_CORRECTION.md) for the baseline and candidate comparison. Architectural accuracy requires an approved region and an independent geometric reference.
 - **Unseen drawings.** An independently selected generalization set was unavailable.
 
 ## Application acceptance
 
-The production Compose gateway served the CAD frame, signed bytes and application API through trusted loopback. In the three integrated Chromium cases, the rectangle reached a validated Design Studio version, the house reached Babylon model review after explicit dimension confirmation, and Office 704 opened in the independent viewer and issued a second typed review after the diagnostic region was selected. A cross-project artifact request returned `SOURCE_NOT_FOUND`. The signed native bytes matched the exact fixture digests received by the Python bridge. The legacy Phase 3A path remains selectable with `CAD_V2_ENABLED=false`.
+The production Compose gateway serves the CAD frame, signed bytes and application API through trusted loopback. The CAD V2 browser controls cover the rectangle through Design Studio, the house through Babylon review, Office 704 in the provisional editor, and repair of an open DXF. Before the Office correction, the independent source view opened and extraction stopped at a second typed review after region selection. A cross-project artifact request returned `SOURCE_NOT_FOUND`. The signed native bytes matched the exact fixture digests received by the Python bridge. The legacy Phase 3A path remains selectable with `CAD_V2_ENABLED=false`.
 
 The five Phase 3A Compose browser cases passed across DXF, PNG, PDF and a full graceful restart with persisted data. The CAD fault drills passed duplicate intake, signed GET CORS, actual signature expiration and renewal, reset and replacement during inspection and extraction, hard worker exit and retry, and RustFS outage and retry. Both worker recovery cases completed on attempt two with original source identity preserved. Reset to a valid replacement took 1.79 s during inspection and 4.99 s during extraction in the isolated run. These include replacement processing.
 
 The offline Linux LibreDWG suite passed all ten adapter tests. The worker harness converted generated R2007 and R2018 rectangle and house controls, retained the exact verified derivative bytes, matched native architecture by stable IDs and geometry, and produced the same digest on retry. Comparison excludes original handle references and opening array order, both of which can change when a drawing is converted. The product browser test then sent the four exact derivatives through signed RustFS storage and Python extraction and supplied the verified provenance to MLightCAD through the test harness. At fitted Model zoom, each had 100% measured ink overlap with the corresponding native view and at most 0.084% differing pixels by the test's color threshold. This is generated-control evidence. The release allowlist remains empty.
 
-## Suites executed
+## Suites executed before Office boundary correction
 
 | Suite | Result |
 | --- | --- |
@@ -35,7 +35,7 @@ The offline Linux LibreDWG suite passed all ten adapter tests. The worker harnes
 | Linux DWG | 10 adapter tests and 3 offline worker qualification tests passed. The latter exercised generated legacy and dense control rejection before retention. |
 | Builds, typecheck and lint | Shared, backend, and frontend checks passed. Vite reported its large-chunk warning for the CAD frame and Babylon bundle. |
 
-## Integrated performance
+## Integrated performance before Office boundary correction
 
 Windows 11 Pro, Intel Core i5-10400 (12 logical processors), 16 GiB RAM, Docker Desktop 4.76.0 Linux x86-64, Node 24.22.3, Python 3.12, RustFS 1.0.7, Chrome 158.0.8127.108 with SwiftShader. The application measurements exclude project creation and begin before the upload reservation. Single-worker control used existing BullMQ normalization concurrency of one. Concurrent runs submitted one of each fixture together. A queue measurement uses persisted job timestamps, and end-to-end includes the polling interval. Values below are median / maximum in milliseconds. The 3- and 7-run samples are too small for a defensible tail percentile.
 
@@ -66,6 +66,8 @@ The executed browser controls covered Windows-1252 and Unicode fractions, stacke
 - Upload the rectangle as ASCII DXF. Check that the source opens, that four walls and one closed room appear automatically, and that the Model and plan views track each other when you pan, zoom and resize. Disable linking to inspect independently.
 - Upload the house. Check doors, windows, two columns, beam, and room labels against the source. Change a room label and a wall, then reload and check saved identities. Edit a structural footprint and confirm the renewed structural decision. Review heights, sill heights and elevations, set ceiling height, and confirm dimension review.
 - Run layout validation, check wall thickness, apertures, ceiling, structures and floors in Babylon, and run final validation. Confirm the Design Studio handoff uses the passing saved version.
-- Upload Office 704. Confirm the independent Model view and paper-space selection. In Model, frame the intended area, use the visible area in extraction review, and inspect the next typed decision or candidate. Assess office geometry only after obtaining the approved reference.
+- Upload Office 704. Confirm that the independent CAD source and provisional 2D layout open automatically. If an existing project is still in extraction review with incomplete topology, use **Edit extracted layout** for the selected floor.
+- Compare the draft with the DXF. Open **Wall junctions to inspect** when available, or click an issue in the layout validation report to locate it in the editor. Use **Add wall** or move existing endpoints to close the intended rooms. Confirm ceiling height and review CAD dimensions, then run layout validation. Use **Generate 3D model** after it passes. Check room types and structural suggestions before final validation. The office geometry still needs comparison with the approved reference.
+- In an isolated test, an edited version of the exact Office 704 DXF retained the main Office enclosure, passed layout validation, and rendered in Babylon. The original DXF stayed linked to the saved layout.
 - Try an unowned source with the artifact route, then replace the current source and confirm the editor and CAD camera use the new source. Confirm that signed access can be renewed and that a DWG upload is rejected.
 - With the Phase 3A setting, verify the compatibility layer picker, PNG calibration and tracing, and PDF page selection.

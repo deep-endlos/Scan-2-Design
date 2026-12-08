@@ -34,6 +34,7 @@ class EntityDetails:
     dimension_type: int | None = None
     dimension_value: float | None = None
     dimension_vector: tuple[float, float, float] | None = None
+    dimension_anchor_wcs: Point | None = None
     dimension_length_factor: float | None = None
     dimension_format: int | None = None
     dimension_precision: int | None = None

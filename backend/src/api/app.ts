@@ -412,15 +412,21 @@ export function createApp(deps: ApiDependencies) {
     );
   });
 
-  register("extractCad", async (req, res) =>
-    accepted(
+  register("extractCad", async (req, res) => {
+    const { scope } = await getSource(req);
+    const { editableDraft, ...overrides } = parse(
+      apiRoutes.extractCad.body,
+      req.body,
+    );
+    return accepted(
       res,
-      await repository.queueSourceJob((await getSource(req)).scope, {
+      await repository.queueSourceJob(scope, {
         kind: "cad-process",
-        overrides: parse(apiRoutes.extractCad.body, req.body),
+        overrides,
+        ...(editableDraft ? { editableDraft } : {}),
       }),
-    ),
-  );
+    );
+  });
 
   register("selectPdfPage", async (req, res) =>
     accepted(

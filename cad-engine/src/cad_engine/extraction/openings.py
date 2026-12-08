@@ -11,7 +11,7 @@ from ..contracts.records import EntityRef
 from .classification import Feature, model_roles
 from .model import (
     Axis, Budget, Diagnostics, PARALLEL_SINE, SNAP, SpatialIndex, THICKNESS_TOLERANCE,
-    XY, cross, dot, geometry_id, ordered_axis, refs_union,
+    MAX_WALL_THICKNESS, XY, cross, dot, geometry_id, ordered_axis, refs_union,
 )
 from .walls import Run, collinear, midpoint
 
@@ -333,6 +333,62 @@ def bridge_apertures(
         if not original[key].members and (original[key].strength > 1 or original[key].kind == "window"):
             diagnostics.add("AMBIGUOUS_OPENING", original[key].refs)
     return runs + bridges, verified + pending
+
+
+def bridge_drawn_thresholds(
+    runs: list[Run], hints: list[Hint], features: list[Feature], budget: Budget,
+) -> tuple[list[Run], list[Hint]]:
+    """Host a swing across a drawn threshold when a jamb is backed by structure."""
+    walls = [run.axis.geometry() for run in runs]
+    wall_index = SpatialIndex(walls, budget)
+    supports = [feature.geometry() for feature in features if feature.role in ("wall", "column", "structure")]
+    support_index = SpatialIndex(supports, budget)
+    thresholds = [(axis, feature.ref) for feature in features if feature.role == "window"
+                  for axis in feature.axes(MIN_APERTURE) if _valid(axis, "door")]
+    threshold_index = SpatialIndex([axis.geometry() for axis, _ in thresholds], budget)
+    verified = {hint.key for hint in hints if hint.verified}
+    choices: dict[str, list[tuple[Axis, Run, Hint]]] = defaultdict(list)
+    for hint in hints:
+        if hint.kind != "door" or not hint.hinge or hint.gap_only or hint.key in verified:
+            continue
+        for j in threshold_index.nearby(hint.axis.geometry(), SNAP):
+            threshold, witness = thresholds[j]
+            lo, hi = threshold.interval(hint.axis)
+            if not collinear(threshold, hint.axis, SNAP) or abs(lo) > SNAP or abs(hi - threshold.length) > SNAP:
+                continue
+            tips = [GeometryPoint(p) for p in (threshold.a, threshold.b)]
+            jambs = [{i for i in support_index.nearby(tip, SNAP) if tip.distance(supports[i]) <= SNAP}
+                     for tip in tips]
+            if not all(jambs) or len(set.union(*jambs)) < 2:
+                continue
+            hosts = []
+            for i in wall_index.nearby(threshold.geometry(), MAX_WALL_THICKNESS / 2 + SNAP):
+                run = runs[i]
+                if not collinear(run.axis, threshold, run.thickness / 2 + SNAP):
+                    continue
+                lo, hi = threshold.interval(run.axis)
+                if (lo < -SNAP and abs(hi) <= SNAP or
+                        hi > threshold.length + SNAP and abs(lo - threshold.length) <= SNAP):
+                    hosts.append(run)
+            for host in hosts:
+                axis = ordered_axis(*(host.axis.at(host.axis.along(end)) for end in (threshold.a, threshold.b)))
+                if not _intersections_in_aperture(axis, runs, wall_index):
+                    refs = refs_union(host.refs, hint.refs, (witness,))
+                    choices[hint.key].append((axis, Run(axis, host.thickness, refs),
+                                              replace(hint, axis=axis, refs=refs, verified=True)))
+
+    accepted = []
+    for proposals in choices.values():
+        first = proposals[0]
+        axis, run, _ = first
+        if all(dist(axis.a, other.a) <= SNAP and dist(axis.b, other.b) <= SNAP
+               and abs(run.thickness - support.thickness) <= THICKNESS_TOLERANCE
+               for other, support, _ in proposals):
+            accepted.append(first)
+    attached = {hint.key for _, _, hint in accepted}
+    return runs + [run for _, run, _ in accepted], [hint for hint in hints if hint.key not in attached] + [
+        hint for _, _, hint in accepted
+    ]
 
 
 def attach_apertures(

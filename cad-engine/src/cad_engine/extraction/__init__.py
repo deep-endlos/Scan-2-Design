@@ -7,15 +7,19 @@ from shapely import box
 from ..contracts.records import Unit
 from ..contracts.wire import ExtractionReady, IngestedDrawing, MM_PER_UNIT, Request, ReviewCode, ReviewRequired
 from ..ingest.inspection import inspect_drawing
-from .classification import classify, metric_bounds, select_region, source_bounds
+from ..ingest.metadata import drawing_metadata
+from .boundaries import boundary_features, recover_source_rooms
+from .classification import classify, metric_bounds, metric_xy, select_region, source_bounds
 from .model import Budget, Diagnostics, geometry_id, point, ref_key
-from .openings import aperture_hints, attach_apertures, bridge_apertures
-from .rooms import extract_rooms
+from .openings import aperture_hints, attach_apertures, bridge_apertures, bridge_drawn_thresholds
+from .rooms import extract_rooms, semantic_label
 from .structure import extract_structure
 from .walls import infer_wall_runs, merge_runs, split_junctions
 
 
-def extract_drawing(drawing: IngestedDrawing, request: Request) -> ExtractionReady | ReviewRequired:
+def extract_drawing(
+    drawing: IngestedDrawing, request: Request, *, editable_draft: bool = False,
+) -> ExtractionReady | ReviewRequired:
     """Return a registered, editable candidate once the material choices are resolved."""
     inspected = inspect_drawing(drawing, request)
     inspection = deepcopy(inspected["inspection"])
@@ -36,11 +40,22 @@ def extract_drawing(drawing: IngestedDrawing, request: Request) -> ExtractionRea
     factor = MM_PER_UNIT[unit]
     budget = Budget()
     features, labels = classify(drawing["records"], unit, overrides, diagnostics)
+    boundary = boundary_features(features)
     hints = aperture_hints(features, budget)
     selected_region = overrides.get("regionWcs")
     if selected_region is None:
+        metadata = drawing_metadata(drawing)
+        dimensions = [
+            metric_xy(details.dimension_anchor_wcs, unit)
+            for entity in drawing["records"]["entities"]
+            if entity["kind"] == "dimension" and entity["space"]["kind"] == "model"
+            and not entity["ref"]["insertPath"] and metadata
+            and (details := metadata.entities.get(entity["id"])) and details.dimension_anchor_wcs
+        ]
         selected_ids, bounds, competing_regions = select_region(
-            features, [hint.axis for hint in hints if hint.strength > 1], budget, diagnostics,
+            features, boundary, [hint.axis for hint in hints if hint.strength > 1],
+            [label.anchor for label in labels if not label.ref["insertPath"] and semantic_label(label.text)],
+            dimensions, budget, diagnostics,
         )
     else:
         selected_ids = {feature.record_id for feature in features if feature.role == "wall"}
@@ -58,6 +73,7 @@ def extract_drawing(drawing: IngestedDrawing, request: Request) -> ExtractionRea
 
     region = box(x0 - 600, y0 - 600, x1 + 600, y1 + 600)
     hints = [hint for hint in hints if region.covers(hint.axis.geometry())]
+    scoped_features = [feature for feature in features if region.covers(feature.geometry())]
     wall_features = [feature for feature in features if feature.record_id in selected_ids]
     runs, mode = infer_wall_runs(wall_features, overrides.get("wallMode"), budget, diagnostics)
     inspection["suggestedWallMode"] = mode
@@ -66,6 +82,7 @@ def extract_drawing(drawing: IngestedDrawing, request: Request) -> ExtractionRea
         return review("AMBIGUOUS_WALL_MODE")
     runs = merge_runs(runs, budget)
     runs, hints = bridge_apertures(runs, hints, budget, diagnostics)
+    runs, hints = bridge_drawn_thresholds(runs, hints, scoped_features, budget)
     walls = split_junctions(merge_runs(runs, budget), budget)
 
     source_id = request["context"]["sourceId"]
@@ -75,8 +92,19 @@ def extract_drawing(drawing: IngestedDrawing, request: Request) -> ExtractionRea
     wall_ids = [geometry_id("wall_", level_id, wall.axis.a, wall.axis.b) for wall in walls]
     openings = attach_apertures(walls, wall_ids, hints, budget, diagnostics)
     rooms, room_polygons, complete = extract_rooms(walls, wall_ids, level_id, labels, budget, diagnostics)
-    structural = extract_structure(features, walls, room_polygons, budget, diagnostics)
+    recovered = []
     if not complete:
+        scoped_boundary = [
+            feature for feature in boundary
+            if (feature.record_id in selected_ids if feature.role == "wall" else region.covers(feature.geometry()))
+        ]
+        recovered, footprints = recover_source_rooms(
+            scoped_boundary, hints, walls, wall_ids, level_id, labels, room_polygons, budget,
+        )
+        rooms.extend(recovered)
+        room_polygons.extend(footprints)
+    structural = extract_structure(scoped_features, walls, room_polygons, budget, diagnostics)
+    if not complete and not recovered and (not editable_draft or not walls):
         reasons: list[ReviewCode] = ["INCOMPLETE_TOPOLOGY"]
         for code in ("AMBIGUOUS_ROLE", "AMBIGUOUS_OPENING"):
             if any(row["code"] == code for row in diagnostics.result()):

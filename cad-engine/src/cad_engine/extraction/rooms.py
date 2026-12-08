@@ -27,10 +27,11 @@ _ROOM_TERMS = {
     "RECEPTION": "reception", "CABIN": "cabin", "CONFERENCE": "conference",
     "CONFERENCE ROOM": "conference", "MEETING ROOM": "conference",
     "WORKSTATION": "workstation", "WORKSTATIONS": "workstation", "PANTRY": "pantry",
+    "OFFICE": "other", "OPEN OFFICE": "other", "PRIVATE OFFICE": "cabin",
 }
 
 
-def _semantic_label(text: str) -> tuple[str, str] | None:
+def semantic_label(text: str) -> tuple[str, str] | None:
     found = []
     for line in text.splitlines():
         value = " ".join(line.split())
@@ -163,7 +164,7 @@ def extract_rooms(
     covered_dangles = set()
     outgoing = _face_successors(walls) if dangling_lines else {}
 
-    semantics = [(label, value) for label in labels if (value := _semantic_label(label.text))]
+    semantics = [(label, value) for label in labels if (value := semantic_label(label.text))]
     anchors = [GeometryPoint(label.anchor) for label, _ in semantics]
     label_index = SpatialIndex(anchors, budget)
     rooms: list[dict] = []

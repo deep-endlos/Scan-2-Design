@@ -182,24 +182,12 @@ export async function runCadFaults(origin, compose, transientOnly = false) {
 
   const extraction = await project("CAD reset during extraction");
   const source = await upload(extraction.id, office);
-  const review = await waitFor(
-    extraction.id,
-    source.jobId,
-    (job) => job.status === "done",
-  );
-  assert.equal(review.result.outcome.status, "review_required");
-  const regionWcs = review.result.outcome.inspection.suggestedRegionWcs;
-  assert(regionWcs, "Office fixture supplied no diagnostic region");
-  const selected = await api(
-    `/${extraction.id}/sources/${source.sourceId}/cad-extract`,
-    { regionWcs },
-  );
   await waitFor(
     extraction.id,
-    selected.jobId,
+    source.jobId,
     (job) => job.status === "running" && job.progress === 45,
   );
-  const resetExtractionMs = await verifyStale(extraction.id, selected.jobId);
+  const resetExtractionMs = await verifyStale(extraction.id, source.jobId);
 
   const crash = await project("CAD worker crash and recovery");
   const crashed = await upload(crash.id, office);
@@ -226,7 +214,7 @@ export async function runCadFaults(origin, compose, transientOnly = false) {
     (job) => job.status === "done",
   );
   assert.equal(retried.attempts, 2);
-  assert.equal(retried.result.outcome.status, "review_required");
+  assert.equal(retried.result.outcome.status, "extracted");
   const retained = await api(
     `/${crash.id}/sources/${crashed.sourceId}/cad-artifact`,
   );

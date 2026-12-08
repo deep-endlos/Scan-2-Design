@@ -50,6 +50,7 @@ export const jobPayloadSchema = z.discriminatedUnion("kind", [
     ...uncalibrated,
     kind: z.literal("cad-process"),
     overrides: cadExtractionOverridesSchema.optional(),
+    editableDraft: z.literal(true).optional(),
   }),
   z.strictObject({ ...uncalibrated, kind: z.literal("image-inspect") }),
   z.strictObject({

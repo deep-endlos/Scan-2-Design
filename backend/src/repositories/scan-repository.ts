@@ -46,7 +46,10 @@ import type {
 
 type NewSourceJob =
   | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
-  | Pick<Extract<JobPayload, { kind: "cad-process" }>, "kind" | "overrides">
+  | Pick<
+      Extract<JobPayload, { kind: "cad-process" }>,
+      "kind" | "overrides" | "editableDraft"
+    >
   | { kind: "pdf-rasterize"; page: number };
 type RequestResult<T> = { project: Project; value: T };
 type TransactionAction<T> = (
@@ -551,6 +554,22 @@ export class ScanRepository
       )
         return { project, value: previous };
 
+      if (request.kind === "cad-process" && request.editableDraft) {
+        const previousResult =
+          previous?.job.status === "done" ? previous.job.result : undefined;
+        if (
+          previous?.job.sourceId !== sourceId ||
+          previousResult?.kind !== "cad-process" ||
+          previousResult.outcome.status !== "review_required" ||
+          !previousResult.outcome.reasons.includes("INCOMPLETE_TOPOLOGY")
+        )
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "Run extraction before opening an incomplete layout for repair.",
+          );
+      }
+
       const status = requireTransition(
         canTransition(project, null, null, {
           event: "job_enqueued",
@@ -645,7 +664,7 @@ export class ScanRepository
             "Dimension confirmation applies to CAD V2 imports.",
           );
         const cad = current.cad && {
-          registration: current.cad.registration,
+          ...current.cad,
           dimensionsConfirmed:
             !!input.confirmCadDimensions ||
             (current.cad.dimensionsConfirmed &&
@@ -1016,6 +1035,9 @@ export class ScanRepository
               null,
               {
                 registration: result.registration,
+                ...(result.importedForRepair
+                  ? { importedForRepair: result.importedForRepair }
+                  : {}),
                 dimensionsConfirmed: result.floorplan.document.levels.every(
                   (level) => !level.openings.length && !level.structural.length,
                 ),

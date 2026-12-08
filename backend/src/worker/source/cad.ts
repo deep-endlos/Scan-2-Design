@@ -206,6 +206,7 @@ async function invoke(
   inputPath: string,
   request: CadEngineRequest,
   signal: AbortSignal,
+  editableDraft = false,
 ) {
   const body = JSON.stringify(cadEngineRequestSchema.parse(request));
   if (Buffer.byteLength(body) > CAD_ENGINE_REQUEST_MAX_BYTES)
@@ -226,6 +227,7 @@ async function invoke(
       requestPath,
       "--output",
       outputPath,
+      ...(editableDraft ? ["--editable-draft"] : []),
     ],
     signal,
   );
@@ -361,7 +363,14 @@ export async function processCad(
         throw new Error("DWG qualification requires derivative retention.");
       await retainDerivative(artifact, path);
     }
-    const { projectId, sourceId, jobId, baseVersion, overrides } = payload;
+    const {
+      projectId,
+      sourceId,
+      jobId,
+      baseVersion,
+      overrides,
+      editableDraft,
+    } = payload;
     const context = {
       projectId,
       sourceId,
@@ -411,6 +420,7 @@ export async function processCad(
         overrides: overrides ?? {},
       },
       signal,
+      editableDraft,
     );
     timing?.("extract", Math.round(performance.now() - startExtraction));
     if (result.status === "review_required") return review(result);
@@ -433,6 +443,10 @@ export async function processCad(
       kind: "cad-process",
       floorplan: { document: parsed.data, createdBy: "system" },
       registration: result.registration,
+      ...(editableDraft ||
+      result.diagnostics.some(({ code }) => code === "INCOMPLETE_TOPOLOGY")
+        ? { importedForRepair: true as const }
+        : {}),
     };
   });
 }

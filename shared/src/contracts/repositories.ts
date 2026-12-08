@@ -108,6 +108,7 @@ export type WorkerResult =
       kind: "cad-process";
       floorplan: FloorplanPublication;
       registration: CadRegistration;
+      importedForRepair?: true;
     }
   | {
       kind: "dxf-normalize";

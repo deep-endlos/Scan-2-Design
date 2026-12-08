@@ -25,7 +25,7 @@ const fixtures = [
     "office",
     "704.dxf",
     "ef38a03094f1560c9a5243dcd686c4298779c9168bdf278f886635a2c43ee759",
-    "review_required",
+    "extracted",
   ],
 ];
 const inputs = await Promise.all(

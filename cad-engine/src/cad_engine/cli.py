@@ -85,7 +85,10 @@ def main(
     parser.add_argument("input", type=Path)
     parser.add_argument("--request", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--editable-draft", action="store_true")
     args = parser.parse_args(argv)
+    if args.editable_draft and args.operation != "extract":
+        parser.error("--editable-draft requires extract")
     paths = (args.input, args.request, args.output)
     if (
         any(path.is_symlink() for path in paths)
@@ -125,7 +128,11 @@ def main(
                 verify_artifact(args.input, request["context"])
             drawing = reader(args.input, request)
             operation = inspect if args.operation == "inspect" else extract
-            result = operation(drawing, request)
+            result = (
+                extract_drawing(drawing, request, editable_draft=True)
+                if args.editable_draft
+                else operation(drawing, request)
+            )
             data = encode({**result, **envelope})
             status = 0
         except KeyboardInterrupt:
