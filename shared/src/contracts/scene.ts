@@ -9,6 +9,7 @@ export const sceneMaterialRoleSchema = z.enum([
   "beam",
   "door",
   "window",
+  "glass",
   "opening",
 ]);
 export const scenePointSchema = z.strictObject({

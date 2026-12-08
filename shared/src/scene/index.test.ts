@@ -4,6 +4,7 @@ import type {
   FloorplanDocument,
   Level,
   Point,
+  SceneBox,
   SceneModel,
   ScenePoint,
   SceneSurface,
@@ -200,13 +201,104 @@ describe("buildSceneModel", () => {
     ).toHaveLength(2);
     for (const id of ["door", "window"]) {
       expect(
-        model.meshes.filter(({ name }) => name === `opening:${id}`),
+        model.meshes.filter(
+          ({ name, geometry, material }) =>
+            name === `opening:${id}` &&
+            geometry === "surface" &&
+            material !== "glass",
+        ),
       ).toHaveLength(id === "door" ? 3 : 4);
       expect(
         model.meshes.find(({ name }) => name === `opening:${id}`),
       ).toMatchObject({ material: id, metadata: { kind: "opening", id } });
     }
+    const leaf = model.meshes.find(
+      ({ meshId }) => meshId === 'aperture:["door","leaf-start"]',
+    );
+    expect(leaf).toMatchObject({
+      geometry: "box",
+      material: "door",
+      metadata: { kind: "opening", id: "door" },
+    });
+    if (leaf?.geometry === "box") expect(leaf.yawDeg).toBeCloseTo(-75);
+    const glass = model.meshes.find(({ material }) => material === "glass");
+    expect(glass).toMatchObject({
+      geometry: "surface",
+      material: "glass",
+      metadata: { kind: "opening", id: "window" },
+      outer: [
+        { x: 2732, y: 1032, z: 0 },
+        { x: 3868, y: 1032, z: 0 },
+        { x: 3868, y: 1868, z: 0 },
+        { x: 2732, y: 1868, z: 0 },
+      ],
+    });
+    expect(sceneModelSchema.safeParse(model).success).toBe(true);
   });
+
+  it.each([
+    ["left", ["leaf-start"], [75]],
+    ["right", ["leaf-end"], [105]],
+    ["double", ["leaf-start", "leaf-end"], [75, 105]],
+    ["sliding", ["leaf-end"], [0]],
+  ] as const)(
+    "renders a %s door open with the room on the negative side",
+    (swing, parts, angles) => {
+      const model = buildSceneModel(
+        plan({
+          nodes: [
+            { id: "a", x: 0, y: 0 },
+            { id: "b", x: 3500, y: 0 },
+          ],
+          walls: [wall("wall", "a", "b")],
+          rooms: [
+            {
+              id: "room",
+              type: "other",
+              label: "",
+              areaSqMm: 7_000_000,
+              boundaryWallIds: ["wall"],
+              polygon: [
+                { x: 0, y: -2100 },
+                { x: 3500, y: -2100 },
+                { x: 3500, y: -100 },
+                { x: 0, y: -100 },
+              ],
+            },
+          ],
+          openings: [
+            {
+              id: "door",
+              kind: "door",
+              wallId: "wall",
+              swing,
+              offsetMm: 600,
+              widthMm: 900,
+              sillHeightMm: 0,
+              heightMm: 2100,
+            },
+          ],
+        }),
+      );
+      const leaves = model.meshes.filter(
+        (mesh): mesh is SceneBox =>
+          mesh.geometry === "box" && mesh.metadata.id === "door",
+      );
+      expect(leaves.map(({ meshId }) => meshId)).toEqual(
+        parts.map((part) => `aperture:${JSON.stringify(["door", part])}`),
+      );
+      leaves.forEach(({ yawDeg, center, size }, i) => {
+        expect(yawDeg).toBeCloseTo(angles[i]!);
+        expect(center.y).toBe(1050);
+        if (swing === "sliding") {
+          expect(center.z).toBe(0);
+          expect(size.x).toBeLessThan(450);
+        } else {
+          expect(center.z).toBeLessThan(-100);
+        }
+      });
+    },
+  );
 
   it.each(["L", "T", "X"])(
     "has a continuous single exterior at the %s joint",

@@ -1,17 +1,10 @@
 import type { Level, Opening, Point, Wall } from "../contracts/floorplan.js";
 import type { SceneSurface, WallSide } from "../contracts/scene.js";
 import { difference, union, type Pair, type Polygon } from "./clipping.js";
+import { openingMeshes, type ApertureCut } from "./openings.js";
 import { clippedSurface, type SurfaceFields } from "./surfaces.js";
 
 const EPSILON = 1e-5;
-
-interface Cut {
-  opening: Opening;
-  start: number;
-  end: number;
-  bottom: number;
-  top: number;
-}
 
 interface WallFrame {
   wall: Wall;
@@ -20,7 +13,7 @@ interface WallFrame {
   halfWidth: number;
   length: number;
   height: number;
-  cuts: Cut[];
+  cuts: ApertureCut[];
 }
 
 interface Footprint {
@@ -193,7 +186,7 @@ function wallFields(
   levelId: string,
   frame: WallFrame,
   side: WallSide,
-  cut?: Cut,
+  cut?: ApertureCut,
 ): SurfaceFields {
   if (cut) {
     const { id, kind } = cut.opening;
@@ -384,7 +377,7 @@ function addCaps(
   }
 }
 
-export function wallSurfaces(level: Level): WallSurface[] {
+export function wallGeometry(level: Level) {
   const frames = framesFor(level);
   const heights = [
     ...new Set([
@@ -426,5 +419,16 @@ export function wallSurfaces(level: Level): WallSurface[] {
       if (surface) surfaces.push(surface);
     }
   }
-  return surfaces;
+  const openings = frames.flatMap((frame) =>
+    frame.cuts.flatMap((cut) =>
+      openingMeshes(
+        level,
+        cut,
+        frame.direction,
+        frame.wall.thicknessMm,
+        (along, across) => at(frame, along, across),
+      ),
+    ),
+  );
+  return { surfaces, openings };
 }

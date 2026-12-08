@@ -129,6 +129,37 @@ test("keeps north up and east right in the top-down camera and toggles the ceili
   ).toBeGreaterThan(zoomedDistance);
 });
 
+test("renders translucent window glass that can be picked from either side", async ({
+  page,
+}) => {
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.mount("picking"));
+  await waitForReady(page);
+  const material = await page.evaluate(() => window.viewerTest.glassMaterial());
+  expect(material).toMatchObject({ blends: true, doubleSided: true });
+  expect(material.alpha).toBeGreaterThan(0);
+  expect(material.alpha).toBeLessThan(1);
+
+  const canvas = page.getByLabel("3D model", { exact: true });
+  for (const [index, north] of [true, false].entries()) {
+    await page.evaluate(
+      (fromNorth) => window.viewerTest.lookAtBothSides(fromNorth, true),
+      north,
+    );
+    await canvas.click();
+    await expect
+      .poll(() => page.evaluate(() => window.viewerTest.pickCount()))
+      .toBe(index + 1);
+    await expect
+      .poll(() => page.evaluate(() => window.viewerTest.report()))
+      .toEqual({
+        kind: "opening",
+        id: "window",
+        levelId: "level_pick",
+      });
+  }
+});
+
 test("disposes 20 StrictMode mounts with no retained Babylon engines or viewer listeners", async ({
   page,
 }) => {

@@ -1,6 +1,6 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
-import type { Material } from "@babylonjs/core/Materials/material.js";
+import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -24,6 +24,7 @@ const COLORS: Record<SceneMaterialRole, string> = {
   beam: "#9E9B96",
   door: "#93775C",
   window: "#8499A3",
+  glass: "#78B7CC",
   opening: "#C4B9AA",
 };
 
@@ -54,6 +55,12 @@ function materialFor(
   material.roughness = role === "window" ? 0.66 : 0.86;
   // Seen from above when enabled. Wall sides stay single-sided for picking.
   material.backFaceCulling = role !== "ceiling";
+  if (role === "glass") {
+    material.alpha = 0.38;
+    material.roughness = 0.18;
+    material.transparencyMode = Material.MATERIAL_ALPHABLEND;
+    material.doubleSided = true;
+  }
   // Structural boxes can be flush with adjacent wall caps in canonical plans.
   // A small depth bias gives those coplanar surfaces a consistent draw order.
   if (role === "column" || role === "beam")
