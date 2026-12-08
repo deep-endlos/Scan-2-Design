@@ -1,4 +1,9 @@
-import type { Bounds2d, Point, Underlay } from "@scan-design/shared";
+import type {
+  Bounds2d,
+  CadPlanCamera,
+  Point,
+  Underlay,
+} from "@scan-design/shared";
 
 export interface Camera {
   x: number;
@@ -26,6 +31,31 @@ export function screenToPlan(point: Point, camera: Camera): Point {
     x: (point.x - camera.x) / camera.scale,
     y: (point.y - camera.y) / camera.scale,
   });
+}
+
+export function cameraForCadPlan(
+  camera: CadPlanCamera,
+  viewport: Viewport,
+): Camera {
+  const scale = 1 / camera.mmPerCssPixel;
+  return {
+    x: viewport.width / 2 - camera.centerMm.x * scale,
+    y: viewport.height / 2 + camera.centerMm.y * scale,
+    scale,
+  };
+}
+
+export function cadPlanForCamera(
+  camera: Camera,
+  viewport: Viewport,
+): CadPlanCamera {
+  return {
+    centerMm: screenToPlan(
+      { x: viewport.width / 2, y: viewport.height / 2 },
+      camera,
+    ),
+    mmPerCssPixel: 1 / camera.scale,
+  };
 }
 
 export function boundsOf(points: readonly Point[]): Bounds2d | undefined {

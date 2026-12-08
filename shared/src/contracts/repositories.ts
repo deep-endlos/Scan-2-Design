@@ -1,4 +1,5 @@
 import type { ErrorBody } from "./errors.js";
+import type { CadArtifactIdentity, CadRegistration } from "./cad-engine.js";
 import type { FloorplanDocument } from "./floorplan.js";
 import type {
   Job,
@@ -39,6 +40,7 @@ export interface SourceRecord {
     storageKey: string;
     sha256: string;
     validation: SourceValidation & { ok: true };
+    cadArtifact?: Extract<CadArtifactIdentity, { sourceKind: "dxf" }>;
   };
   dxfInfo?: DxfInfo;
   layerPreview?: LayerPreview;
@@ -74,6 +76,7 @@ export type Publication<T> =
 
 export interface SaveFloorplanInput extends SourceScope, FloorplanPublication {
   baseVersion: number;
+  confirmCadDimensions?: boolean;
 }
 
 export interface CalibrateFloorplanInput
@@ -93,7 +96,20 @@ export interface FloorplanRepository extends ProjectRepository {
 }
 
 export type WorkerResult =
-  | Exclude<JobResultFor<JobKind>, { kind: "dxf-normalize" }>
+  | Exclude<JobResultFor<JobKind>, { kind: "dxf-normalize" | "cad-process" }>
+  | {
+      kind: "cad-process";
+      outcome: Extract<
+        JobResultFor<"cad-process">["outcome"],
+        { status: "review_required" }
+      >;
+    }
+  | {
+      kind: "cad-process";
+      floorplan: FloorplanPublication;
+      registration: CadRegistration;
+      importedForRepair?: true;
+    }
   | {
       kind: "dxf-normalize";
       floorplan: FloorplanPublication;

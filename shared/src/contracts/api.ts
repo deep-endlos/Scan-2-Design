@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  cadArtifactAccessSchema,
+  cadExtractionOverridesSchema,
+} from "./cad-engine.js";
 import { floorplanDocumentSchema, idSchema, pointSchema } from "./floorplan.js";
 import { jobSchema } from "./jobs.js";
 import {
@@ -87,6 +91,7 @@ export const createFloorplanVersionRequestSchema = z.strictObject({
   baseVersion: versionNumberSchema,
   document: floorplanDocumentSchema,
   changeNote: z.string().trim().min(1).max(500).optional(),
+  confirmCadDimensions: z.literal(true).optional(),
 });
 export const listFloorplanVersionsResponseSchema = z.strictObject({
   items: z.array(floorplanVersionMetadataSchema),
@@ -148,6 +153,19 @@ export const apiRoutes = {
     method: "GET",
     path: "/projects/:id/sources/:sourceId/layer-preview",
     responses: { 200: layerPreviewSchema },
+  },
+  getCadArtifact: {
+    method: "GET",
+    path: "/projects/:id/sources/:sourceId/cad-artifact",
+    responses: { 200: cadArtifactAccessSchema },
+  },
+  extractCad: {
+    method: "POST",
+    path: "/projects/:id/sources/:sourceId/cad-extract",
+    body: cadExtractionOverridesSchema.extend({
+      editableDraft: z.literal(true).optional(),
+    }),
+    responses: { 202: jobAcceptedResponseSchema },
   },
   calibrateSource: {
     method: "POST",

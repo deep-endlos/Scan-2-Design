@@ -9,3 +9,8 @@
 - The worker sweeps objects at startup and hourly. A 24-hour grace period starts after the last object write and, for a reservation, after URL expiry. The sweep keeps verified raw bytes, current rasters and underlays referenced by any immutable version. Old page-job keys are provenance and can refer to an expired rendition. A database and object namespace must belong to the same deployment.
 - Derived-room version publication from validation is deferred. Normalization and edits derive geometry, while validation remains bound to the exact existing immutable version.
 - The full Compose deployment uses the same loopback gateway for browser routes and signed storage URLs. Its RustFS bucket name owns a distinct path prefix. Host processes can use externally managed services and a separately configured browser storage endpoint.
+
+## CAD foundation assumptions
+
+- The private office drawing is a regression input and its dimension evidence establishes the model scale for the audited region. Its intended extraction region and physical topology need independent author review. Synthetic geometry and supplied-file digests are the only checked-in new benchmarks.
+- Proposed source manifests, pages and DWG provenance are additive shared contracts. Actual transport, storage, allowed revisions and automatic promotion need coordinator review before changing live behavior. [CAD architecture](../../CAD_ARCHITECTURE.md) · [Implementation plan](../../CAD_IMPLEMENTATION_PLAN.md)

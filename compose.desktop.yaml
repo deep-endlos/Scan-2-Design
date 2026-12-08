@@ -1,0 +1,13 @@
+services:
+  mongo:
+    networks: [sd, desktop]
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27019}:27017"
+
+  redis:
+    networks: [sd, desktop]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6382}:6379"
+
+networks:
+  desktop:

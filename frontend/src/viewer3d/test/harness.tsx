@@ -184,13 +184,22 @@ export const viewerTest = {
       value: undefined,
     }),
   report: () => reports.at(-1),
-  lookAtBothSides(fromNorth: boolean) {
+  pickCount: () => reports.length,
+  lookAtBothSides(fromNorth: boolean, glass = false) {
     const view = camera();
-    view.target.set(3, 1.25, 0);
+    view.target.set(glass ? 1.35 : 3, glass ? 1.45 : 1.25, 0);
     view.alpha = ((fromNorth ? 1 : -1) * Math.PI) / 2;
     view.beta = Math.PI / 2;
     view.radius = 5;
     active().render();
+  },
+  glassMaterial() {
+    const material = active().getMaterialByName("scan-design:glass")!;
+    return {
+      alpha: material.alpha,
+      blends: material.needAlphaBlending(),
+      doubleSided: !material.backFaceCulling,
+    };
   },
   checkDiff() {
     const scene = active();

@@ -151,7 +151,12 @@ export function createValidateProcessor({
           message:
             "The stored floorplan could not be validated against the frozen contract.",
         });
-      const report = validateFloorplan(document.data, { stage });
+      const report = validateFloorplan(document.data, {
+        stage,
+        ...(version.cad?.importedForRepair
+          ? { requireRoomAgreement: true }
+          : {}),
+      });
       result = {
         kind: "validate",
         validation: {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type FloorplanVersion,
   type Job,
@@ -7,10 +7,20 @@ import {
   type ProjectDetails,
   type ValidationReport as Report,
   type ValidationStage,
+  type CadArtifactAccess,
+  type CadPlanCamera,
+  toCadPlanCamera,
+  toCadSourceCamera,
 } from "@scan-design/shared";
-import { detectRooms, suggestStructural } from "@scan-design/shared/geometry";
+import {
+  detectRooms,
+  suggestStructural,
+  validateFloorplan,
+} from "@scan-design/shared/geometry";
 import { errorMessage, request } from "../api/client";
 import { PlanEditor, type PlanSelection } from "../editor2d";
+import type { CadSourceView } from "../cad-source";
+import { CadDrawingPanel } from "../flow/CadDrawingPanel";
 import { SourceReview } from "../flow/SourceReview";
 import { UploadStep } from "../flow/UploadStep";
 import { ValidationReport } from "../flow/ValidationReport";
@@ -27,6 +37,7 @@ import { useSource } from "../state/useSource";
 
 const ModelPreview = lazy(() => import("../flow/ModelPreview"));
 const geometry = { detectRooms, suggestStructural };
+const cadGeometry = { detectRooms };
 type ReviewStep = "layout" | "model" | "validation";
 
 function JobStatus({
@@ -157,6 +168,13 @@ function ProjectFlow({
   const [issuePoint, setIssuePoint] = useState<Point>();
   const [pending, setPending] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const [drawing, setDrawing] = useState<{
+    view: CadSourceView;
+    access: CadArtifactAccess;
+  } | null>(null);
+  const [cameraLink, setCameraLink] = useState(true);
+  const [modelSpace, setModelSpace] = useState(false);
+  const [cadCamera, setCadCamera] = useState<CadPlanCamera>();
   const [imported, setImported] = useState<{
     sourceId: string;
     report: NormalizationReport;
@@ -164,9 +182,25 @@ function ProjectFlow({
   const actionLock = useRef(false);
   const editorSection = useRef<HTMLElement>(null);
   const save = useAutosave(id, version, refresh, !!pending);
+  const cad = save.base?.cad;
+  const isCad =
+    !!sourceId &&
+    (job?.kind === "cad-process" || cad?.registration.sourceId === sourceId);
+  const cadResult =
+    job?.status === "done" && job.result.kind === "cad-process"
+      ? job.result.outcome
+      : undefined;
+  const registration = cad?.registration;
+  const matchingDrawing =
+    drawing &&
+    registration?.sourceId === sourceId &&
+    drawing.access.sourceId === registration?.sourceId &&
+    drawing.access.artifact.sha256 === registration?.dxfSha256
+      ? drawing
+      : null;
   const sourceQueries = useSource(
     project,
-    status === "source_review" ||
+    (status === "source_review" && !isCad) ||
       !!version?.document.levels.some((level) => level.underlay),
   );
   const { source } = sourceQueries;
@@ -180,6 +214,24 @@ function ProjectFlow({
       ? version
       : undefined;
   const review = saved?.validation?.review;
+  const persistedCadDraft = save.base?.cad?.importedForRepair
+    ? save.base.document
+    : undefined;
+  const draftJunctions = useMemo(
+    () =>
+      persistedCadDraft && !review
+        ? validateFloorplan(persistedCadDraft, {
+            stage: "review",
+            requireRoomAgreement: true,
+          }).issues.filter(
+            (issue) =>
+              (issue.code === "OPEN_ROOM_LOOP" ||
+                issue.code === "DANGLING_WALL") &&
+              (issue.point || issue.ref),
+          )
+        : [],
+    [persistedCadDraft, review],
+  );
   const final = saved?.validation?.final;
   const approved = status === "ready_for_design" && !!final?.report.passed;
   const hasModelStage =
@@ -231,7 +283,33 @@ function ProjectFlow({
     setSelection(null);
     setIssuePoint(undefined);
     setView(undefined);
+    setCameraLink(true);
   }, [sourceId]);
+
+  useEffect(() => {
+    setCadCamera(undefined);
+    if (!matchingDrawing || !registration) return;
+    let unsubscribe: (() => void) | undefined;
+    const updateLayout = () => {
+      unsubscribe?.();
+      const viewport = matchingDrawing.view.modelViewport;
+      setModelSpace(!!viewport);
+      if (!viewport || !cameraLink) {
+        setCadCamera(undefined);
+        return;
+      }
+      setCadCamera(toCadPlanCamera(viewport.getCamera(), registration));
+      unsubscribe = viewport.onCameraChange((camera) =>
+        setCadCamera(toCadPlanCamera(camera, registration)),
+      );
+    };
+    updateLayout();
+    const stop = matchingDrawing.view.onLayoutChange(updateLayout);
+    return () => {
+      stop();
+      unsubscribe?.();
+    };
+  }, [matchingDrawing, registration, cameraLink]);
 
   useEffect(() => {
     const showStudio = step === "studio" && approved;
@@ -296,6 +374,20 @@ function ProjectFlow({
           params: { id },
           body: { baseVersion: saved.version, stage },
         }),
+    );
+  }
+
+  function confirmDimensions() {
+    if (!saved?.cad || saved.cad.dimensionsConfirmed) return;
+    void act("Saving the CAD dimension review…", () =>
+      request("createFloorplanVersion", {
+        params: { id },
+        body: {
+          baseVersion: saved.version,
+          document: saved.document,
+          confirmCadDimensions: true,
+        },
+      }),
     );
   }
 
@@ -402,7 +494,7 @@ function ProjectFlow({
       {status === "draft" && !save.draft && (
         <UploadStep id={id} onSubmitted={refresh} />
       )}
-      {status === "source_review" && source && (
+      {status === "source_review" && !isCad && source && (
         <SourceReview
           key={`${source.id}:${source.raster?.rasterKey ?? "dxf"}`}
           source={source}
@@ -434,9 +526,10 @@ function ProjectFlow({
           renewUnderlay={sourceQueries.refresh}
         />
       )}
-      {status === "source_review" && !source && !sourceQueries.error && (
-        <p role="status">Loading source details…</p>
-      )}
+      {status === "source_review" &&
+        !isCad &&
+        !source &&
+        !sourceQueries.error && <p role="status">Loading source details…</p>}
       {sourceQueries.error && (
         <div className="notice error" role="alert">
           {sourceQueries.error}{" "}
@@ -450,133 +543,237 @@ function ProjectFlow({
           Source <strong>{currentSource.originalName}</strong>
         </p>
       )}
-      {editorDocument && (
-        <>
-          <div className="save-bar" role="status">
-            {save.phase === "saving"
-              ? "Saving…"
-              : save.phase === "unsaved"
-                ? "Unsaved changes"
-                : save.phase === "failed"
-                  ? navigator.onLine
-                    ? "Save failed"
-                    : "Offline · changes unsaved"
-                  : save.phase === "conflict"
-                    ? "Save conflict"
-                    : `Saved · version ${save.base?.version}`}
-          </div>
-          {save.phase === "failed" && (
-            <div className="notice error" role="alert">
-              <p>{save.error}</p>
-              <div className="actions">
-                <button type="button" onClick={() => void save.save()}>
-                  Retry save
-                </button>
-                <button type="button" onClick={save.downloadDraft}>
-                  Download unsaved draft
-                </button>
-              </div>
-            </div>
-          )}
-          {save.phase === "conflict" && (
-            <div className="notice error" role="alert">
-              <strong>
-                The server floor plan changed while you were editing.
-              </strong>
-              <p>
-                {save.error ??
-                  (save.latest === undefined
-                    ? "Looking up the current server version…"
-                    : "Your draft is still open. Download a copy before loading the server version if you want to keep it.")}
-              </p>
-              <div className="actions">
-                <button type="button" onClick={save.downloadDraft}>
-                  Download unsaved draft
-                </button>
-                {save.latest !== undefined ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Replace the unsaved draft with the current project state?",
-                        )
-                      ) {
-                        select(null);
-                        save.useServerVersion();
-                      }
-                    }}
-                  >
-                    Load server version
-                  </button>
-                ) : (
-                  <button type="button" onClick={() => void refresh()}>
-                    Refresh project state
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+      <div className={isCad ? "cad-comparison" : undefined}>
+        {isCad && sourceId && (
           <section
-            className="panel editor-panel"
-            hidden={!editorVisible}
-            tabIndex={-1}
-            ref={editorSection}
-            aria-labelledby="layout-heading"
+            className="panel cad-source-panel"
+            hidden={!!editorDocument && !editorVisible}
+            aria-label="CAD source"
           >
-            <h2 id="layout-heading">Review the 2D layout</h2>
-            <p>
-              {underlay
-                ? "Trace the walls over the calibrated image and close each room."
-                : "Check extracted walls and openings against your drawing."}{" "}
-              Confirm ceiling height, resolve structural suggestions, and assign
-              room types.
-            </p>
-            <p className="connection-note">
-              Structural suggestions are for layout review. Have structural
-              decisions verified by a qualified professional.
-            </p>
-            {underlay && (
-              <button type="button" onClick={sourceQueries.refresh}>
-                Refresh underlay link
-              </button>
-            )}
-            {selectedWall && (
-              <p className="selection-detail">
-                Selected wall ·{" "}
-                {selectedWall.source.kind === "dxf"
-                  ? "Extracted from DXF"
-                  : selectedWall.source.kind === "trace"
-                    ? "Manually traced"
-                    : "Manually drawn"}
-              </p>
-            )}
-            {underlay && !underlayUrl && !save.draft && !sourceQueries.error ? (
-              <p role="status">Loading the calibrated underlay…</p>
-            ) : (
-              <PlanEditor
-                key={`${id}:${save.base?.sourceId}`}
-                document={editorDocument}
-                onChange={save.edit}
-                {...(save.acknowledgedDraft
-                  ? { acknowledgedDraft: save.acknowledgedDraft }
-                  : {})}
-                geometry={geometry}
-                {...(underlayUrl ? { underlayUrl } : {})}
-                selection={selection}
-                onSelect={select}
-                {...(issuePoint ? { issuePoint } : {})}
-              />
-            )}
+            <CadDrawingPanel
+              key={sourceId}
+              projectId={id}
+              sourceId={sourceId}
+              onReady={setDrawing}
+              review={
+                cadResult?.status === "review_required" ? cadResult : undefined
+              }
+              busy={busy}
+              onExtract={(body) =>
+                void act("Requesting CAD extraction…", () =>
+                  request("extractCad", { params: { id, sourceId }, body }),
+                )
+              }
+            />
           </section>
-        </>
-      )}
+        )}
+        {editorDocument && (
+          <div className="cad-plan-pane">
+            <div className="save-bar" role="status">
+              {save.phase === "saving"
+                ? "Saving…"
+                : save.phase === "unsaved"
+                  ? "Unsaved changes"
+                  : save.phase === "failed"
+                    ? navigator.onLine
+                      ? "Save failed"
+                      : "Offline · changes unsaved"
+                    : save.phase === "conflict"
+                      ? "Save conflict"
+                      : `Saved · version ${save.base?.version}`}
+            </div>
+            {save.phase === "failed" && (
+              <div className="notice error" role="alert">
+                <p>{save.error}</p>
+                <div className="actions">
+                  <button type="button" onClick={() => void save.save()}>
+                    Retry save
+                  </button>
+                  <button type="button" onClick={save.downloadDraft}>
+                    Download unsaved draft
+                  </button>
+                </div>
+              </div>
+            )}
+            {save.phase === "conflict" && (
+              <div className="notice error" role="alert">
+                <strong>
+                  The server floor plan changed while you were editing.
+                </strong>
+                <p>
+                  {save.error ??
+                    (save.latest === undefined
+                      ? "Looking up the current server version…"
+                      : "Your draft is still open. Download a copy before loading the server version if you want to keep it.")}
+                </p>
+                <div className="actions">
+                  <button type="button" onClick={save.downloadDraft}>
+                    Download unsaved draft
+                  </button>
+                  {save.latest !== undefined ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "Replace the unsaved draft with the current project state?",
+                          )
+                        ) {
+                          select(null);
+                          save.useServerVersion();
+                        }
+                      }}
+                    >
+                      Load server version
+                    </button>
+                  ) : (
+                    <button type="button" onClick={() => void refresh()}>
+                      Refresh project state
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <section
+              className="panel editor-panel"
+              hidden={!editorVisible}
+              tabIndex={-1}
+              ref={editorSection}
+              aria-labelledby="layout-heading"
+            >
+              <h2 id="layout-heading">Review the 2D layout</h2>
+              {cad?.importedForRepair && !review?.report.passed && (
+                <div className="notice">
+                  <p role="status">
+                    This CAD draft may have missing or disconnected walls and
+                    openings. Compare it with the source drawing, repair the
+                    layout, and pass validation to generate 3D.
+                  </p>
+                  {draftJunctions.length > 0 && (
+                    <details>
+                      <summary>Wall junctions to inspect</summary>
+                      <ul className="issue-list">
+                        {draftJunctions.slice(0, 12).map((issue, index) => (
+                          <li key={`${issue.code}:${index}`}>
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => showIssue(issue)}
+                            >
+                              {issue.message}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {draftJunctions.length > 12 && (
+                        <p>Run layout validation to see the full report.</p>
+                      )}
+                    </details>
+                  )}
+                </div>
+              )}
+              {cad && (
+                <label className="cad-link">
+                  <input
+                    type="checkbox"
+                    checked={
+                      cameraLink &&
+                      !!matchingDrawing?.view.modelViewport &&
+                      modelSpace
+                    }
+                    disabled={!matchingDrawing || !modelSpace}
+                    onChange={(event) =>
+                      setCameraLink(event.currentTarget.checked)
+                    }
+                  />
+                  Link Model and plan views
+                </label>
+              )}
+              <p>
+                {underlay
+                  ? "Trace the walls over the calibrated image and close each room."
+                  : "Check extracted walls and openings against your drawing."}{" "}
+                Confirm ceiling height, resolve structural suggestions, and
+                assign room types.
+              </p>
+              <p className="connection-note">
+                Structural suggestions are for layout review. Have structural
+                decisions verified by a qualified professional.
+              </p>
+              {underlay && (
+                <button type="button" onClick={sourceQueries.refresh}>
+                  Refresh underlay link
+                </button>
+              )}
+              {selectedWall && (
+                <p className="selection-detail">
+                  Selected wall ·{" "}
+                  {selectedWall.source.kind === "dxf"
+                    ? "Extracted from DXF"
+                    : selectedWall.source.kind === "trace"
+                      ? "Manually traced"
+                      : "Manually drawn"}
+                </p>
+              )}
+              {underlay &&
+              !underlayUrl &&
+              !save.draft &&
+              !sourceQueries.error ? (
+                <p role="status">Loading the calibrated underlay…</p>
+              ) : (
+                <PlanEditor
+                  key={`${id}:${save.base?.sourceId}`}
+                  document={editorDocument}
+                  onChange={save.edit}
+                  {...(save.acknowledgedDraft
+                    ? { acknowledgedDraft: save.acknowledgedDraft }
+                    : {})}
+                  geometry={cad ? cadGeometry : geometry}
+                  {...(cad ? { cadDimensions: true } : {})}
+                  cadCamera={
+                    matchingDrawing && cameraLink && modelSpace
+                      ? cadCamera
+                      : undefined
+                  }
+                  onCadCameraChange={(camera) => {
+                    if (
+                      !registration ||
+                      !matchingDrawing?.view.modelViewport ||
+                      !cameraLink
+                    )
+                      return;
+                    setCadCamera(camera);
+                    matchingDrawing.view.modelViewport.setCamera(
+                      toCadSourceCamera(camera, registration),
+                    );
+                  }}
+                  {...(underlayUrl ? { underlayUrl } : {})}
+                  selection={selection}
+                  onSelect={select}
+                  {...(issuePoint ? { issuePoint } : {})}
+                />
+              )}
+            </section>
+          </div>
+        )}
+      </div>
       {editorVisible && currentImport && (
         <ImportSummary report={currentImport} />
       )}
       {editorVisible && saved && status !== "ready_for_design" && (
         <div className="actions">
-          {!review && (
+          {saved.cad && !saved.cad.dimensionsConfirmed && (
+            <div className="notice">
+              <p>
+                CAD opening heights, window sills and structural elevations are
+                provisional. Review and adjust them in Plan properties.
+              </p>
+              <button type="button" disabled={busy} onClick={confirmDimensions}>
+                Confirm reviewed CAD dimensions
+              </button>
+            </div>
+          )}
+          {!review && (!saved.cad || saved.cad.dimensionsConfirmed) && (
             <button
               type="button"
               className="primary"

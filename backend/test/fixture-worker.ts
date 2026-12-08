@@ -45,6 +45,8 @@ async function fixtureResult(
 ): Promise<WorkerResult> {
   const { kind, sourceId, projectId } = payload;
   switch (kind) {
+    case "cad-process":
+      throw new Error("CAD jobs require the real worker.");
     case "source-validate":
       return { kind, validation: { ok: true, errors: [] } };
     case "dxf-inspect":

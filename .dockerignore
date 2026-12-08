@@ -7,6 +7,17 @@
 !frontend/**
 !deploy/
 !deploy/**
+!cad-engine/
+!cad-engine/pyproject.toml
+!cad-engine/README.md
+!cad-engine/requirements-*.txt
+!cad-engine/src/
+!cad-engine/src/**
+cad-engine/.venv
+cad-engine/build
+cad-engine/dist
+cad-engine/tests
+**/__pycache__
 **/.git
 **/.npmrc
 **/.env

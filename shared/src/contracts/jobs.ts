@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  cadExtractionOverridesSchema,
+  cadInspectionSchema,
+  cadReviewCodeSchema,
+} from "./cad-engine.js";
 import { errorBodySchema } from "./errors.js";
 import {
   floorplanDocumentSchema,
@@ -27,6 +32,7 @@ export const JOB_QUEUE_NAMES = {
   "image-inspect": "sd:inspect",
   "pdf-rasterize": "sd:rasterize",
   "dxf-normalize": "sd:normalize",
+  "cad-process": "sd:normalize",
   validate: "sd:validate",
 } as const;
 export const DEFAULT_QUEUE_PREFIX = "sd";
@@ -40,6 +46,12 @@ const uncalibrated = { ...identity, baseVersion: z.null() };
 export const jobPayloadSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...uncalibrated, kind: z.literal("source-validate") }),
   z.strictObject({ ...uncalibrated, kind: z.literal("dxf-inspect") }),
+  z.strictObject({
+    ...uncalibrated,
+    kind: z.literal("cad-process"),
+    overrides: cadExtractionOverridesSchema.optional(),
+    editableDraft: z.literal(true).optional(),
+  }),
   z.strictObject({ ...uncalibrated, kind: z.literal("image-inspect") }),
   z.strictObject({
     ...uncalibrated,
@@ -122,6 +134,22 @@ export const jobResultSchema = z.discriminatedUnion("kind", [
     floorplanVersionId: idSchema,
     version: versionNumberSchema,
     normalizationReport: normalizationReportSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("cad-process"),
+    outcome: z.discriminatedUnion("status", [
+      z.strictObject({
+        status: z.literal("review_required"),
+        inspection: cadInspectionSchema,
+        reasons: z.array(cadReviewCodeSchema).min(1).max(8),
+        overrides: cadExtractionOverridesSchema.optional(),
+      }),
+      z.strictObject({
+        status: z.literal("extracted"),
+        floorplanVersionId: idSchema,
+        version: versionNumberSchema,
+      }),
+    ]),
   }),
   z.strictObject({
     kind: z.literal("validate"),

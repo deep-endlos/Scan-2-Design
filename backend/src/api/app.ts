@@ -34,6 +34,7 @@ interface ApiDependencies {
   maxUploadBytes: number;
   objectPrefix: string;
   presignTtl: number;
+  cadV2?: boolean;
   uploadRateLimit: number;
   readiness?: () => Promise<boolean>;
   shutdown?: AbortSignal;
@@ -238,6 +239,12 @@ export function createApp(deps: ApiDependencies) {
     enforceUploadRate(res);
     const project = await getProject(req);
     const body = parse(apiRoutes.presignSource.body, req.body);
+    if (/\.dwg$/iu.test(body.fileName))
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_FORMAT",
+        "DWG uploads are unavailable. Upload an ASCII DXF.",
+      );
     const mimeType = uploadMimeTypeSchema.safeParse(body.mimeType);
     const kind = inferSourceKind(body.fileName, body.mimeType);
     if (!mimeType.success || !kind)
@@ -310,6 +317,7 @@ export function createApp(deps: ApiDependencies) {
         source,
         deps.objectPrefix,
         deps.maxUploadBytes,
+        deps.cadV2,
       );
       const job = await repository.completeSource(scope, verified);
       await cleanupStaging(scope, source);
@@ -370,6 +378,54 @@ export function createApp(deps: ApiDependencies) {
         "Layer preview is unavailable.",
       );
     return res.json(source.layerPreview);
+  });
+
+  register("getCadArtifact", async (req, res) => {
+    const { source } = await getSource(req);
+    res.setHeader("Cache-Control", "private, no-store");
+    if (source.summary.kind !== "dxf")
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_FORMAT",
+        "This source has no CAD drawing.",
+      );
+    if (!source.verified?.cadArtifact)
+      throw new ApiError(
+        409,
+        "SOURCE_NOT_READY",
+        "A verified CAD V2 artifact is unavailable.",
+      );
+    const { storageKey, cadArtifact } = source.verified;
+    const expiresAt = new Date(
+      Date.now() + deps.presignTtl * 1000,
+    ).toISOString();
+    return res.json(
+      apiRoutes.getCadArtifact.responses[200].parse({
+        schemaVersion: 1,
+        sourceId: source.summary.id,
+        artifact: cadArtifact,
+        download: {
+          url: await storage.signDownload(storageKey, deps.presignTtl),
+          expiresAt,
+        },
+      }),
+    );
+  });
+
+  register("extractCad", async (req, res) => {
+    const { scope } = await getSource(req);
+    const { editableDraft, ...overrides } = parse(
+      apiRoutes.extractCad.body,
+      req.body,
+    );
+    return accepted(
+      res,
+      await repository.queueSourceJob(scope, {
+        kind: "cad-process",
+        overrides,
+        ...(editableDraft ? { editableDraft } : {}),
+      }),
+    );
   });
 
   register("selectPdfPage", async (req, res) =>
@@ -522,7 +578,28 @@ export function createApp(deps: ApiDependencies) {
           })),
         },
       );
-    const document = deps.deriveFloorplan(parsed.data, current.document);
+    if (current.cad) {
+      const prior = current.document.levels[0];
+      const level = parsed.data.levels[0];
+      if (
+        parsed.data.levels.length !== 1 ||
+        !level ||
+        !prior ||
+        level.id !== prior.id ||
+        level.index !== prior.index ||
+        level.elevationMm !== prior.elevationMm
+      )
+        throw new ApiError(
+          422,
+          "INVALID_REQUEST",
+          "CAD review edits must stay on the originally imported level.",
+        );
+    }
+    const document = deps.deriveFloorplan(
+      parsed.data,
+      current.document,
+      current.cad !== undefined,
+    );
     const result = await repository.saveFloorplan({
       projectId: project.id,
       sourceId: current.sourceId,
@@ -530,6 +607,7 @@ export function createApp(deps: ApiDependencies) {
       document,
       changeNote: body.changeNote,
       createdBy: "user",
+      ...(body.confirmCadDimensions ? { confirmCadDimensions: true } : {}),
     });
     if (result.outcome === "stale")
       throw conflict(

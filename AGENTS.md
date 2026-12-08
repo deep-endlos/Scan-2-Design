@@ -3,6 +3,15 @@
 > Read this whole file before writing code. It is the source of truth for scope, contracts and conventions.
 > Companion file AGENT_PROMPTS.md contains standalone prompts. All agents must follow this file.
 
+## 0. CAD V2 override
+
+The existing Phase 3A workflow and Sections 1–12 document the deployed baseline. For CAD V2, the coordinator-approved [technology decision](CAD_TECHNOLOGY_DECISION.md), [frozen contracts](CAD_CONTRACTS.md) and [implementation plan](CAD_IMPLEMENTATION_PLAN.md) supersede conflicting CAD-specific choices in Sections 3, 4, 5, 7, 8, 11 and 12. Use [CAD agent prompts](CAD_AGENT_PROMPTS.md) for Agents 8–13.
+
+- Use the MIT MLightCAD core in React for verified original or derived DXF viewing. Keep Konva for editable architectural geometry and Babylon.js for 3D. Source viewing is independent of extraction. V2 requires neither vector preview artifacts nor the full Vue editor.
+- Run ezdxf and Shapely-based Python inspection/extraction through an isolated CLI invoked by the existing BullMQ worker. Use NumPy directly only where measured and justified. No separate Python service. Convert DWG locally using the backend-only native GNU LibreDWG provider, with release and fallback gates in the [DWG decision](DWG_ADAPTER_EVALUATION.md). The existing binary DXF rejection remains.
+- Keep the versioned TypeScript floorplan contract and server validation authoritative. Preserve original bytes, prove derivative provenance, fence stale jobs, and keep the single-floor scope and assisted JPG/PNG/PDF flow. Retain the Phase 3A parser and preview path for baseline or explicit compatibility until migration acceptance.
+- Use the published fixture references and tolerances. Keep private office files, derived artifacts and identifying render captures outside version control and external services. Do not modify the running deployment or merge to main without approval.
+
 ---
 
 ## 1. Product overview

@@ -52,3 +52,7 @@ npm --prefix frontend run test:product -- --audit
 ```
 
 Browser and Lighthouse evidence is written to the ignored `frontend/test-results/` directory.
+
+## CAD V2 acceptance
+
+The CAD V2 acceptance mode adds an independent verified DXF viewer and registered model-space comparison in the 2D review. The [local stack setup](../README.md#cad-v2-local-acceptance) and [acceptance checklist](../CAD_ACCEPTANCE_REPORT.md) describe how to exercise it.

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "coordinateSystem": "wcs_drawing_units",
+  "insunits": 4,
+  "modelBoundsWcs": {
+    "min": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "max": {
+      "x": 6000.0,
+      "y": 4000.0
+    }
+  },
+  "entities": [
+    {"id":"30","entityType":"LINE","ref":{"handle":"30","insertPath":[]},"space":{"kind":"model"},"authoredLayer":"WALLS","effectiveLayer":"WALLS","kind":"path","path":{"pointsWcs":[{"x":0.0,"y":0.0},{"x":6000.0,"y":0.0}],"closed":false}},
+    {"id":"31","entityType":"LINE","ref":{"handle":"31","insertPath":[]},"space":{"kind":"model"},"authoredLayer":"WALLS","effectiveLayer":"WALLS","kind":"path","path":{"pointsWcs":[{"x":6000.0,"y":0.0},{"x":6000.0,"y":4000.0}],"closed":false}},
+    {"id":"32","entityType":"LINE","ref":{"handle":"32","insertPath":[]},"space":{"kind":"model"},"authoredLayer":"WALLS","effectiveLayer":"WALLS","kind":"path","path":{"pointsWcs":[{"x":6000.0,"y":4000.0},{"x":0.0,"y":4000.0}],"closed":false}},
+    {"id":"33","entityType":"LINE","ref":{"handle":"33","insertPath":[]},"space":{"kind":"model"},"authoredLayer":"WALLS","effectiveLayer":"WALLS","kind":"path","path":{"pointsWcs":[{"x":0.0,"y":4000.0},{"x":0.0,"y":0.0}],"closed":false}}
+  ]
+}

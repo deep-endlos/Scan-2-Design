@@ -66,6 +66,7 @@ interface ListOptions {
 interface SourceFields extends Omit<SourceRecord, "summary" | "verified"> {
   storageKey?: string;
   sha256?: string;
+  cadArtifact?: NonNullable<SourceRecord["verified"]>["cadArtifact"];
 }
 
 export interface DataSession {
@@ -117,6 +118,7 @@ function writeRow(collection: Collection, value: Collections[Collection]) {
         ...source,
         storageKey: verified?.storageKey,
         sha256: verified?.sha256,
+        cadArtifact: verified?.cadArtifact,
       };
     }
     case "floorplan_versions": {
@@ -160,6 +162,7 @@ function readRow<K extends Collection>(
         expiresAt,
         storageKey,
         sha256,
+        cadArtifact,
         dxfInfo,
         layerPreview,
         pdf,
@@ -182,6 +185,7 @@ function readRow<K extends Collection>(
               verified: {
                 storageKey,
                 sha256,
+                ...(cadArtifact ? { cadArtifact } : {}),
                 validation: { ...summary.validation, ok: true as const },
               },
             }
@@ -258,6 +262,7 @@ export async function createMongoDatabase(
       createdAt: requiredString,
       storageKey: String,
       sha256: String,
+      cadArtifact: mixed,
       uploadKey: requiredString,
       expiresAt: requiredString,
       validation: mixed,
@@ -276,6 +281,7 @@ export async function createMongoDatabase(
       createdAt: requiredString,
       changeNote: String,
       document: { type: mixed, required: true },
+      cad: mixed,
     },
     jobs: {
       projectId: requiredString,

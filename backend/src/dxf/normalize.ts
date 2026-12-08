@@ -16,6 +16,7 @@ import { MM_PER_UNIT, parseDrawing, type Shape } from "./drawing.js";
 import {
   attachOpenings,
   bridgeDoorGaps,
+  type OpeningDecision,
   type OpeningHint,
 } from "./openings.js";
 import { axis, distance, scale } from "./vectors.js";
@@ -24,9 +25,22 @@ import {
   pairWallFaces,
   wallTopology,
   type Segment,
+  type WallFaceCandidate,
+  type WallRun,
 } from "./walls.js";
 
 const MIN_LENGTH = 1e-5;
+
+/** Optional in-process benchmark observations. Worker and API payloads are unchanged. */
+export interface NormalizationAudit {
+  wallCandidate?: (candidate: WallFaceCandidate) => void;
+  wallRuns?: (
+    inputs: Segment[],
+    paired: WallRun[],
+    stitched: WallRun[],
+  ) => void;
+  openingDecision?: (hint: OpeningHint, decision: OpeningDecision) => void;
+}
 
 function stableId(kind: string, seed: string) {
   return `${kind}_${createHash("sha256").update(seed).digest("hex").slice(0, 24)}`;
@@ -92,6 +106,7 @@ export function normalizeDrawing(
   sourceId: string,
   request: NormalizeSourceRequest,
   maxEntities: number,
+  audit?: NormalizationAudit,
 ): DxfNormalization {
   const { shapes, dropped, warnings, layerCounts } = parseDrawing(
     bytes,
@@ -233,17 +248,21 @@ export function normalizeDrawing(
   const thicknessMm =
     request.options.defaultThicknessMm ?? DEFAULT_WALL_THICKNESS_MM;
   const centerlines = doubleLine
-    ? pairWallFaces(segments, (segment) =>
-        warn(
-          "UNPAIRED_WALL_SEGMENT",
-          "Wall face was partly or wholly unpaired.",
-          segment,
-        ),
+    ? pairWallFaces(
+        segments,
+        (segment) =>
+          warn(
+            "UNPAIRED_WALL_SEGMENT",
+            "Wall face was partly or wholly unpaired.",
+            segment,
+          ),
+        audit?.wallCandidate,
       )
     : segments.map((segment) => ({ ...segment, thicknessMm }));
   const bridged = doubleLine
     ? bridgeDoorGaps(centerlines, arcHints)
     : centerlines;
+  audit?.wallRuns?.(segments, centerlines, bridged);
   const runs = wallTopology(
     bridged,
     doubleLine,
@@ -298,6 +317,7 @@ export function normalizeDrawing(
         hint,
       ),
     (seed) => stableId("open", `${sourceId}:${seed}`),
+    audit?.openingDecision,
   );
   if (!walls.length)
     throw new SourceProcessingError(

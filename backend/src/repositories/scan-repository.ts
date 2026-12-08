@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { jobResultSchema, parseFloorplanDocument } from "@scan-design/shared";
+import {
+  floorplanVersionSchema,
+  jobResultSchema,
+  parseFloorplanDocument,
+} from "@scan-design/shared";
 import type {
   CalibrateFloorplanInput,
   CreateProjectRequest,
@@ -42,6 +46,10 @@ import type {
 
 type NewSourceJob =
   | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
+  | Pick<
+      Extract<JobPayload, { kind: "cad-process" }>,
+      "kind" | "overrides" | "editableDraft"
+    >
   | { kind: "pdf-rasterize"; page: number };
 type RequestResult<T> = { project: Project; value: T };
 type TransactionAction<T> = (
@@ -147,6 +155,7 @@ async function insertVersion(
   sourceId: string,
   publication: FloorplanPublication,
   parent: FloorplanVersion | null,
+  cad?: FloorplanVersion["cad"],
 ) {
   const parsed = parseFloorplanDocument(publication.document);
   if (!parsed.success)
@@ -159,6 +168,7 @@ async function insertVersion(
     createdBy: publication.createdBy,
     ...(publication.changeNote ? { changeNote: publication.changeNote } : {}),
     document: parsed.data,
+    ...(cad ? { cad } : {}),
     id: randomUUID(),
     projectId: record.project.id,
     sourceId,
@@ -166,6 +176,7 @@ async function insertVersion(
     createdAt: now(),
     ...(parent ? { parentVersionId: parent.id } : {}),
   };
+  floorplanVersionSchema.parse(version);
   await db.put(
     "floorplan_versions",
     version.id,
@@ -428,11 +439,15 @@ export class ScanRepository
       const payload: JobPayload =
         source.summary.kind === "pdf"
           ? { ...identity, kind: "pdf-rasterize", page: 1 }
-          : {
-              ...identity,
-              kind:
-                source.summary.kind === "dxf" ? "dxf-inspect" : "image-inspect",
-            };
+          : verified.cadArtifact
+            ? { ...identity, kind: "cad-process" }
+            : {
+                ...identity,
+                kind:
+                  source.summary.kind === "dxf"
+                    ? "dxf-inspect"
+                    : "image-inspect",
+              };
       const value = await newJob(db, payload, true);
       await db.put(
         "sources",
@@ -489,6 +504,13 @@ export class ScanRepository
             "PDF_PAGE_OUT_OF_RANGE",
             "This PDF does not contain that page.",
           );
+      } else if (request.kind === "cad-process") {
+        if (!source.verified.cadArtifact)
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "A verified CAD V2 artifact is unavailable.",
+          );
       } else {
         if (!source.dxfInfo)
           throw new ApiError(
@@ -531,6 +553,22 @@ export class ScanRepository
         })
       )
         return { project, value: previous };
+
+      if (request.kind === "cad-process" && request.editableDraft) {
+        const previousResult =
+          previous?.job.status === "done" ? previous.job.result : undefined;
+        if (
+          previous?.job.sourceId !== sourceId ||
+          previousResult?.kind !== "cad-process" ||
+          previousResult.outcome.status !== "review_required" ||
+          !previousResult.outcome.reasons.includes("INCOMPLETE_TOPOLOGY")
+        )
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "Run extraction before opening an incomplete layout for repair.",
+          );
+      }
 
       const status = requireTransition(
         canTransition(project, null, null, {
@@ -619,12 +657,40 @@ export class ScanRepository
         )
           throw conflict(current?.version ?? null);
         const { document, createdBy, changeNote } = input;
+        if (input.confirmCadDimensions && !current.cad)
+          throw new ApiError(
+            422,
+            "INVALID_REQUEST",
+            "Dimension confirmation applies to CAD V2 imports.",
+          );
+        const cad = current.cad && {
+          ...current.cad,
+          dimensionsConfirmed:
+            !!input.confirmCadDimensions ||
+            (current.cad.dimensionsConfirmed &&
+              document.levels.every((level, index) => {
+                const previous = current.document.levels[index];
+                return (
+                  previous &&
+                  level.ceilingHeightMm === previous.ceilingHeightMm &&
+                  isDeepStrictEqual(level.openings, previous.openings) &&
+                  isDeepStrictEqual(
+                    level.structural.map((element) => element.elevation),
+                    previous.structural.map((element) => element.elevation),
+                  )
+                );
+              })) ||
+            document.levels.every(
+              (level) => !level.openings.length && !level.structural.length,
+            ),
+        };
         const value = await insertVersion(
           db,
           record,
           input.sourceId,
           { document, createdBy, changeNote },
           current,
+          cad,
         );
         const status = requireTransition(
           canTransition(project, current, null, {
@@ -654,6 +720,12 @@ export class ScanRepository
         const current = await currentVersion(db, project);
         if (!current || current.version !== baseVersion)
           throw conflict(current?.version ?? null);
+        if (current.cad && !current.cad.dimensionsConfirmed)
+          throw new ApiError(
+            409,
+            "VALIDATION_REQUIRED",
+            "Review the provisional CAD opening heights and structural elevations first.",
+          );
         const saved = await db.get("validation_reports", {
           _id: reportId(current.id, stage),
           projectId,
@@ -937,6 +1009,55 @@ export class ScanRepository
                 event: "final_failed",
               }),
             );
+        } else if (result.kind === "cad-process") {
+          if ("outcome" in result) {
+            output = jobResultSchema.parse(result);
+            updated.status = requireTransition(
+              canTransition(project, null, null, { event: "source_inspected" }),
+            );
+          } else {
+            const source = await db.get("sources", {
+              _id: payload.sourceId,
+              projectId: project.id,
+            });
+            if (
+              result.registration.dxfSha256 !==
+              source?.verified?.cadArtifact?.sha256
+            )
+              throw new Error(
+                "CAD registration does not match the verified source.",
+              );
+            const floorplan = await insertVersion(
+              db,
+              record,
+              payload.sourceId,
+              result.floorplan,
+              null,
+              {
+                registration: result.registration,
+                ...(result.importedForRepair
+                  ? { importedForRepair: result.importedForRepair }
+                  : {}),
+                dimensionsConfirmed: result.floorplan.document.levels.every(
+                  (level) => !level.openings.length && !level.structural.length,
+                ),
+              },
+            );
+            updated.currentFloorplanVersionId = floorplan.id;
+            updated.status = requireTransition(
+              canTransition(updated, floorplan, null, {
+                event: "initial_floorplan",
+              }),
+            );
+            output = jobResultSchema.parse({
+              kind: result.kind,
+              outcome: {
+                status: "extracted",
+                floorplanVersionId: floorplan.id,
+                version: floorplan.version,
+              },
+            });
+          }
         } else if (result.kind === "dxf-normalize") {
           const floorplan = await insertVersion(
             db,

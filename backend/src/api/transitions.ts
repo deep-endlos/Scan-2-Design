@@ -61,6 +61,7 @@ export function canTransition(
     case "generate_model":
       return project.status === "layout_review" &&
         reportMatches &&
+        (!current?.cad || current.cad.dimensionsConfirmed) &&
         report.stage === "review" &&
         report.report.passed &&
         current.document.levels.every((level) => level.ceilingHeightMm !== null)
@@ -69,6 +70,7 @@ export function canTransition(
     case "final_failed":
       return project.status === "model_review" &&
         reportMatches &&
+        (!current?.cad || current.cad.dimensionsConfirmed) &&
         report.stage === "final" &&
         !report.report.passed
         ? "validation_failed"

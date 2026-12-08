@@ -388,6 +388,32 @@ describe("validation", () => {
     console.info("100-wall validation took " + elapsed.toFixed(2) + " ms");
     expect(elapsed).toBeLessThan(100);
   });
+
+  it("blocks a provisional room whose boundary is absent from the editable walls", () => {
+    const level = levelFromPairs(rectangle(0, 0, 4000, 4000));
+    const otherLevel = levelFromPairs(rectangle(5000, 0, 9000, 4000));
+    const visibleRoom = roomsFor(level)[0]!;
+    const sourceRoom = {
+      ...roomsFor(otherLevel)[0]!,
+      id: "room_provisional",
+      boundaryWallIds: [],
+    };
+    level.rooms = [visibleRoom, sourceRoom];
+
+    expect(validate(document(level), { stage: "review" }).passed).toBe(true);
+    const provisional = validate(document(level), {
+      stage: "review",
+      requireRoomAgreement: true,
+    });
+    expect(provisional.passed).toBe(false);
+    expect(provisional.issues).toContainEqual(
+      expect.objectContaining({
+        code: "OPEN_ROOM_LOOP",
+        severity: "error",
+        ref: { type: "room", id: sourceRoom.id },
+      }),
+    );
+  });
 });
 
 describe("structural suggestions", () => {

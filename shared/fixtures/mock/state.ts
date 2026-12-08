@@ -901,6 +901,11 @@ export class MockState {
   private process(project: Project, payload: JobPayload): JobResult {
     const source = this.source(project, payload.sourceId);
     switch (payload.kind) {
+      case "cad-process":
+        throw new MockApiError(501, {
+          code: "NOT_IMPLEMENTED",
+          message: "CAD V2 requires the real worker.",
+        });
       case "dxf-inspect":
         source.inspected = inspectMockDxf(this.fixture, payload.sourceId);
         this.setStatus(project, "source_review");

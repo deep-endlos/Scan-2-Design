@@ -25,3 +25,22 @@ COPY --from=build /app/backend/node_modules ./backend/node_modules
 WORKDIR /app/backend
 USER node
 CMD ["node", "dist/index.js"]
+
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS cad-python
+COPY cad-engine/pyproject.toml cad-engine/README.md cad-engine/requirements-engine.txt cad-engine/requirements-build.txt /build/cad-engine/
+COPY cad-engine/src/ /build/cad-engine/src/
+RUN python -m venv /opt/sd-cad \
+    && /opt/sd-cad/bin/python -m pip install --no-cache-dir --require-hashes --only-binary=:all: \
+        -r /build/cad-engine/requirements-engine.txt -r /build/cad-engine/requirements-build.txt \
+    && /opt/sd-cad/bin/python -m pip install --no-cache-dir --no-deps --no-build-isolation '/build/cad-engine[engine]' \
+    && /opt/sd-cad/bin/python -m pip check
+
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS cad-worker
+ENV NODE_ENV=production
+COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=runtime /app /app
+COPY --from=cad-python /opt/sd-cad /opt/sd-cad
+RUN test -x /usr/bin/prlimit && /opt/sd-cad/bin/python -I -c 'import cad_engine.cli'
+WORKDIR /app/backend
+USER 1000:1000
+CMD ["node", "dist/worker/main.js"]

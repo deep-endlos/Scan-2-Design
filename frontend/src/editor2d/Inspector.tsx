@@ -477,11 +477,13 @@ export function StructuralAlerts({
   selectedId,
   onSelect,
   dispatch,
+  showElevations = false,
 }: {
   items: StructuralElement[];
   selectedId: string | undefined;
   onSelect: (selection: PlanSelection) => void;
   dispatch: (command: EditorCommand) => boolean;
+  showElevations?: boolean;
 }) {
   const pending = items.filter(({ status }) => status === "suggested");
   const selected = items.find(({ id }) => id === selectedId);
@@ -504,6 +506,19 @@ export function StructuralAlerts({
             dispatch({ type: "structural-size", id, widthMm, depthMm })
           }
         />
+        {showElevations && (
+          <MmForm
+            key={`${id}:${selected.elevation.bottomMm}:${selected.elevation.topMm}`}
+            title="Structural elevations"
+            fields={[
+              { label: "Bottom (mm)", value: selected.elevation.bottomMm },
+              { label: "Top (mm)", value: selected.elevation.topMm },
+            ]}
+            onSubmit={([bottomMm = NaN, topMm = NaN]) =>
+              dispatch({ type: "structural-elevation", id, bottomMm, topMm })
+            }
+          />
+        )}
         <div className="sd2d-actions">
           <button
             type="button"

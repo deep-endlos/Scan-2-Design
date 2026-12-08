@@ -13,7 +13,7 @@ import type {
   ScenePoint,
 } from "../contracts/scene.js";
 import { triangulateSurface } from "./surfaces.js";
-import { wallSurfaces } from "./walls.js";
+import { wallGeometry } from "./walls.js";
 
 function toScenePoint({ x, y }: Point, elevationMm: number): ScenePoint {
   return { x, y: elevationMm, z: y };
@@ -104,7 +104,8 @@ export const buildSceneModel: BuildSceneModel = (document, options) => {
   const meshes: SceneMesh[] = [];
   for (const level of levels) {
     const counts = new Map<string, number>();
-    for (const surface of wallSurfaces(alignWallEndpoints(level))) {
+    const { surfaces, openings } = wallGeometry(alignWallEndpoints(level));
+    for (const surface of surfaces) {
       const count = counts.get(surface.name) ?? 0;
       const meshId =
         count === 0
@@ -113,6 +114,7 @@ export const buildSceneModel: BuildSceneModel = (document, options) => {
       meshes.push({ ...surface, meshId });
       counts.set(surface.name, count + 1);
     }
+    for (const mesh of openings) meshes.push(mesh);
 
     for (const room of level.rooms) {
       const rings = [room.polygon, ...(room.holes ?? [])].map((ring) =>

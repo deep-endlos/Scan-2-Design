@@ -1,0 +1,176 @@
+import type { Level, Opening } from "../contracts/floorplan.js";
+import type { SceneBox, SceneMesh, ScenePoint } from "../contracts/scene.js";
+import { strictlyInside } from "../geometry/math.js";
+import type { Pair } from "./clipping.js";
+import { triangulateSurface } from "./surfaces.js";
+
+export interface ApertureCut {
+  opening: Opening;
+  start: number;
+  end: number;
+  bottom: number;
+  top: number;
+}
+
+const DOOR_ANGLE = (75 * Math.PI) / 180;
+const degrees = (radians: number) => (radians * 180) / Math.PI;
+
+export function openingMeshes(
+  level: Level,
+  cut: ApertureCut,
+  direction: Pair,
+  wallThickness: number,
+  at: (along: number, across: number) => Pair,
+): SceneMesh[] {
+  const { start, end, bottom, top, opening } = cut;
+  if (opening.kind !== "door" && opening.kind !== "window") return [];
+  const width = end - start;
+  const height = top - bottom;
+  const middle = (start + end) / 2;
+  const centerHeight = (bottom + top) / 2;
+  const [dx, dy] = direction;
+  const yaw = -degrees(Math.atan2(dy, dx));
+  const name = `opening:${opening.id}`;
+  const meshId = (part: string) =>
+    `aperture:${JSON.stringify([opening.id, part])}`;
+  const metadata = {
+    kind: "opening",
+    id: opening.id,
+    levelId: level.id,
+  } as const;
+  function project(
+    along: number,
+    across: number,
+    elevation: number,
+  ): ScenePoint {
+    const [x, z] = at(along, across);
+    return { x, y: level.elevationMm + elevation, z };
+  }
+
+  function box(
+    part: string,
+    material: "door" | "window",
+    center: ScenePoint,
+    size: ScenePoint,
+    rotation = 0,
+  ): SceneBox {
+    return {
+      meshId: meshId(part),
+      name,
+      metadata,
+      material,
+      geometry: "box",
+      center,
+      size,
+      yawDeg: yaw - degrees(rotation),
+    };
+  }
+
+  if (opening.kind === "window") {
+    const trim = Math.min(32, width / 5, height / 5);
+    const depth = Math.min(42, wallThickness / 2);
+    const a = start + trim;
+    const b = end - trim;
+    const sill = bottom + trim;
+    const head = top - trim;
+    const frame = [
+      box("frame-start", "window", project(start + trim / 2, 0, centerHeight), {
+        x: trim,
+        y: height,
+        z: depth,
+      }),
+      box("frame-end", "window", project(end - trim / 2, 0, centerHeight), {
+        x: trim,
+        y: height,
+        z: depth,
+      }),
+      box("frame-sill", "window", project(middle, 0, bottom + trim / 2), {
+        x: b - a,
+        y: trim,
+        z: depth,
+      }),
+      box("frame-head", "window", project(middle, 0, top - trim / 2), {
+        x: b - a,
+        y: trim,
+        z: depth,
+      }),
+    ];
+    // A two-sided pane avoids blending two layers of glass when viewed from either room.
+    const pane = triangulateSurface(
+      { name, metadata, material: "glass" },
+      [
+        [
+          [a, sill],
+          [b, sill],
+          [b, head],
+          [a, head],
+        ],
+      ],
+      ([along, elevation]) => project(along, 0, elevation),
+      { x: -dy, y: 0, z: dx },
+    );
+    return pane ? [...frame, { ...pane, meshId: meshId("glass") }] : frame;
+  }
+
+  const swing = opening.swing ?? "left";
+  const clearance = Math.min(4, width / 12, height / 12);
+  const depth = Math.min(width / 5, 42);
+  const leafHeight = height - 2 * clearance;
+  if (swing === "sliding") {
+    return [
+      box(
+        "leaf-end",
+        "door",
+        project(end - width / 4 - clearance / 2, 0, centerHeight),
+        {
+          x: width / 2 - clearance,
+          y: leafHeight,
+          z: depth,
+        },
+      ),
+    ];
+  }
+
+  function entersRoom(side: number) {
+    const [x, y] = at(middle, side * (wallThickness / 2 + width / 4));
+    const point = { x, y };
+    return level.rooms.some(
+      ({ polygon, holes }) =>
+        strictlyInside(point, polygon) &&
+        !holes?.some((hole) => strictlyInside(point, hole)),
+    );
+  }
+
+  // The contract stores the hinge end but no swing side. Prefer the only
+  // adjacent room when one is identified, and otherwise use the wall's left side.
+  const side = entersRoom(-1) && !entersRoom(1) ? -1 : 1;
+  const hingeOffset = side * (wallThickness / 2 + clearance);
+  const leafWidth = (swing === "double" ? width / 2 : width) - 2 * clearance;
+  const travel = (Math.cos(DOOR_ANGLE) * leafWidth) / 2;
+  const reach = (side * Math.sin(DOOR_ANGLE) * leafWidth) / 2;
+  const size = { x: leafWidth, y: leafHeight, z: depth };
+  const leaves = [];
+  if (swing !== "right") {
+    leaves.push(
+      box(
+        "leaf-start",
+        "door",
+        project(start + clearance + travel, hingeOffset + reach, centerHeight),
+        size,
+        side * DOOR_ANGLE,
+      ),
+    );
+  }
+  if (swing !== "left") {
+    leaves.push(
+      box(
+        "leaf-end",
+        "door",
+        project(end - clearance - travel, hingeOffset + reach, centerHeight),
+        size,
+        side * (Math.PI - DOOR_ANGLE),
+      ),
+    );
+  }
+  return leaves;
+}
