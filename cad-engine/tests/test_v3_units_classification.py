@@ -15,7 +15,7 @@ from cad_engine.diagnostics import EngineError
 from cad_engine.ingest.inspection import inspect_drawing
 from cad_engine.ingest.normalization import EvidenceRecord, NormalizedEvidence, normalize_drawing, normalize_dxf
 from cad_engine.ingest.reader import read_dxf
-from cad_engine.ingest.units import HEADER_UNITS, resolve_units
+from cad_engine.ingest.units import HEADER_UNITS
 from test_ingest_fixtures import FIXTURES, request_for
 
 SYNTHETIC = Path(__file__).parent / "fixtures/normalization"
@@ -104,6 +104,9 @@ class NormalizedEvidenceTests(unittest.TestCase):
         self.assertIsNone(result.transform)
         self.assertIn("AMBIGUOUS_UNITS", result.review_reasons)
         self.assertEqual(next(row.count for row in result.unit.observations if row.family == "door_width"), 1)
+        self.assertTrue(any("arcCenterWcs" in row.source for row in result.records))
+        for row in result.records:
+            self.assertEqual((row.paths_mm, row.anchor_mm, row.arc_center_mm), ((), None, None))
 
     def test_conflicting_door_and_wall_unit_evidence(self):
         doc = ezdxf.new("R2010", units=0)
@@ -171,6 +174,10 @@ class NormalizedEvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.records, normalize_drawing(drawing).records)
         self.assertEqual(evidence.unit.ranked, normalize_dxf(self.path, request).unit.ranked)
         self.assertEqual([row.id for row in evidence.records], sorted(row.id for row in evidence.records))
+        drawing["records"]["entities"].reverse()
+        reordered = normalize_drawing(drawing)
+        self.assertEqual(reordered.records, evidence.records)
+        self.assertEqual(reordered.unit, evidence.unit)
 
     def test_arbitrary_layers_need_corroboration(self):
         doc = ezdxf.new("R2010", units=4)
@@ -223,26 +230,54 @@ class NormalizedEvidenceTests(unittest.TestCase):
         final = result.stages[-1]
         self.assertEqual(final.input_count, final.output_count + final.excluded_count + final.rejected_count + final.unresolved_count)
 
-    def test_nested_block_provenance_and_metric_inverse(self):
+    def test_nonuniform_nested_block_provenance_and_metric_inverse(self):
         doc = ezdxf.new("R2010", units=4)
         inner = doc.blocks.new("Inner")
         line = inner.add_line((1, 0), (3, 0))
         arc = inner.add_arc((1, 2), 2, 0, 90)
         outer = doc.blocks.new("Outer")
         child = outer.add_blockref("Inner", (10, 0), dxfattribs={"rotation": 90})
-        root = doc.modelspace().add_blockref("Outer", (100, 200), dxfattribs={"xscale": 2, "yscale": 2, "layer": "WALL"})
+        root = doc.modelspace().add_blockref("Outer", (100, 200), dxfattribs={"xscale": 2, "yscale": 3, "layer": "WALL"})
         result = self.read(doc, {"regionWcs": FULL_REGION})
         row = by_handle(result)[line.dxf.handle]
         self.assertEqual([step["handle"] for step in row.source["ref"]["insertPath"]], [root.dxf.handle, child.dxf.handle])
         self.assertEqual(row.details.owner_handle, inner.block_record_handle)
         first, second = result.insert_chain(row.source["ref"])
         self.assertEqual(Matrix44(first).transform(Vec3()), Vec3(100, 200, 0))
+        self.assertTrue(Matrix44(second).transform(Vec3(3, 0)).isclose(Vec3(120, 209, 0)))
         for wcs, vertex, mm in zip(row.source["path"]["pointsWcs"], (Vec3(1, 0), Vec3(3, 0)), row.paths_mm[0].points_mm):
             self.assertTrue(Matrix44(second).transform(vertex).isclose(Vec3(wcs["x"], wcs["y"])))
             self.assertEqual(result.transform.to_wcs(mm), wcs)
         arc_row = by_handle(result)[arc.dxf.handle]
         self.assertEqual(arc_row.details.authored_arc.center_ocs, (1.0, 2.0, 0.0))
+        self.assertEqual(arc_row.details.authored_arc.extrusion, (0.0, 0.0, 1.0))
         self.assertEqual(arc_row.details.authored_arc.radius, 2)
+        self.assertEqual((arc_row.details.authored_arc.start_angle_deg, arc_row.details.authored_arc.end_angle_deg), (0, 90))
+        projected_center = arc_row.details.arc_center_wcs
+        self.assertAlmostEqual(projected_center["x"], 116)
+        self.assertAlmostEqual(projected_center["y"], 203)
+        self.assertNotIn("arcCenterWcs", arc_row.source)
+        self.assertIsNone(arc_row.arc_center_mm)
+        for point, expected in zip((arc_row.paths_mm[0].points_mm[0], arc_row.paths_mm[0].points_mm[-1]),
+                                   ((116, 209), (112, 203))):
+            recovered = result.transform.to_wcs(point)
+            self.assertAlmostEqual(recovered["x"], expected[0])
+            self.assertAlmostEqual(recovered["y"], expected[1])
+
+    def test_duplicate_insert_instances_keep_both_source_paths(self):
+        doc = ezdxf.new("R2010", units=4)
+        block = doc.blocks.new("Partition")
+        leaf = block.add_line((0, 0), (500, 0))
+        insertions = [doc.modelspace().add_blockref("Partition", (100, 200)) for _ in range(2)]
+        result = self.read(doc)
+        original, duplicate = result.records
+        self.assertLess(original.id, duplicate.id)
+        self.assertEqual((original.disposition, duplicate.disposition), ("accepted", "excluded"))
+        self.assertEqual(duplicate.duplicate_of, original.id)
+        self.assertEqual({ref["handle"] for ref in original.source_refs}, {leaf.dxf.handle})
+        self.assertEqual({ref["insertPath"][0]["handle"] for ref in original.source_refs},
+                         {insert.dxf.handle for insert in insertions})
+        self.assertTrue(all(result.insert_chain(ref)[0] is not None for ref in original.source_refs))
 
     def test_search_limit_and_failure_diagnostics(self):
         doc = ezdxf.new("R2010", units=0)
@@ -277,12 +312,21 @@ class LocalNormalizationFixtures(unittest.TestCase):
                 self.assertEqual(request["context"]["artifact"]["sha256"], digest)
                 result = normalize_dxf(path, request)
                 self.assertEqual(result.unit.unit, unit)
-                self.assertEqual(len(result.records), result.stages[-1].input_count)
+                partition = Counter(row.disposition for row in result.records)
+                stage = result.stages[-1]
+                self.assertEqual(len(result.records), stage.input_count)
+                self.assertEqual((stage.output_count, stage.excluded_count, stage.unresolved_count, stage.rejected_count),
+                                 tuple(partition[key] for key in ("accepted", "excluded", "unresolved", "rejected")))
                 if name.startswith("Apartment"):
                     self.assertEqual(result.unit.ranked[0].unit, "m")
+                    self.assertEqual(partition, {"accepted": 330, "excluded": 1031, "unresolved": 525, "rejected": 4})
                     roles = Counter(row.semantic.role for row in result.records if row.disposition == "accepted")
-                    self.assertGreater(roles["wall"], 200)
-                    self.assertGreater(roles["door"], 10)
+                    self.assertEqual(roles, {"wall": 254, "door": 40, "stair": 34, "window": 2})
+                    for row in result.records:
+                        if row.disposition == "accepted" and row.semantic.role == "wall":
+                            self.assertEqual(row.source["kind"], "path")
+                            self.assertFalse(row.source["path"]["closed"])
+                            self.assertEqual(len(row.source["path"]["pointsWcs"]), 2)
                     self.assertFalse(any(row.disposition == "accepted" for row in result.records
                                          if row.source["effectiveLayer"].casefold() in {"lvtry", "furniture"}))
                 if os.getenv("CAD_REPORT_NORMALIZATION") == "1":
@@ -294,3 +338,36 @@ class LocalNormalizationFixtures(unittest.TestCase):
                         "stages": [asdict(stage) for stage in result.stages],
                     }
                     print(json.dumps(summary))
+
+    def test_apartment_metre_override(self):
+        path = FIXTURES / "Apartment-413201.dxf"
+        request = request_for(path, "AC1014", "extract")
+        request["overrides"] = {"unit": "m"}
+        result = normalize_dxf(path, request)
+        self.assertEqual((result.unit.unit, result.unit.confidence, result.unit.reason),
+                         ("m", "confirmed", "user_override"))
+        self.assertEqual(result.transform.mm_per_drawing_unit, 1000)
+        self.assertEqual(result.region.status, "unresolved")
+        self.assertNotIn("AMBIGUOUS_UNITS", result.review_reasons)
+        partition = Counter(row.disposition for row in result.records)
+        self.assertEqual(partition, {"accepted": 330, "excluded": 1031, "unresolved": 525, "rejected": 4})
+        unresolved = Counter(row.reason for row in result.records if row.disposition == "unresolved")
+        self.assertEqual(unresolved, {"no_role_evidence": 525})
+        all_points, accepted_points = [], []
+        for row in result.records:
+            if row.source["space"]["kind"] != "model":
+                continue
+            for path in row.paths_mm:
+                all_points.extend(path.points_mm)
+                if row.disposition == "accepted":
+                    accepted_points.extend(path.points_mm)
+        self.assertEqual(tuple(map(min, zip(*all_points))), (0, 0))
+        if os.getenv("CAD_REPORT_NORMALIZATION") == "1":
+            print(json.dumps({
+                "fixture": "Apartment-413201.dxf", "experiment": "explicit_metre_override",
+                "transform": asdict(result.transform), "region": asdict(result.region),
+                "modelBoundsMm": (tuple(map(min, zip(*all_points))), tuple(map(max, zip(*all_points)))),
+                "acceptedBoundsMm": (tuple(map(min, zip(*accepted_points))), tuple(map(max, zip(*accepted_points)))),
+                "partition": partition, "unresolved": unresolved, "review": result.review_reasons,
+                "stages": [asdict(stage) for stage in result.stages],
+            }))
