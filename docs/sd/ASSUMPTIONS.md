@@ -13,4 +13,4 @@
 ## CAD foundation assumptions
 
 - The private office drawing is a regression input and its dimension evidence establishes the model scale for the audited region. Its intended extraction region and physical topology need independent author review. Synthetic geometry and supplied-file digests are the only checked-in new benchmarks.
-- Proposed source manifests, pages and DWG provenance are additive shared contracts. Actual transport, storage, allowed revisions and automatic promotion need coordinator review before changing live behavior. [CAD architecture](../../CAD_ARCHITECTURE.md) · [Implementation plan](../../CAD_IMPLEMENTATION_PLAN.md)
+- Proposed source manifests, pages and DWG provenance are additive shared contracts. Actual transport, storage, allowed revisions and automatic promotion need coordinator review before changing live behavior. [CAD architecture](../architecture/cad-v2/CAD_ARCHITECTURE.md) · [Implementation plan](../architecture/cad-v2/CAD_IMPLEMENTATION_PLAN.md)

@@ -15,11 +15,11 @@ The standalone application now runs at `/scan-design`. It connects the existing 
 | Model and validation | Shared scene generation from the saved canonical version, Babylon picking linked to the editor, version-bound review and final validation and guarded server transitions. |
 | Design Studio | A placeholder with the saved model and passing final report for the exact version confirmed ready by the API. Editing and saving the model returns the project to model review. |
 
-The application shell lives under `frontend/src/api`, `src/flow`, `src/pages` and `src/state`. `frontend/e2e` runs the compiled services and product checks. [Startup guide](frontend/README.md) · [Integration handoff](docs/agent-6.md)
+The application shell lives under `frontend/src/api`, `src/flow`, `src/pages` and `src/state`. `frontend/e2e` runs the compiled services and product checks. [Startup guide](../../../frontend/README.md) · [Integration handoff](../../agent-6.md)
 
 ## Run the application
 
-Use Node 24.22.3 or another version supported by the package manifests. Supply the active loopback MongoDB replica-set, Redis and RustFS settings through the ignored root `.env`. Give the deployment its own database, queue prefix and object prefix. Configure the RustFS browser endpoint and CORS for uploads and signed previews. The existing services were reused, and the worktree's ignored local configuration uses its own app-shell namespaces. [Infrastructure](docs/INFRASTRUCTURE.md) · [Service environment](docs/sd/ENV.md)
+Use Node 24.22.3 or another version supported by the package manifests. Supply the active loopback MongoDB replica-set, Redis and RustFS settings through the ignored root `.env`. Give the deployment its own database, queue prefix and object prefix. Configure the RustFS browser endpoint and CORS for uploads and signed previews. The existing services were reused, and the worktree's ignored local configuration uses its own app-shell namespaces. [Infrastructure](../../deployment/INFRASTRUCTURE.md) · [Service environment](../../sd/ENV.md)
 
 ```powershell
 npm --prefix shared ci

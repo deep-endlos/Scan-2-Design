@@ -1,6 +1,6 @@
 # CAD V2 technology decision
 
-**Approved by the coordinator.** This amends the Agent 8 foundation at `d3477d28`. The earlier audit, measured baseline and independent fixture references remain historical evidence. This decision governs implementation. [Baseline audit](CAD_EXTRACTION_AUDIT.md) · [Benchmark report](CAD_BENCHMARK_REPORT.md)
+**Approved by the coordinator.** This amends the Agent 8 foundation at `d3477d28`. The earlier audit, measured baseline and independent fixture references remain historical evidence. This decision governs implementation. [Baseline audit](../../reports/cad-v2/CAD_EXTRACTION_AUDIT.md) · [Benchmark report](../../benchmarks/CAD_BENCHMARK_REPORT.md)
 
 | Responsibility | Approved implementation |
 | --- | --- |
@@ -12,4 +12,4 @@
 
 The scaffold pins Python 3.12 and direct optional engine dependencies in `cad-engine/pyproject.toml`. Agent 10 owns verification of exact transitive versions, locks and Linux wheel/GEOS behavior. Agent 9 pins the browser stack and audits its reachable dependency and asset graph. Agent 12 pins the converter build, records source and notices, and verifies Linux resource limits. This foundation does not change deployed dependencies.
 
-First-order acceptance remains empirical. Verify R14 text, stacked fractions, dimensions, nested blocks and font fallback on the exact private office input at working zoom. Test camera landmarks against the extracted metric plan. Score architectural geometry independently of the viewer. Verify real equivalent DWG fixtures before enabling a revision. [Implementation and acceptance](CAD_IMPLEMENTATION_PLAN.md)
+First-order acceptance remains empirical. Verify R14 text, stacked fractions, dimensions, nested blocks and font fallback on the exact private office input at working zoom. Test camera landmarks against the extracted metric plan. Score architectural geometry independently of the viewer. Verify real equivalent DWG fixtures before enabling a revision. [Implementation and acceptance](../cad-v2/CAD_IMPLEMENTATION_PLAN.md)

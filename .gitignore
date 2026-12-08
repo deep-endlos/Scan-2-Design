@@ -1,20 +1,53 @@
+# Local environment files. Keep the examples tracked.
 .env
 .env.*
 !.env.example
 !.env.compose.example
-backend/node_modules/
-backend/dist/
-backend/coverage/
-frontend/node_modules/
-frontend/dist/
-frontend/test-results/
-frontend/src/editor2d/test-results/
-frontend/src/viewer3d/test/test-results/
 
-/datasets/cad/
-/cad-benchmark-results/
+# Dependencies, builds, test output and caches
+**/node_modules/
+**/dist/
+**/coverage/
+**/test-results/
+**/.cache/
+**/.vite/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+*.log
+
+# Project-specific generated output
+/backend/dist/
+/frontend/dist/
+/shared/dist/
 /cad-engine/.venv/
 /cad-engine/build/
 /cad-engine/dist/
-/cad-engine/**/__pycache__/
-/cad-engine/**/*.egg-info/
+/cad-engine/*.egg-info/
+/cad-engine/output/
+/cad-engine/.coverage
+
+# Local review, private source material and generated reports
+/.review-audit/
+/private-cad/
+/cad-inputs/
+/datasets/cad/
+/cad-benchmark-results/
+**/cad-benchmark-results/
+/generated-models/
+
+# Private drawing and model inputs. The two-dimensional DXF fixture and
+# viewer image snapshots below are intentional versioned test assets.
+*.dwg
+*.dxf
+*.pdf
+*.jpg
+*.jpeg
+*.png
+*.gltf
+*.glb
+*.obj
+*.stl
+!shared/fixtures/dxf/simple-centerline.dxf
+!frontend/src/viewer3d/test/viewer.spec.ts-snapshots/*.png

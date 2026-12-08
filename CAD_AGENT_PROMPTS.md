@@ -1,6 +1,6 @@
 # CAD V2 implementation agent prompts
 
-Start from the same reviewed Agent 8 foundation commit. Read [AGENTS.md](AGENTS.md), [worktree instructions](INSTRUCTIONS.md), [technology decision](CAD_TECHNOLOGY_DECISION.md), [contracts](CAD_CONTRACTS.md), [architecture](CAD_ARCHITECTURE.md), [implementation plan](CAD_IMPLEMENTATION_PLAN.md), [audit](CAD_EXTRACTION_AUDIT.md), [benchmarks](CAD_BENCHMARK_REPORT.md) and [dataset guide](CAD_DATASET_GUIDE.md). Verify branch and assigned write paths. Keep source drawings and local captures private. Preserve the baseline and version/validation gates. Report exact commit, dependency pins, tests, fixture evidence, limitations and integration handoff.
+Start from the same reviewed Agent 8 foundation commit. Read [AGENTS.md](AGENTS.md), [worktree instructions](INSTRUCTIONS.md), [technology decision](docs/architecture/decisions/CAD_TECHNOLOGY_DECISION.md), [contracts](docs/architecture/cad-v2/CAD_CONTRACTS.md), [architecture](docs/architecture/cad-v2/CAD_ARCHITECTURE.md), [implementation plan](docs/architecture/cad-v2/CAD_IMPLEMENTATION_PLAN.md), [audit](docs/reports/cad-v2/CAD_EXTRACTION_AUDIT.md), [benchmarks](docs/benchmarks/CAD_BENCHMARK_REPORT.md) and [dataset guide](docs/testing/CAD_DATASET_GUIDE.md). Verify branch and assigned write paths. Keep source drawings and local captures private. Preserve the baseline and version/validation gates. Report exact commit, dependency pins, tests, fixture evidence, limitations and integration handoff.
 
 ## Agent 9 — React MLightCAD source viewer
 
@@ -22,7 +22,7 @@ Use independent rectangle and house references and prove the office false-pair c
 
 ## Agent 12 — Local DWG conversion
 
-Implement the native GNU LibreDWG path from the [provider decision](DWG_ADAPTER_EVALUATION.md). Accept verified DWG originals, isolate one conversion, validate derived ASCII DXF separately and emit the frozen identity/provider provenance. Implement limits, cancellation, cleanup, and typed missing-provider, unsupported, incomplete-output and failure cases. Compare independent equivalent DWG/DXF sources by revision on Linux. Preserve notices and exact source/build provenance, and keep all converter assets backend-only.
+Implement the native GNU LibreDWG path from the [provider decision](docs/architecture/decisions/DWG_ADAPTER_EVALUATION.md). Accept verified DWG originals, isolate one conversion, validate derived ASCII DXF separately and emit the frozen identity/provider provenance. Implement limits, cancellation, cleanup, and typed missing-provider, unsupported, incomplete-output and failure cases. Compare independent equivalent DWG/DXF sources by revision on Linux. Preserve notices and exact source/build provenance, and keep all converter assets backend-only.
 
 Report the actual supported revision set and uncovered loss. Consider a backend libredwg-web adapter or ACadSharp only if the primary provider fails a gate and the coordinator approves the switch. Keep converter files separate from Express, public contracts and common worker dispatch.
 

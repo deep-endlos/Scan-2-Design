@@ -8,4 +8,4 @@ The dashboard draws a thumbnail from a project's current saved wall geometry. Pr
 
 After an upload PUT completes, the browser stores only the pending source ID in session storage so a refresh can retry submission. An upload interrupted during the PUT can be retried from the selected file. Once processing is queued, the job record supports retry and the guarded source reset. PDF page changes and source replacement recreate source review forms. Raster underlays are renewed using the source endpoint before the current signed link expires.
 
-Use [the Agent 6 report](../AGENT_6_REPORT.md) for test evidence, remaining acceptance gates, and merge guidance.
+Use [the Agent 6 report](reports/phase-3a/AGENT_6_REPORT.md) for test evidence, remaining acceptance gates, and merge guidance.

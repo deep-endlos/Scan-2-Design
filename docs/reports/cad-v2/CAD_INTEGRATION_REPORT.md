@@ -15,11 +15,11 @@ The V1 engine wire and canonical floorplan document schemas are unchanged. The P
 
 The Linux worker is nonroot with a read-only image and a 256 MiB attempt scratch mount. The Python subprocess has a 1.5 GiB address-space limit, 20/21-second soft/hard CPU limits, a 9 MiB file limit, a 30-second wall deadline per invocation, and a 750 ms termination grace period. The engine independently limits request, result and drawing geometry sizes. These are operating ceilings. The production sizing and sustained resource-exhaustion gates remain in the [release gates](CAD_RELEASE_GATES.md).
 
-The DWG development qualification invokes the same staging and Python bridge with an explicit server-side converter and retains the verified derivative through the worker callback. The shipped HTTP and UI upload paths reject DWG. LibreDWG stays in the Linux qualification image, with an empty production revision allowlist. For the generated transport test, the harness reuses the verified derivative as a DXF upload to isolated RustFS and supplies the converter provenance to the browser test. Product Python extraction and the MLightCAD viewer checked that same digest. An automatic DWG-original to derivative publication path with persisted provenance is outside the live product path tested here. ACadSharp and libredwg-web remain the documented fallback candidates for coordinator review. [DWG decision](DWG_ADAPTER_EVALUATION.md)
+The DWG development qualification invokes the same staging and Python bridge with an explicit server-side converter and retains the verified derivative through the worker callback. The shipped HTTP and UI upload paths reject DWG. LibreDWG stays in the Linux qualification image, with an empty production revision allowlist. For the generated transport test, the harness reuses the verified derivative as a DXF upload to isolated RustFS and supplies the converter provenance to the browser test. Product Python extraction and the MLightCAD viewer checked that same digest. An automatic DWG-original to derivative publication path with persisted provenance is outside the live product path tested here. ACadSharp and libredwg-web remain the documented fallback candidates for coordinator review. [DWG decision](../../architecture/decisions/DWG_ADAPTER_EVALUATION.md)
 
 ## Reproduce
 
-Use the [local startup instructions](README.md) and the [manual checklist](CAD_ACCEPTANCE_REPORT.md). After installing the locked npm projects and building shared and backend, run the following from the repository root.
+Use the [local startup instructions](../../../README.md) and the [manual checklist](CAD_ACCEPTANCE_REPORT.md). After installing the locked npm projects and building shared and backend, run the following from the repository root.
 
 ```powershell
 node scripts/compose-smoke.mjs --cad
@@ -30,7 +30,7 @@ npm --prefix frontend run build
 node scripts/audit-cad-product.mjs
 ```
 
-To qualify only the native converter and the worker bridge, build the `qualification` target from [the pinned DWG Dockerfile](deploy/cad/dwg.Dockerfile), then run these commands from the repository root. The checkout is read-only in an offline Linux container. Exact datasets are required.
+To qualify only the native converter and the worker bridge, build the `qualification` target from [the pinned DWG Dockerfile](../../../deploy/cad/dwg.Dockerfile), then run these commands from the repository root. The checkout is read-only in an offline Linux container. Exact datasets are required.
 
 ```powershell
 docker build --target qualification -f deploy/cad/dwg.Dockerfile -t sd-cad-dwg-qualification:local .

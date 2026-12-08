@@ -1,6 +1,6 @@
 # CAD V2 implementation plan
 
-The approved architecture and version 1 contract are frozen by Agent 8. Preserve the baseline audit and the existing regression harness. Use the current application as the compatibility path while V2 is isolated. Feature exposure, dependency substitution and shared contract changes require coordinator approval. [Decision](CAD_TECHNOLOGY_DECISION.md) · [Contracts](CAD_CONTRACTS.md)
+The approved architecture and version 1 contract are frozen by Agent 8. Preserve the baseline audit and the existing regression harness. Use the current application as the compatibility path while V2 is isolated. Feature exposure, dependency substitution and shared contract changes require coordinator approval. [Decision](../decisions/CAD_TECHNOLOGY_DECISION.md) · [Contracts](CAD_CONTRACTS.md)
 
 ## File ownership
 

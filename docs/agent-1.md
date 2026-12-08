@@ -34,4 +34,4 @@ npm --prefix backend run test:infra
 npm --prefix backend run build
 ```
 
-The backend passed TypeScript, ESLint, the production build, 7 transition tests and 7 integration tests. The frozen shared package passed 21 contract and fixture tests. The built API returned HTTP 200 on a temporary loopback port. The integration suite verified the named Compose services through actual MongoDB transactions, BullMQ, Redis SSE delivery, RustFS signed PUT/GET and object deletion. Its processors return fixture results. [Infrastructure and test namespaces](INFRASTRUCTURE.md)
+The backend passed TypeScript, ESLint, the production build, 7 transition tests and 7 integration tests. The frozen shared package passed 21 contract and fixture tests. The built API returned HTTP 200 on a temporary loopback port. The integration suite verified the named Compose services through actual MongoDB transactions, BullMQ, Redis SSE delivery, RustFS signed PUT/GET and object deletion. Its processors return fixture results. [Infrastructure and test namespaces](deployment/INFRASTRUCTURE.md)

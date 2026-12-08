@@ -34,7 +34,7 @@ Both `main` and `integration/post-review` were ancestors of the Agent 6 tip. The
 | `rustfs` | RustFS 1.0.7 with immutable verified sources and derived assets in a named volume. |
 | `storage-init` | One-shot compiled Node process that verifies or creates the configured bucket before the worker starts. |
 
-The frontend gateway is the only published service. Compose uses internal networking for storage, queues and API traffic. The applications run with no user authentication and are suitable for trusted local access. The existing infrastructure-only configuration remains available for host development. [Docker configuration](compose.yaml) · [Environment and service details](docs/INFRASTRUCTURE.md)
+The frontend gateway is the only published service. Compose uses internal networking for storage, queues and API traffic. The applications run with no user authentication and are suitable for trusted local access. The existing infrastructure-only configuration remains available for host development. [Docker configuration](../../../compose.yaml) · [Environment and service details](../../deployment/INFRASTRUCTURE.md)
 
 After configuring `.env` using `.env.compose.example`, start and check the stack from the final worktree.
 
@@ -44,7 +44,7 @@ docker compose ps --all
 curl.exe -f http://127.0.0.1:8080/health/ready
 ```
 
-Open [Scan To Design](http://127.0.0.1:8080/scan-design). Use `docker compose stop` for a controlled stop and `docker compose up -d --wait` to resume. `docker compose down` removes the project containers and networks and retains named volumes. [Startup and verification commands](README.md)
+Open [Scan To Design](http://127.0.0.1:8080/scan-design). Use `docker compose stop` for a controlled stop and `docker compose up -d --wait` to resume. `docker compose down` removes the project containers and networks and retains named volumes. [Startup and verification commands](../../../README.md)
 
 ## Verification executed
 
@@ -58,7 +58,7 @@ Open [Scan To Design](http://127.0.0.1:8080/scan-design). Use `docker compose st
 | Validation worker checks | Seven passed, including the BullMQ transport case against actual Redis with an isolated queue prefix. |
 | Browser components | Five editor and seven Babylon Chrome tests passed, including the three checked-in Windows screenshot comparisons, stable picking and disposal. |
 | Host product Chrome | Six passed with compiled processes, isolated database and queue namespaces, and a dedicated RustFS test bucket. This included intentional worker-read failure and retry, SSE reconnect, upload cancellation and resume, source reset, dashboard resume, autosave undo/redo and concurrent-save recovery. The existing host app on port 5173 stayed running. The suite used port 5174 and a separate RustFS test service for its CORS policy. |
-| Deployed Chrome and restart | Five passed across four tests before restart and one after restart. [Smoke runner](scripts/compose-smoke.mjs) · [Browser assertions](frontend/e2e/product.spec.ts) |
+| Deployed Chrome and restart | Five passed across four tests before restart and one after restart. [Smoke runner](../../../scripts/compose-smoke.mjs) · [Browser assertions](../../../frontend/e2e/product.spec.ts) |
 
 ### Deployed browser and connectivity evidence
 
@@ -70,10 +70,10 @@ Open [Scan To Design](http://127.0.0.1:8080/scan-design). Use `docker compose st
 
 ## Known limits and remaining checks
 
-- **Documented CAD limitations.** Architectural wall-face pairing can leave disconnected endpoints and incomplete or misattached openings. Line-based windows, CAD annotations, semantic room labels, near-white preview contrast, mixed-role layers and model-space floor separation need dedicated cases. DWG remains unsupported and raster import is assisted. Manual editing and the validation gates remain in use. [CAD improvement backlog](CAD_IMPROVEMENT_BACKLOG.md)
+- **Documented CAD limitations.** Architectural wall-face pairing can leave disconnected endpoints and incomplete or misattached openings. Line-based windows, CAD annotations, semantic room labels, near-white preview contrast, mixed-role layers and model-space floor separation need dedicated cases. DWG remains unsupported and raster import is assisted. Manual editing and the validation gates remain in use. [CAD improvement backlog](../../architecture/cad-v2/CAD_IMPROVEMENT_BACKLOG.md)
 - **Fixtures unavailable.** The two-bedroom manual CAD source and anonymized architectural DXFs were unavailable in the project worktrees and review artifacts. Existing synthetic DXF and geometry fixtures remain. No architectural accuracy results or expected geometries were inferred from those fixtures.
 - **Checks not run.** Abrupt worker loss or draining a deliberately active job during shutdown, long-running retention, representative-hardware benchmarks, and a fresh Lighthouse audit were outside this run. The existing Agent 6 report records its prior accessibility audit. The deployed smoke covered a controlled idle restart and immediate persistence. The process smoke covered reclamation with an advanced clock. [Agent 6 evidence](AGENT_6_REPORT.md)
-- **Assumptions.** The Compose deployment is for a single trusted local machine running Linux containers, with the default same-origin IPv4 loopback gateway. Existing external MongoDB deployments must provide transaction support. The published browser URL and `CORS_ORIGIN` must match the active configuration. [Implementation assumptions](docs/sd/ASSUMPTIONS.md)
+- **Assumptions.** The Compose deployment is for a single trusted local machine running Linux containers, with the default same-origin IPv4 loopback gateway. Existing external MongoDB deployments must provide transaction support. The published browser URL and `CORS_ORIGIN` must match the active configuration. [Implementation assumptions](../../sd/ASSUMPTIONS.md)
 
 ## Files changed
 
@@ -82,7 +82,7 @@ Open [Scan To Design](http://127.0.0.1:8080/scan-design). Use `docker compose st
 | Compose and image builds | `compose.yaml`, `docker-compose.infra.yml`, `.dockerignore`, `.env.compose.example`, `deploy/backend.Dockerfile`, `deploy/frontend.Dockerfile`, `deploy/nginx.conf.template` |
 | API and worker operations | `backend/src/api/app.ts`, `backend/src/config.ts`, `backend/src/index.ts`, `backend/src/storage/s3.ts`, `backend/src/worker/index.ts`, `backend/src/worker/main.ts` |
 | Verification | `scripts/compose-smoke.mjs`, `frontend/e2e/playwright.config.ts`, `frontend/e2e/product.spec.ts`, `.gitignore` |
-| Documentation | `README.md`, `frontend/README.md`, `docs/INFRASTRUCTURE.md`, `docs/sd/ENV.md`, `docs/sd/ASSUMPTIONS.md`, `docs/CAD_PROCESSING.md`, `CAD_IMPROVEMENT_BACKLOG.md`, `FINAL_INTEGRATION_REPORT.md` |
+| Documentation | `README.md`, `frontend/README.md`, `docs/deployment/INFRASTRUCTURE.md`, `docs/sd/ENV.md`, `docs/sd/ASSUMPTIONS.md`, `docs/architecture/CAD_PROCESSING.md`, `docs/architecture/cad-v2/CAD_IMPROVEMENT_BACKLOG.md`, `docs/reports/phase-3a/FINAL_INTEGRATION_REPORT.md` |
 
 ## Recommended next steps
 

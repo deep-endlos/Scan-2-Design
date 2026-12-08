@@ -29,7 +29,7 @@ The Node and Nginx image references pin tags and OCI index digests. The infrastr
 
 ## Externally managed services
 
-For existing local infrastructure, run the API, worker and Vite on the host with `.env.example` as the template. Point `MONGODB_URI` at a replica set with transaction support, `REDIS_URL` at the Redis instance and `S3_ENDPOINT` at the RustFS S3 API. Give the app its own database, queue prefix and object prefix. `S3_BROWSER_ENDPOINT` must resolve in the browser. Configure RustFS CORS for signed PUT and GET and set the API's explicit `CORS_ORIGIN`. If you already have all three services, skip the infrastructure-only Compose startup below. [Host application startup](../frontend/README.md#run-locally) · [Backend configuration](sd/ENV.md)
+For existing local infrastructure, run the API, worker and Vite on the host with `.env.example` as the template. Point `MONGODB_URI` at a replica set with transaction support, `REDIS_URL` at the Redis instance and `S3_ENDPOINT` at the RustFS S3 API. Give the app its own database, queue prefix and object prefix. `S3_BROWSER_ENDPOINT` must resolve in the browser. Configure RustFS CORS for signed PUT and GET and set the API's explicit `CORS_ORIGIN`. If you already have all three services, skip the infrastructure-only Compose startup below. [Host application startup](../../frontend/README.md#run-locally) · [Backend configuration](../sd/ENV.md)
 
 ### Infrastructure-only Compose
 

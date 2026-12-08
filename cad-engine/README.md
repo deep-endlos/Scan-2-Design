@@ -1,6 +1,6 @@
 # Scan To Design CAD engine
 
-The Python 3.12 CLI inspects a verified ASCII DXF, including a verified DXF derived from DWG. It checks the staged byte length, SHA-256 and original `$ACADVER`, then uses ezdxf for decoding and Shapely for planar geometry. The existing worker owns conversion, process isolation, cancellation escalation and publication. [Frozen CAD V2 contract](../CAD_CONTRACTS.md)
+The Python 3.12 CLI inspects a verified ASCII DXF, including a verified DXF derived from DWG. It checks the staged byte length, SHA-256 and original `$ACADVER`, then uses ezdxf for decoding and Shapely for planar geometry. The existing worker owns conversion, process isolation, cancellation escalation and publication. [Frozen CAD V2 contract](../docs/architecture/cad-v2/CAD_CONTRACTS.md)
 
 ## Locked installation
 
@@ -52,7 +52,7 @@ The reader preserves source ownership, local nested INSERTs and arrays, mirrored
 
 ## Verification
 
-Use Node 24 for the independent raw inventory and TypeScript schema checks. `CAD_REQUIRE_DATASETS=1` makes absent exact local fixtures a test failure. The test can use an explicit Node path via `CAD_TEST_NODE`. Private data belongs in the ignored directory described in the [CAD dataset guide](../CAD_DATASET_GUIDE.md).
+Use Node 24 for the independent raw inventory and TypeScript schema checks. `CAD_REQUIRE_DATASETS=1` makes absent exact local fixtures a test failure. The test can use an explicit Node path via `CAD_TEST_NODE`. Private data belongs in the ignored directory described in the [CAD dataset guide](../docs/testing/CAD_DATASET_GUIDE.md).
 
 ```sh
 npm --prefix shared ci

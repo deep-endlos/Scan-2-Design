@@ -1,3 +1,4 @@
+# Limit build context to the app, shared package, CAD engine, and deployment files.
 **
 !shared/
 !shared/**
@@ -13,11 +14,8 @@
 !cad-engine/requirements-*.txt
 !cad-engine/src/
 !cad-engine/src/**
-cad-engine/.venv
-cad-engine/build
-cad-engine/dist
-cad-engine/tests
-**/__pycache__
+
+# Secrets, local review copies, private source material, caches, and outputs
 **/.git
 **/.npmrc
 **/.env
@@ -26,3 +24,26 @@ cad-engine/tests
 **/dist
 **/coverage
 **/test-results
+**/.cache
+**/.vite
+**/__pycache__
+.review-audit
+.review-audit/**
+**/datasets/cad/**
+**/private-cad/**
+**/cad-inputs/**
+**/cad-benchmark-results/**
+**/cad-engine/output/**
+
+# Local CAD/raster sources and generated model files are unnecessary to image builds
+**/*.dwg
+**/*.dxf
+**/*.pdf
+**/*.jpg
+**/*.jpeg
+**/*.png
+**/*.gltf
+**/*.glb
+**/*.obj
+**/*.stl
+!shared/fixtures/dxf/simple-centerline.dxf

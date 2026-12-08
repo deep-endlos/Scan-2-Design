@@ -1,6 +1,6 @@
 # CAD benchmark report
 
-The baseline uses production CAD and geometry code at `4894ee8b` plus observational callbacks. Node 24.22.3 on Windows. The source renderer and architectural interpretation are scored separately. [Audit](CAD_EXTRACTION_AUDIT.md) · [Reproduction commands](CAD_DATASET_GUIDE.md)
+The baseline uses production CAD and geometry code at `4894ee8b` plus observational callbacks. Node 24.22.3 on Windows. The source renderer and architectural interpretation are scored separately. [Audit](../reports/cad-v2/CAD_EXTRACTION_AUDIT.md) · [Reproduction commands](../testing/CAD_DATASET_GUIDE.md)
 
 ## Architecture results
 
@@ -27,7 +27,7 @@ The baseline uses production CAD and geometry code at `4894ee8b` plus observatio
 | Structural footprint precision / recall | 0 applicable | 3/3, zero duplicates |
 | Room polygon/labels | 1/1 at IoU 1.0, label unspecified | 0/5 rooms, 0/5 labels |
 
-Walls use unoriented endpoints within 15 mm and one-to-one maximum-cardinality assignment. Exact endpoints deliberately penalize gaps and fragment counts. Report thickness error separately against 5 mm tolerance. Junctions match within 15 mm with the same incident degree, omitting degree-two nodes. Openings match by kind and both absolute endpoints within 25 mm, with host-axis agreement within 15 mm and width error reported separately. Structures match by kind, center within 25 mm and unoriented dimensions within 25 mm. An unmatched second footprint near a matched expectation is counted as a duplicate. Rooms use intersection over union ≥ 0.95 including holes, and labels/types match exactly. Undefined precision or accuracy is recorded as null when the denominator is zero. Office results are diagnostic counts pending the independent reference. [Scoring implementation](backend/test/cad/score.mjs)
+Walls use unoriented endpoints within 15 mm and one-to-one maximum-cardinality assignment. Exact endpoints deliberately penalize gaps and fragment counts. Report thickness error separately against 5 mm tolerance. Junctions match within 15 mm with the same incident degree, omitting degree-two nodes. Openings match by kind and both absolute endpoints within 25 mm, with host-axis agreement within 15 mm and width error reported separately. Structures match by kind, center within 25 mm and unoriented dimensions within 25 mm. An unmatched second footprint near a matched expectation is counted as a duplicate. Rooms use intersection over union ≥ 0.95 including holes, and labels/types match exactly. Undefined precision or accuracy is recorded as null when the denominator is zero. Office results are diagnostic counts pending the independent reference. [Scoring implementation](../../backend/test/cad/score.mjs)
 
 ## Rendering and runtime
 

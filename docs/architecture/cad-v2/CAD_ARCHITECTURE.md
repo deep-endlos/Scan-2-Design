@@ -1,6 +1,6 @@
 # CAD V2 architecture
 
-Preserve one immutable, editable floorplan per version in millimetres. Source bytes, units evidence and conversion provenance are tied to the verified source identity. CAD rendering and architectural extraction consume the same DXF but run independently. [Technology decision](CAD_TECHNOLOGY_DECISION.md) · [Frozen contracts](CAD_CONTRACTS.md)
+Preserve one immutable, editable floorplan per version in millimetres. Source bytes, units evidence and conversion provenance are tied to the verified source identity. CAD rendering and architectural extraction consume the same DXF but run independently. [Technology decision](../decisions/CAD_TECHNOLOGY_DECISION.md) · [Frozen contracts](CAD_CONTRACTS.md)
 
 ```mermaid
 flowchart LR
@@ -30,4 +30,4 @@ flowchart LR
 
 ## Release boundary
 
-List original, extracted and synchronized comparison on a single model space and selected region. Confirm a common camera at multiple zoom levels, asymmetric coordinates and a nonparallel landmark set. Preserve layer visibility, read-only source semantics, undo/redo and autosave. Run the exact independent rectangle and house benchmarks, human-reviewed office acceptance, and approved DWG equivalence before enabling their V2 paths. Existing dxf-parser and layer-preview artifacts remain available for the identified Phase 3A baseline or explicitly labeled compatibility path until migration is accepted. [Baseline comparison](CAD_BENCHMARK_REPORT.md) · [Acceptance gates](CAD_IMPLEMENTATION_PLAN.md)
+List original, extracted and synchronized comparison on a single model space and selected region. Confirm a common camera at multiple zoom levels, asymmetric coordinates and a nonparallel landmark set. Preserve layer visibility, read-only source semantics, undo/redo and autosave. Run the exact independent rectangle and house benchmarks, human-reviewed office acceptance, and approved DWG equivalence before enabling their V2 paths. Existing dxf-parser and layer-preview artifacts remain available for the identified Phase 3A baseline or explicitly labeled compatibility path until migration is accepted. [Baseline comparison](../../benchmarks/CAD_BENCHMARK_REPORT.md) · [Acceptance gates](CAD_IMPLEMENTATION_PLAN.md)

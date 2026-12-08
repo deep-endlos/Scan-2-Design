@@ -4,7 +4,7 @@ The standalone React application opens at `/scan-design`. The full Compose stack
 
 ## Run locally
 
-Use Node 24 or another version supported by the package manifests. Copy the active local service configuration into the ignored repository-root `.env`. Use a separate MongoDB database, Redis queue prefix, and object prefix for this checkout. The existing MongoDB replica set, Redis, and RustFS must be reachable. [Infrastructure setup](../docs/INFRASTRUCTURE.md) · [Environment variables](../docs/sd/ENV.md)
+Use Node 24 or another version supported by the package manifests. Copy the active local service configuration into the ignored repository-root `.env`. Use a separate MongoDB database, Redis queue prefix, and object prefix for this checkout. The existing MongoDB replica set, Redis, and RustFS must be reachable. [Infrastructure setup](../docs/deployment/INFRASTRUCTURE.md) · [Environment variables](../docs/sd/ENV.md)
 
 Run from the repository root.
 
@@ -55,4 +55,4 @@ Browser and Lighthouse evidence is written to the ignored `frontend/test-results
 
 ## CAD V2 acceptance
 
-The CAD V2 acceptance mode adds an independent verified DXF viewer and registered model-space comparison in the 2D review. The [local stack setup](../README.md#cad-v2-local-acceptance) and [acceptance checklist](../CAD_ACCEPTANCE_REPORT.md) describe how to exercise it.
+The CAD V2 acceptance mode adds an independent verified DXF viewer and registered model-space comparison in the 2D review. The [local stack setup](../README.md#try-cad-v2-locally) and [acceptance checklist](../docs/reports/cad-v2/CAD_ACCEPTANCE_REPORT.md) describe how to exercise it.

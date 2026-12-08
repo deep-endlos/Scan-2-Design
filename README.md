@@ -1,58 +1,94 @@
 # Scan To Design
 
-NestLIKE's standalone Phase 3A prototype imports an ASCII DXF or a PDF, PNG or JPEG floor plan. Confirm DXF layer roles or calibrate and trace a raster underlay, review the 2D plan, then validate the generated 3D model before opening the Design Studio placeholder. Projects resume from their saved state.
+Scan To Design is a local prototype for turning a home or office floor plan into an editable 2D layout and a deterministic 3D model. It supports project creation and resume, source review, floorplan editing, model review, validation, and a Design Studio placeholder.
 
-**Run on a trusted local machine.** The prototype has no authentication or tenant isolation and is unsuitable for public exposure. The supplied Compose stack publishes its frontend gateway on `127.0.0.1`.
+> **Development baseline:** CAD V2 MVP, tagged `v0.2.0-cad-v2-mvp`. Run on a trusted local machine only. Authentication and tenant isolation are not implemented, so do not expose the application publicly.
 
-## Start the full stack
+## Current capabilities
 
-Use Docker Desktop in Linux-container mode or Docker Engine with a Compose plugin that supports `!reset` and `up --wait`. This stack was verified with Compose 5.1.4. Docker needs access to the image and npm registries on the first build. From the repository root, copy the full-stack template to `.env` if you are starting a fresh deployment.
+- Import ASCII DXF for inspection, layer-role review, architectural extraction, editing, and 3D model review. CAD V2 source viewing is feature-flagged.
+- Import PDF, PNG, and JPEG as an underlay; PDFs support page selection. Raster plans require scale calibration and manual wall tracing.
+- Edit walls, openings, room labels, ceiling height, and structural suggestions. Validate and save immutable floorplan versions.
+- Review generated geometry in 2D and Babylon.js 3D, with guarded project transitions and resumable progress.
 
-```powershell
-Copy-Item .env.compose.example .env
+**Limitations:** extraction can require manual correction, especially for complex wall topology and openings. Raster extraction is not automatic. Binary DXF is rejected. DWG upload and production ingestion are disabled; local conversion is a development qualification path and is not a supported product capability. First-person walkthrough navigation and Design Studio are future work.
+
+## Architecture and stack
+
+The repository uses three independent npm projects and a Python CLI:
+
+- `frontend/`: React, Vite, React-Konva, Babylon.js, and the MLightCAD source viewer.
+- `backend/`: Express API, MongoDB persistence, BullMQ jobs, Redis, and S3-compatible RustFS storage.
+- `shared/`: versioned TypeScript contracts, geometry, validation, fixtures, and scene descriptors.
+- `cad-engine/`: isolated Python 3.12 CLI using ezdxf and Shapely, invoked by the existing worker.
+- `deploy/`: Dockerfiles, Nginx configuration, and the local LibreDWG qualification image.
+
+See [architecture and processing](docs/architecture/CAD_PROCESSING.md), [CAD V2 contracts and decisions](docs/architecture/cad-v2/CAD_CONTRACTS.md), and [service configuration](docs/deployment/INFRASTRUCTURE.md).
+
+## Repository map
+
+```text
+backend/                    Express API, worker, and tests
+cad-engine/                 Python CAD inspection and extraction CLI
+deploy/                     Docker images and deployment configuration
+docs/architecture/          Architecture, contracts, implementation decisions
+docs/benchmarks/            Benchmark methods and results
+docs/deployment/            Local services and configuration
+docs/reports/               Historical integration and acceptance evidence
+docs/testing/               Fixture and private dataset guidance
+frontend/                   React application, viewer, and browser tests
+scripts/                    Local smoke and CAD qualification tools
+shared/                     Contracts, geometry, validation, and fixtures
 ```
 
-Fill in unique local values for `MONGO_PASSWORD`, `REDIS_PASSWORD`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Use letters, digits, `_` or `-` in MongoDB and Redis credentials because Compose embeds them in connection URLs. The example sets `WEB_PORT=8080`.
+`AGENTS.md`, `AGENT_PROMPTS.md`, `CAD_AGENT_PROMPTS.md`, and `INSTRUCTIONS.md` remain at the repository root for development tooling and workflow guidance. Historical reports are retained under `docs/reports/`.
+
+## Prerequisites
+
+- Docker Desktop in Linux-container mode or Docker Engine with Compose support for `!reset` and `up --wait` (verified with Compose 5.1.4).
+- Node.js 24 (the verified host setup used 24.22.3) and npm.
+- Python 3.12 for CAD engine development and tests.
+- Docker registry access on first image build. Google Chrome is needed for some browser tests.
+
+## Start the local Docker stack
+
+From the repository root, create an ignored full-stack environment file and provide unique local credentials. Keep credential values URL-safe (letters, digits, `_`, `-`). The example listens on `127.0.0.1:8080`. If `.env` already contains host-development settings, preserve it and use `.env.compose` for the Compose stack.
 
 ```powershell
-docker compose up -d --build
+# Fresh checkout with no existing .env:
+Copy-Item .env.compose.example .env
+# If .env already contains host settings, use this instead:
+# Copy-Item .env.compose.example .env.compose
+# Add --env-file .env.compose to each Compose command below.
+# Set MONGO_PASSWORD, REDIS_PASSWORD, S3_ACCESS_KEY_ID,
+# and S3_SECRET_ACCESS_KEY in the selected environment file.
+docker compose up -d --build --wait
 docker compose ps --all
 curl.exe -f http://127.0.0.1:8080/health/ready
 ```
 
-Open [the dashboard](http://127.0.0.1:8080/scan-design). The same gateway serves REST and SSE under `/api/v1/scan-design`. It proxies short-lived signed uploads and downloads to internal RustFS. MongoDB, Redis, the RustFS console and the raw storage endpoint have no published ports. Use `127.0.0.1` so the dashboard and signed object URLs share an origin. Use the configured `WEB_PORT` for both URLs if you changed it.
+Open [http://127.0.0.1:8080/scan-design](http://127.0.0.1:8080/scan-design). The gateway serves the application, REST API, and event stream. Internal MongoDB, Redis, and RustFS ports are not published. `storage-init` verifies or creates the object bucket. Use the same environment and Compose project name to resume the stack. `docker compose down` retains named data volumes; `docker compose down --volumes` deletes them.
 
-`docker compose up -d --build --wait` waits for the running services to report healthy. `storage-init` should exit with code 0 after verifying or creating the bucket. [Service inventory, configuration and troubleshooting](docs/INFRASTRUCTURE.md)
+Set `CAD_V2_ENABLED=true` in the active Compose environment file to opt into CAD V2 locally; its default remains disabled. Production DWG ingestion remains disabled.
 
-## Inspect MongoDB and Redis from the host
+## Try CAD V2 locally
 
-Use the desktop override with the same project name and environment file as your running stack. This recreates MongoDB and Redis with loopback ports and keeps their named volumes. For the `sd-cad-local` project:
-
-```powershell
-docker compose --env-file .env.compose -p sd-cad-local -f compose.yaml -f compose.desktop.yaml up -d --no-deps --wait mongo redis
-```
-
-- In MongoDB Compass, connect to `mongodb://127.0.0.1:27019/?authSource=admin&directConnection=true` and use `MONGO_USER` and `MONGO_PASSWORD` in the authentication settings. Select the database configured by `SD_DATABASE`. Direct connection keeps Compass on the loopback address instead of following the replica set's internal hostname.
-- In Redis Insight, use host `127.0.0.1`, port `6382`, username `default`, and the value of `REDIS_PASSWORD`.
-
-Set `MONGO_PORT` or `REDIS_PORT` in the full-stack environment file to use a different host port. Include the override in subsequent `up` commands to keep the ports published.
-
-## Logs, stop and resume
+The Compose stack uses the Phase 3A compatibility path by default. To exercise the integrated CAD V2 workflow, set `CAD_V2_ENABLED=true` in the full-stack environment, then rebuild and restart the stack:
 
 ```powershell
-docker compose logs -f frontend api worker storage-init
-docker compose stop
-docker compose up -d --wait
-docker compose down
+docker compose up -d --build --wait
 ```
 
-`stop` preserves containers and named volumes. `down` removes the containers and networks and keeps the named volumes. Keep the same Compose project name, DB name, credentials, bucket and prefixes to resume. MongoDB data and its replica-set key, the Redis append-only file, and the RustFS objects live in Docker-managed volumes. `down --volumes` deletes that data.
+Open the application at the local dashboard URL above. Use an isolated Compose project and an available `WEB_PORT` if another stack is already running. Production DWG ingestion remains disabled. Review the [acceptance checklist](docs/reports/cad-v2/CAD_ACCEPTANCE_REPORT.md) and [release gates](docs/reports/cad-v2/CAD_RELEASE_GATES.md).
+## Use existing MongoDB, Redis, and S3-compatible storage
 
-If the checkout already has a host-development `.env`, keep it and put the full-stack configuration in a separate ignored file such as `.env.compose`. Use `docker compose --env-file .env.compose` consistently for that deployment. For externally managed MongoDB, Redis or RustFS, the host-process workflow uses `.env.example` and independent npm projects. [External services and Vite setup](docs/INFRASTRUCTURE.md#externally-managed-services)
+For host-run development against existing services, copy `.env.example` to the ignored root `.env`, then set `MONGODB_URI`, `REDIS_URL`, `S3_ENDPOINT`, `S3_BROWSER_ENDPOINT`, bucket credentials, and `CORS_ORIGIN` for your local services. Use a dedicated MongoDB database, Redis queue prefix, and object prefix. MongoDB must support transactions. RustFS must allow browser PUT/GET requests from the frontend origin.
 
-## Verification
+Build and run the host application as described in the [frontend development guide](frontend/README.md#run-locally). The infrastructure-only `docker-compose.infra.yml` is optional and intended for isolated local services; it does not replace existing services.
 
-Install the three pinned project dependency sets in order. Use Node 24.22.3 for the verified host setup.
+## Build and verification
+
+Install dependencies from the repository root in order. The shared package must be built before the apps install their local dependency.
 
 ```powershell
 npm --prefix shared ci
@@ -61,31 +97,31 @@ npm --prefix backend ci
 npm --prefix frontend ci
 ```
 
-| Check | Commands from the repository root |
-| --- | --- |
-| Unit and property tests | `npm --prefix shared test`, `npm --prefix backend test`, `npm --prefix frontend test` |
-| Independent regressions | `npm --prefix backend run test:review` |
-| Type checking and lint | For each of `shared`, `backend` and `frontend`, run `npm --prefix <project> run typecheck` and `npm --prefix <project> run lint`. |
-| Formatting | `npm --prefix shared run format:check` |
-| Production builds | `npm --prefix shared run build`, `npm --prefix backend run build`, `npm --prefix frontend run build` |
-| Browser component tests | `npm --prefix frontend exec -- playwright install chromium`, then `npm --prefix frontend run test:editor` and `npm --prefix frontend run test:viewer`. The viewer suite requires Google Chrome and its checked-in screenshot baselines are for Windows. |
-| Backend integration and production smoke | With real services and host `.env` configured, run `npm --prefix backend run test:infra` and `npm --prefix backend run test:production`. The first suite uses fixture job processors with real services. The second runs the compiled API and worker. |
-| Product browser tests | With real services and host `.env` configured, run `npm --prefix frontend run test:product`. The test harness provides the targeted fault injection for the recovery test. [Browser setup and accessibility audit](frontend/README.md#verification) |
-| Deployed browser and persistence smoke | Run `node scripts/compose-smoke.mjs` with Docker and Google Chrome. To use Playwright's installed Chromium, set `SD_PRODUCT_BROWSER=chromium`. |
-
-The Compose smoke allocates its own project, credentials, loopback port, MongoDB database, Redis prefix, RustFS bucket and object prefix. It checks streaming events, the DXF and assisted raster paths, and source/model persistence after stopping and starting its entire stack. It removes its own containers and networks and retains its named volumes. Evidence is stored under `frontend/test-results/compose/`.
-
-## Current limits
-
-The checked-in Phase 3A DXF baseline is synthetic. Complex plans can require manual repair of wall topology and openings. CAD annotations, semantic CAD room labels and drawing separation are evaluated in the opt-in CAD V2 path. PNG, JPEG and PDF use scale calibration and manual tracing. [Processing architecture](docs/CAD_PROCESSING.md) · [CAD improvement backlog](CAD_IMPROVEMENT_BACKLOG.md) · [Integration evidence](FINAL_INTEGRATION_REPORT.md)
-
-## CAD V2 local acceptance
-
-The Compose stack defaults to the Phase 3A compatibility path. For an isolated native DXF trial, copy `.env.compose.example` to `.env`, fill the four blank credential values with unique values, and set `CAD_V2_ENABLED=true`. The worker image installs Python 3.12, ezdxf and Shapely from the locked artifacts. Use Docker Compose with Linux containers, Node 24 and npm for the verification commands.
+Core checks:
 
 ```powershell
-docker compose -p sd-cad-local up -d --build --wait
-Invoke-WebRequest http://127.0.0.1:8080/health/ready
+npm --prefix shared test
+npm --prefix backend test
+npm --prefix frontend test
+npm --prefix backend run typecheck
+npm --prefix backend run lint
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix shared run build
+npm --prefix backend run build
+npm --prefix frontend run build
 ```
 
-Open [Scan To Design](http://127.0.0.1:8080/scan-design). Keep the gateway on trusted loopback. Use a unique Compose project and an available `WEB_PORT` when another local stack is running. Production DWG revisions remain disabled. See the [integration report](CAD_INTEGRATION_REPORT.md), [acceptance and manual checklist](CAD_ACCEPTANCE_REPORT.md), and [release gates](CAD_RELEASE_GATES.md).
+Python engine setup and test commands are in [`cad-engine/README.md`](cad-engine/README.md). Browser, integration, Compose smoke, and isolated-service test requirements are documented in the [frontend guide](frontend/README.md#verification) and [infrastructure guide](docs/deployment/INFRASTRUCTURE.md). Avoid running integration tests against shared databases, queues, or buckets; use isolated namespaces.
+
+## Release status and roadmap
+
+The CAD V2 MVP is the current development baseline. Historical acceptance reports record what was exercised and the remaining operational and extraction limitations; see [CAD V2 acceptance evidence](docs/reports/cad-v2/CAD_ACCEPTANCE_REPORT.md), [integration report](docs/reports/cad-v2/CAD_INTEGRATION_REPORT.md), and [release gates](docs/reports/cad-v2/CAD_RELEASE_GATES.md).
+
+Planned next work is first-person walkthrough navigation, then Design Studio. Neither is included in this release. See the [implementation plan](docs/architecture/cad-v2/CAD_IMPLEMENTATION_PLAN.md) for CAD follow-up.
+
+## Third-party licensing
+
+Dependencies are pinned in the independent npm lockfiles and Python requirements files. Review dependency licenses before redistribution. The MLightCAD viewer and bundled CAD support code are MIT-licensed; bundled font and component notices are in [`frontend/public/cad-fonts/`](frontend/public/cad-fonts/). The Python runtime includes ezdxf (MIT), Shapely (BSD-3-Clause), and a GEOS binary with LGPL-2.1 notices in the approved wheel. The optional LibreDWG qualification image is GPL-3.0-or-later and is not enabled for production ingestion. See the [CAD engine notes](cad-engine/README.md#locked-installation) and [DWG evaluation](docs/architecture/decisions/DWG_ADAPTER_EVALUATION.md).
+
+This repository does not currently grant a project-wide license. Do not assume permission to redistribute the project as a whole.
