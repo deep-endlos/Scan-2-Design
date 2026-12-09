@@ -59,7 +59,7 @@ type NewSourceJob =
   | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
   | Pick<
       Extract<JobPayload, { kind: "cad-process" }>,
-      "kind" | "overrides" | "editableDraft"
+      "kind" | "overrides" | "editableDraft" | "engine"
     >
   | { kind: "pdf-rasterize"; page: number };
 type RequestResult<T> = { project: Project; value: T };
@@ -419,6 +419,7 @@ export class ScanRepository
   completeSource(
     scope: SourceScope,
     verified: NonNullable<SourceRecord["verified"]>,
+    engine?: "v3",
   ) {
     const { projectId, sourceId } = scope;
     return this.change(projectId, async (db, record) => {
@@ -458,7 +459,11 @@ export class ScanRepository
         source.summary.kind === "pdf"
           ? { ...identity, kind: "pdf-rasterize", page: 1 }
           : verified.cadArtifact
-            ? { ...identity, kind: "cad-process" }
+            ? {
+                ...identity,
+                kind: "cad-process",
+                ...(engine ? { engine } : {}),
+              }
             : {
                 ...identity,
                 kind:
@@ -527,7 +532,7 @@ export class ScanRepository
           throw new ApiError(
             409,
             "SOURCE_NOT_READY",
-            "A verified CAD V2 artifact is unavailable.",
+            "A verified CAD artifact is unavailable.",
           );
       } else {
         if (!source.dxfInfo)

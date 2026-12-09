@@ -54,9 +54,14 @@ async function run() {
     events = await createRedisEvents(redis, config.REDIS_QUEUE_PREFIX);
     const repository = new ScanRepository(database, events);
     const queue = { connection: redis, queuePrefix: config.REDIS_QUEUE_PREFIX };
-    const cad = config.CAD_V2_ENABLED
-      ? { python: config.CAD_PYTHON, scratch: config.CAD_SCRATCH }
-      : undefined;
+    const cad =
+      config.CAD_V2_ENABLED || config.CAD_V3_ENABLED
+        ? {
+            python: config.CAD_PYTHON,
+            scratch: config.CAD_SCRATCH,
+            v3: config.CAD_V3_ENABLED,
+          }
+        : undefined;
     if (cad) await checkCadRuntime(cad);
     workers.push(
       startSourceWorker({

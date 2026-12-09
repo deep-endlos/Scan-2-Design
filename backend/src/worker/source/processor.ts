@@ -16,6 +16,7 @@ import {
 import { SourceProcessingError, sourceError } from "./error.js";
 import { runSourceTask, type SourceTaskLimits } from "./isolation.js";
 import { processCad, type CadRuntime } from "./cad.js";
+import { ApiError } from "../../api/errors.js";
 
 type SourcePayload = Exclude<JobPayload, { kind: "validate" }>;
 
@@ -42,7 +43,10 @@ export interface SourceLog {
   attempt?: number;
   progress?: number;
   code?: ErrorBody["code"];
+  engine?: "v2" | "v3";
+  extractionOutcome?: "review_required" | "extracted";
   stage?:
+    | "queue_wait"
     | "claim"
     | "read_and_verify"
     | "subprocess_spawn"
@@ -150,12 +154,19 @@ export function createSourceProcessor(
       throw new RangeError(`Invalid worker limit ${name}.`);
   }
 
-  return async (payload: SourcePayload, expectedAttempt?: number) => {
+  return async (
+    payload: SourcePayload,
+    expectedAttempt?: number,
+    queueWaitMs?: number,
+  ) => {
     const scope = {
       jobId: payload.jobId,
       projectId: payload.projectId,
       sourceId: payload.sourceId,
       kind: payload.kind,
+      ...(payload.kind === "cad-process"
+        ? { engine: payload.engine ?? ("v2" as const) }
+        : {}),
     };
     const started = performance.now();
     const attempt = await repository.claimJob(payload, expectedAttempt);
@@ -174,8 +185,10 @@ export function createSourceProcessor(
         stage,
         elapsedMs: Math.round(elapsedMs),
       });
-    if (payload.kind === "cad-process")
+    if (payload.kind === "cad-process") {
+      if (queueWaitMs !== undefined) timing("queue_wait", queueWaitMs);
       timing("claim", performance.now() - started);
+    }
 
     const progress = async (progress: number) => {
       if (!(await repository.updateProgress(attempt, progress)))
@@ -187,6 +200,24 @@ export function createSourceProcessor(
     };
 
     log?.({ ...fields, event: "started" });
+    const fail = async (error: ErrorBody) => {
+      const saving = performance.now();
+      const saved = await repository.failJob(
+        attempt,
+        error,
+        RETRYABLE.has(error.code),
+      );
+      if (payload.kind === "cad-process") {
+        timing("persistence", performance.now() - saving);
+        timing("worker_total", performance.now() - started);
+      }
+      if (saved.outcome === "stale" || error.code === "STALE_JOB") {
+        log?.({ ...fields, event: "stale", code: "STALE_JOB" });
+        return { status: "stale" } as const;
+      }
+      log?.({ ...fields, event: "failed", code: error.code });
+      return { status: "failed", error } as const;
+    };
     let publication: WorkerResult;
     try {
       await progress(0);
@@ -232,7 +263,7 @@ export function createSourceProcessor(
         if (!deps.cad || !source.verified.cadArtifact)
           throw new SourceProcessingError(
             "SOURCE_NOT_READY",
-            "The CAD V2 worker or verified artifact is unavailable.",
+            "The CAD worker or verified artifact is unavailable.",
           );
         const cancelled = new AbortController();
         const signal = deps.shutdown
@@ -270,6 +301,7 @@ export function createSourceProcessor(
             undefined,
             timing,
           );
+          signal.throwIfAborted();
         } finally {
           clearInterval(monitor);
         }
@@ -356,37 +388,59 @@ export function createSourceProcessor(
         }
       }
       await progress(95);
+      if (payload.kind === "cad-process") deps.shutdown?.throwIfAborted();
     } catch (failure) {
-      const error = sourceError(failure);
-      const saving = performance.now();
-      const saved = await repository.failJob(
-        attempt,
-        error,
-        RETRYABLE.has(error.code),
-      );
-      if (payload.kind === "cad-process") {
-        timing("persistence", performance.now() - saving);
-        timing("worker_total", performance.now() - started);
-      }
-      if (saved.outcome === "stale" || error.code === "STALE_JOB") {
-        log?.({ ...fields, event: "stale", code: "STALE_JOB" });
-        return { status: "stale" } as const;
-      }
-      log?.({ ...fields, event: "failed", code: error.code });
-      return { status: "failed", error } as const;
+      return fail(sourceError(failure));
     }
     // Claim/progress checks save work. This conditional transaction is the publication guard.
     const saving = performance.now();
-    const saved = await repository.publishJob(attempt, publication);
-    if (payload.kind === "cad-process") {
-      timing("persistence", performance.now() - saving);
-      timing("worker_total", performance.now() - started);
+    const publish = async () => {
+      try {
+        return await repository.publishJob(attempt, publication);
+      } catch (error) {
+        if (
+          payload.kind !== "cad-process" ||
+          payload.engine !== "v3" ||
+          error instanceof ApiError ||
+          deps.shutdown?.aborted
+        )
+          throw error;
+        // Same claim: an ambiguous commit returns its previously saved result.
+        return repository.publishJob(attempt, publication);
+      } finally {
+        if (payload.kind === "cad-process") {
+          timing("persistence", performance.now() - saving);
+          timing("worker_total", performance.now() - started);
+        }
+      }
+    };
+    let saved: Awaited<ReturnType<typeof publish>>;
+    try {
+      saved = await publish();
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.body.code === "CAD_V3_INVALID_PUBLICATION" ||
+          error.body.code === "CAD_V3_LINEAGE_MISMATCH")
+      )
+        return fail(error.body);
+      // BullMQ reconciliation checks the stored claim before recording failure.
+      throw error;
     }
     if (saved.outcome === "stale") {
       log?.({ ...fields, event: "stale", code: "STALE_JOB" });
       return { status: "stale" } as const;
     }
-    log?.({ ...fields, event: "published", progress: 100 });
+    const result =
+      saved.value.status === "done" ? saved.value.result : undefined;
+    log?.({
+      ...fields,
+      event: "published",
+      progress: 100,
+      ...(result?.kind === "cad-process"
+        ? { extractionOutcome: result.outcome.status }
+        : {}),
+    });
     return { status: saved.outcome, job: saved.value } as const;
   };
 }

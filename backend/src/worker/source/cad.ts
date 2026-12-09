@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   access,
@@ -10,13 +10,14 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import {
   CAD_DXF_MAX_BYTES,
   CAD_ENGINE_REQUEST_MAX_BYTES,
   CAD_ENGINE_RESPONSE_MAX_BYTES,
   cadEngineRequestSchema,
   cadEngineResponseSchema,
+  cadPublicationEngineResponseSchema,
   parseFloorplanDocument,
   type CadArtifactIdentity,
   type CadDwgConverter,
@@ -26,6 +27,7 @@ import {
   type WorkerResult,
 } from "@scan-design/shared";
 import { SourceProcessingError } from "./error.js";
+import { CAD_V3_ENGINE_VERSION, cadV3ConfigSha256 } from "./cad-v3-config.js";
 
 const LIMITER = "/usr/bin/prlimit";
 const DEADLINE_MS = 30_000;
@@ -44,6 +46,7 @@ const ENGINE_ERRORS = {
 export interface CadRuntime {
   python: string;
   scratch: string;
+  v3?: boolean;
 }
 
 export type CadTiming = (
@@ -58,13 +61,49 @@ export async function checkCadRuntime(runtime: CadRuntime) {
     !isAbsolute(runtime.scratch)
   )
     throw new Error(
-      "CAD V2 requires Linux and absolute interpreter and scratch paths.",
+      "CAD requires Linux and absolute interpreter and scratch paths.",
     );
   await Promise.all([
     access(LIMITER),
     access(runtime.python),
     access(runtime.scratch),
   ]);
+  if (!runtime.v3) return;
+  const directory = await mkdtemp(join(runtime.scratch, "sd-cad-check-"));
+  try {
+    const { stdout } = await promisify(execFile)(
+      LIMITER,
+      [
+        "--as=1610612736",
+        "--cpu=5",
+        "--",
+        runtime.python,
+        "-I",
+        "-m",
+        "cad_engine",
+        "--v3-config",
+      ],
+      {
+        cwd: directory,
+        timeout: 10_000,
+        maxBuffer: 4096,
+        env: {
+          HOME: directory,
+          XDG_CACHE_HOME: directory,
+          XDG_CONFIG_HOME: directory,
+          OPENBLAS_NUM_THREADS: "1",
+          OMP_NUM_THREADS: "1",
+          LANG: "C.UTF-8",
+        },
+      },
+    );
+    if (stdout.trim() !== cadV3ConfigSha256({}))
+      throw new Error(
+        "The CAD V3 runtime configuration digest does not match.",
+      );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function execute(
@@ -211,7 +250,7 @@ async function invoke(
   inputPath: string,
   request: CadEngineRequest,
   signal: AbortSignal,
-  editableDraft = false,
+  mode: "v2" | "repair" | "v3" = "v2",
   timing?: CadTiming,
 ) {
   const body = JSON.stringify(cadEngineRequestSchema.parse(request));
@@ -236,7 +275,11 @@ async function invoke(
         requestPath,
         "--output",
         outputPath,
-        ...(editableDraft ? ["--editable-draft"] : []),
+        ...(mode === "v3"
+          ? ["--v3"]
+          : mode === "repair"
+            ? ["--editable-draft"]
+            : []),
       ],
       signal,
       timing,
@@ -246,13 +289,18 @@ async function invoke(
   }
   signal.throwIfAborted();
   const stat = await lstat(outputPath).catch(() => null);
+  if (!stat)
+    throw new SourceProcessingError(
+      "JOB_FAILED",
+      "The CAD engine could not write its result. Retry this job.",
+    );
   if (
-    !stat?.isFile() ||
+    !stat.isFile() ||
     stat.nlink !== 1 ||
     stat.size > CAD_ENGINE_RESPONSE_MAX_BYTES
   )
     throw new SourceProcessingError(
-      "JOB_FAILED",
+      mode === "v3" ? "CAD_V3_INVALID_PUBLICATION" : "JOB_FAILED",
       "The CAD engine did not return a bounded result.",
     );
   let decoded: unknown;
@@ -260,18 +308,22 @@ async function invoke(
     decoded = JSON.parse(await readFile(outputPath, "utf8"));
   } catch {
     throw new SourceProcessingError(
-      "JOB_FAILED",
+      mode === "v3" ? "CAD_V3_INVALID_PUBLICATION" : "JOB_FAILED",
       "The CAD engine returned unreadable output.",
     );
   }
-  const response = cadEngineResponseSchema.safeParse(decoded);
+  const response = cadPublicationEngineResponseSchema.safeParse(decoded);
+  if (!response.success)
+    throw new SourceProcessingError(
+      mode === "v3" ? "CAD_V3_INVALID_PUBLICATION" : "JOB_FAILED",
+      "The CAD engine returned an invalid result.",
+    );
   if (
-    !response.success ||
     response.data.operation !== request.operation ||
     !isDeepStrictEqual(response.data.context, request.context)
   )
     throw new SourceProcessingError(
-      "JOB_FAILED",
+      mode === "v3" ? "CAD_V3_LINEAGE_MISMATCH" : "JOB_FAILED",
       "The CAD engine returned a result for a different request.",
     );
   if (response.data.status === "error") {
@@ -297,6 +349,33 @@ async function invoke(
       "JOB_FAILED",
       "The CAD engine exit status conflicts with its result.",
     );
+  const evidence =
+    "trace" in response.data
+      ? response.data.trace
+      : "reviewEvidence" in response.data
+        ? response.data.reviewEvidence
+        : undefined;
+  if (mode === "v3") {
+    if (
+      !evidence ||
+      request.operation !== "extract" ||
+      response.data.engineVersion !== CAD_V3_ENGINE_VERSION
+    )
+      throw new SourceProcessingError(
+        "CAD_V3_INVALID_PUBLICATION",
+        "The selected CAD V3 engine returned an incompatible result.",
+      );
+    if (
+      !isDeepStrictEqual(evidence.overrides, request.overrides) ||
+      evidence.configSha256 !== cadV3ConfigSha256(request.overrides)
+    )
+      throw new SourceProcessingError(
+        "CAD_V3_LINEAGE_MISMATCH",
+        "The CAD V3 result does not match the requested extraction configuration.",
+      );
+  } else if (evidence) {
+    throw new SourceProcessingError("JOB_FAILED", "Expected a CAD V2 result.");
+  }
   return response.data;
 }
 
@@ -390,6 +469,7 @@ export async function processCad(
       baseVersion,
       overrides,
       editableDraft,
+      engine,
     } = payload;
     const context = {
       projectId,
@@ -415,6 +495,35 @@ export async function processCad(
           ...(overrides ? { overrides } : {}),
         },
       }) as const;
+    if (engine === "v3") {
+      if (!runtime.v3 || artifact.sourceKind !== "dxf" || editableDraft)
+        throw new SourceProcessingError(
+          "SOURCE_NOT_READY",
+          "CAD V3 requires the opted-in worker and a verified original DXF.",
+        );
+      await progress(45);
+      const publication = await invoke(
+        runtime,
+        dirname(path),
+        path,
+        {
+          schemaVersion: 1,
+          operation: "extract",
+          context,
+          overrides: overrides ?? {},
+        },
+        signal,
+        "v3",
+        timing,
+      );
+      signal.throwIfAborted();
+      if (!("trace" in publication || "reviewEvidence" in publication))
+        throw new SourceProcessingError(
+          "CAD_V3_INVALID_PUBLICATION",
+          "Expected CAD V3 evidence.",
+        );
+      return { kind: "cad-process", publication };
+    }
     if (!overrides) {
       const inspection = await invoke(
         runtime,
@@ -422,10 +531,14 @@ export async function processCad(
         path,
         { schemaVersion: 1, operation: "inspect", context },
         signal,
-        false,
+        "v2",
         timing,
       );
-      if (inspection.status === "review_required") return review(inspection);
+      if (
+        inspection.status === "review_required" &&
+        !("reviewEvidence" in inspection)
+      )
+        return review(inspection);
     }
     await progress(45);
     const result = await invoke(
@@ -439,13 +552,14 @@ export async function processCad(
         overrides: overrides ?? {},
       },
       signal,
-      editableDraft,
+      editableDraft ? "repair" : "v2",
       timing,
     );
     signal.throwIfAborted();
-    if (result.status === "review_required") return review(result);
+    if (result.status === "review_required" && !("reviewEvidence" in result))
+      return review(result);
     if (
-      result.operation !== "extract" ||
+      !("document" in result) ||
       (overrides?.unit &&
         result.registration.measurement.unit !== overrides.unit)
     )

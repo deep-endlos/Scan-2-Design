@@ -136,7 +136,10 @@ def _graph_valid(hosts: list[Host], budget: Budget) -> bool:
     return True
 
 
-def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget | None = None) -> Qualification:
+def qualify_drawing(
+    drawing: IngestedDrawing, request: Request, budget: Budget | None = None, *,
+    retain_wall_only_draft: bool = False,
+) -> Qualification:
     """Keep source refs and unresolved evidence alongside the canonical preview."""
     if budget is None:
         budget = Budget()
@@ -203,7 +206,8 @@ def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget |
             stage("room_polygonization", start, before, len(hosts), len(document["levels"][0]["rooms"]))
         if document is None or not document["levels"][0]["rooms"]:
             review.append("INCOMPLETE_TOPOLOGY")
-            document = None
+            if not retain_wall_only_draft:
+                document = None
     hosted = {opening.id for host in hosts for opening in host.openings}
     issues.extend(issue for issue in associations.issues
                   if issue.code != "CANONICAL_HOST_PENDING" or not hosted.intersection(issue.candidate_ids))

@@ -47,7 +47,15 @@ export function startSourceWorker({
         const generation = queueJobGeneration(parsed.data, job.id);
         if (generation === undefined)
           throw new UnrecoverableError("INVALID_REQUEST");
-        const outcome = await processSource(parsed.data, generation);
+        const queueWaitMs = Math.max(
+          0,
+          (job.processedOn ?? Date.now()) - job.timestamp,
+        );
+        const outcome = await processSource(
+          parsed.data,
+          generation,
+          queueWaitMs,
+        );
         if (outcome.status === "failed")
           throw new UnrecoverableError(outcome.error.code);
         return outcome;

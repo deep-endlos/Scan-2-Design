@@ -163,6 +163,7 @@ export const apiRoutes = {
     method: "POST",
     path: "/projects/:id/sources/:sourceId/cad-extract",
     body: cadExtractionOverridesSchema.extend({
+      engine: z.enum(["v2", "v3"]).optional(),
       editableDraft: z.literal(true).optional(),
     }),
     responses: { 202: jobAcceptedResponseSchema },

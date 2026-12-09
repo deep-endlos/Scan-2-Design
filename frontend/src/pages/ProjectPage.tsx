@@ -18,8 +18,9 @@ import {
   validateFloorplan,
 } from "@scan-design/shared/geometry";
 import { errorMessage, request } from "../api/client";
-import { PlanEditor, type PlanSelection } from "../editor2d";
+import { PlanCanvas, PlanEditor, type PlanSelection } from "../editor2d";
 import type { CadSourceView } from "../cad-source";
+import { CadDraftFeatures } from "../flow/CadDraftFeatures";
 import { CadDrawingPanel } from "../flow/CadDrawingPanel";
 import { SourceReview } from "../flow/SourceReview";
 import { UploadStep } from "../flow/UploadStep";
@@ -181,16 +182,18 @@ function ProjectFlow({
   }>();
   const actionLock = useRef(false);
   const editorSection = useRef<HTMLElement>(null);
+  const measuredCadJob = useRef<string | undefined>(undefined);
   const save = useAutosave(id, version, refresh, !!pending);
   const cad = save.base?.cad;
+  const cadV3 = save.base?.cadV3;
+  const registration = cadV3?.registration ?? cad?.registration;
   const isCad =
     !!sourceId &&
-    (job?.kind === "cad-process" || cad?.registration.sourceId === sourceId);
+    (job?.kind === "cad-process" || registration?.sourceId === sourceId);
   const cadResult =
     job?.status === "done" && job.result.kind === "cad-process"
       ? job.result.outcome
       : undefined;
-  const registration = cad?.registration;
   const matchingDrawing =
     drawing &&
     registration?.sourceId === sourceId &&
@@ -214,9 +217,8 @@ function ProjectFlow({
       ? version
       : undefined;
   const review = saved?.validation?.review;
-  const persistedCadDraft = save.base?.cad?.importedForRepair
-    ? save.base.document
-    : undefined;
+  const persistedCadDraft =
+    cadV3 || cad?.importedForRepair ? save.base?.document : undefined;
   const draftJunctions = useMemo(
     () =>
       persistedCadDraft && !review
@@ -411,6 +413,34 @@ function ProjectFlow({
           .find((wall) => wall.id === selection.id)
       : undefined;
   const editorVisible = step === "layout" || (!!save.draft && !version);
+  useEffect(() => {
+    if (!editorVisible || !cadV3 || !editorSection.current) return;
+    const origin = cadV3.traceRef.jobId;
+    if (measuredCadJob.current === origin) return;
+    const frame = requestAnimationFrame(() => {
+      measuredCadJob.current = origin;
+      performance.mark("cad-v3-layout-mounted", { detail: { jobId: origin } });
+      if (job?.id !== origin || job.status !== "done") return;
+      const start = Date.parse(job.finishedAt) - performance.timeOrigin;
+      if (start >= 0 && start <= performance.now())
+        performance.measure("cad-v3-publication-to-layout", {
+          start,
+          end: performance.now(),
+          detail: { jobId: origin },
+        });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cadV3, editorVisible, job]);
+
+  function syncPlanCamera(camera: CadPlanCamera) {
+    if (!registration || !matchingDrawing?.view.modelViewport || !cameraLink)
+      return;
+    setCadCamera(camera);
+    matchingDrawing.view.modelViewport.setCamera(
+      toCadSourceCamera(camera, registration),
+    );
+  }
+
   const modelVisible =
     (step === "model" && (!!review?.report.passed || approved)) ||
     (step === "studio" && approved);
@@ -558,6 +588,7 @@ function ProjectFlow({
               review={
                 cadResult?.status === "review_required" ? cadResult : undefined
               }
+              reviewId={job?.id}
               busy={busy}
               onExtract={(body) =>
                 void act("Requesting CAD extraction…", () =>
@@ -642,7 +673,15 @@ function ProjectFlow({
               aria-labelledby="layout-heading"
             >
               <h2 id="layout-heading">Review the 2D layout</h2>
-              {cad?.importedForRepair && !review?.report.passed && (
+              {cadV3 && (
+                <p role="status">
+                  CAD V3 draft. Compare the wall layout with the verified
+                  drawing. Before 3D, review aperture placement and confirm any
+                  unknown opening heights and structural elevations.
+                </p>
+              )}
+              {cad && <p role="status">CAD V2 layout</p>}
+              {(cadV3 || cad?.importedForRepair) && !review?.report.passed && (
                 <div className="notice">
                   <p role="status">
                     This CAD draft may have missing or disconnected walls and
@@ -672,7 +711,7 @@ function ProjectFlow({
                   )}
                 </div>
               )}
-              {cad && (
+              {registration && (
                 <label className="cad-link">
                   <input
                     type="checkbox"
@@ -720,6 +759,26 @@ function ProjectFlow({
               !save.draft &&
               !sourceQueries.error ? (
                 <p role="status">Loading the calibrated underlay…</p>
+              ) : cadV3 ? (
+                <>
+                  <PlanCanvas
+                    level={editorDocument.levels[0]!}
+                    cadCamera={
+                      matchingDrawing && cameraLink && modelSpace
+                        ? cadCamera
+                        : undefined
+                    }
+                    onCadCameraChange={syncPlanCamera}
+                    selection={selection}
+                    onSelect={select}
+                    issuePoint={issuePoint}
+                  />
+                  <CadDraftFeatures
+                    level={cadV3.draft.level}
+                    selection={selection}
+                    onSelect={select}
+                  />
+                </>
               ) : (
                 <PlanEditor
                   key={`${id}:${save.base?.sourceId}`}
@@ -735,18 +794,7 @@ function ProjectFlow({
                       ? cadCamera
                       : undefined
                   }
-                  onCadCameraChange={(camera) => {
-                    if (
-                      !registration ||
-                      !matchingDrawing?.view.modelViewport ||
-                      !cameraLink
-                    )
-                      return;
-                    setCadCamera(camera);
-                    matchingDrawing.view.modelViewport.setCamera(
-                      toCadSourceCamera(camera, registration),
-                    );
-                  }}
+                  onCadCameraChange={syncPlanCamera}
                   {...(underlayUrl ? { underlayUrl } : {})}
                   selection={selection}
                   onSelect={select}
@@ -773,16 +821,18 @@ function ProjectFlow({
               </button>
             </div>
           )}
-          {!review && (!saved.cad || saved.cad.dimensionsConfirmed) && (
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={() => validate("review")}
-            >
-              Run layout validation
-            </button>
-          )}
+          {!review &&
+            !saved.cadV3 &&
+            (!saved.cad || saved.cad.dimensionsConfirmed) && (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => validate("review")}
+              >
+                Run layout validation
+              </button>
+            )}
           {review?.report.passed && (
             <button
               type="button"

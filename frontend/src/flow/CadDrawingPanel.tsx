@@ -3,6 +3,7 @@ import { cadExtractionOverridesSchema } from "@scan-design/shared";
 import type {
   CadArtifactAccess,
   CadExtractionOverrides,
+  ApiRequestBody,
   JobResultFor,
 } from "@scan-design/shared";
 import { errorMessage, request } from "../api/client";
@@ -16,12 +17,14 @@ type Review = Extract<
   JobResultFor<"cad-process">["outcome"],
   { status: "review_required" }
 >;
+type Choices = ApiRequestBody<"extractCad">;
 
 export function CadDrawingPanel({
   projectId,
   sourceId,
   onReady,
   review,
+  reviewId,
   onExtract,
   busy,
 }: {
@@ -31,9 +34,8 @@ export function CadDrawingPanel({
     drawing: { view: CadSourceView; access: CadArtifactAccess } | null,
   ) => void;
   review?: Review | undefined;
-  onExtract: (
-    choices: CadExtractionOverrides & { editableDraft?: true },
-  ) => void;
+  reviewId?: string | undefined;
+  onExtract: (choices: Choices) => void;
   busy: boolean;
 }) {
   const [access, setAccess] = useState<CadArtifactAccess>();
@@ -104,6 +106,7 @@ export function CadDrawingPanel({
       </div>
       {review && (
         <CadChoices
+          key={reviewId}
           review={review}
           view={view}
           busy={busy}
@@ -149,9 +152,7 @@ function CadChoices({
   review: Review;
   view: CadSourceView | null;
   busy: boolean;
-  onExtract: (
-    choices: CadExtractionOverrides & { editableDraft?: true },
-  ) => void;
+  onExtract: (choices: Choices) => void;
   visibleRegion: () => CadExtractionOverrides["regionWcs"];
 }) {
   const [unit, setUnit] = useState<string>(review.overrides?.unit ?? "");
@@ -162,31 +163,58 @@ function CadChoices({
   );
   const [error, setError] = useState<string>();
   const suggested = review.inspection.suggestedRegionWcs;
-  const canEditIncomplete = review.reasons.includes("INCOMPLETE_TOPOLOGY");
+  const isV3 = !!review.v3;
+  const reasons = review.reasons;
+  const reviewArea =
+    !isV3 ||
+    reasons.some((reason) =>
+      ["AMBIGUOUS_REGION", "INCOMPLETE_TOPOLOGY", "AMBIGUOUS_ROLE"].includes(
+        reason,
+      ),
+    );
+  const reviewMode = !isV3 || reasons.includes("AMBIGUOUS_WALL_MODE");
+  const reviewUnits = !isV3 || reasons.includes("AMBIGUOUS_UNITS");
+  const canEditIncomplete = !isV3 && reasons.includes("INCOMPLETE_TOPOLOGY");
 
-  function submit(editableDraft = false) {
+  function submit(engine: "v2" | "v3", editableDraft = false) {
     const choices = cadExtractionOverridesSchema.safeParse({
       ...(unit ? { unit } : {}),
       ...(mode ? { wallMode: mode } : {}),
       ...(region ? { regionWcs: region } : {}),
       ...(Object.keys(layers).length ? { layerRoles: layers } : {}),
     });
-    if (review.reasons.includes("AMBIGUOUS_REGION") && !region) {
+    if (
+      engine === (isV3 ? "v3" : "v2") &&
+      reasons.includes("AMBIGUOUS_REGION") &&
+      !region
+    ) {
       setError("Choose the drawing area first.");
       return;
     }
     if (
       !choices.success ||
-      (review.reasons.includes("AMBIGUOUS_UNITS") && !unit) ||
-      (review.reasons.includes("AMBIGUOUS_WALL_MODE") && !mode)
+      (engine === (isV3 ? "v3" : "v2") &&
+        ((reasons.includes("AMBIGUOUS_UNITS") && !unit) ||
+          (!isV3 && reasons.includes("AMBIGUOUS_WALL_MODE") && !mode)))
     ) {
       setError("Provide the drawing choices requested above.");
       return;
     }
+    if (
+      engine === "v3" &&
+      JSON.stringify(choices.data) === JSON.stringify(review.overrides ?? {})
+    ) {
+      setError(
+        "Change a drawing choice before running CAD V3 again, or try the CAD V2 fallback.",
+      );
+      return;
+    }
     setError(undefined);
-    onExtract(
-      editableDraft ? { ...choices.data, editableDraft: true } : choices.data,
-    );
+    onExtract({
+      ...choices.data,
+      engine,
+      ...(editableDraft ? { editableDraft: true } : {}),
+    });
   }
 
   return (
@@ -194,96 +222,111 @@ function CadChoices({
       className="cad-review-form"
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        submit(isV3 ? "v3" : "v2");
       }}
     >
-      <h3>Extraction review</h3>
+      <h3>{isV3 ? "CAD V3 extraction review" : "CAD V2 extraction review"}</h3>
       <ul>
         {review.reasons.map((reason) => (
-          <li key={reason}>{messages[reason]}</li>
+          <li key={reason}>
+            {isV3 && reason === "INCOMPLETE_TOPOLOGY"
+              ? "No usable wall graph could be published. Tighten the area or check the wall layer roles."
+              : messages[reason]}
+          </li>
         ))}
       </ul>
       <div className="actions">
-        <label>
-          Drawing units{" "}
-          <select
-            disabled={busy}
-            value={unit}
-            onChange={(event) => setUnit(event.target.value)}
-          >
-            <option value="">Automatic</option>
-            {["in", "ft", "mm", "cm", "m"].map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Wall representation{" "}
-          <select
-            disabled={busy}
-            value={mode}
-            onChange={(event) => setMode(event.target.value)}
-          >
-            <option value="">Automatic</option>
-            <option value="centerline">Centerlines</option>
-            <option value="double_line">Paired faces</option>
-          </select>
-        </label>
-      </div>
-      <p>
-        In Model, pan and zoom to frame one floor, then choose the visible area.
-      </p>
-      <div className="actions">
-        {suggested && (
-          <button
-            type="button"
-            disabled={!view || busy}
-            onClick={() => {
-              if (view?.modelViewport) view.fitRegion(suggested);
-            }}
-          >
-            Show suggested area
-          </button>
+        {reviewUnits && (
+          <label>
+            Drawing units{" "}
+            <select
+              disabled={busy}
+              value={unit}
+              onChange={(event) => setUnit(event.target.value)}
+            >
+              <option value="">Automatic</option>
+              {["in", "ft", "mm", "cm", "m"].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          </label>
         )}
-        {suggested && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setRegion(suggested)}
-          >
-            Use suggested area
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={!view || busy}
-          onClick={() => {
-            const visible = visibleRegion();
-            if (visible) {
-              setRegion(visible);
-              setError(undefined);
-            } else
-              setError("Switch the source drawing to Model to choose an area.");
-          }}
-        >
-          Use visible area
-        </button>
-        {region && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setRegion(undefined)}
-          >
-            Clear area
-          </button>
+        {reviewMode && (
+          <label>
+            Wall representation{" "}
+            <select
+              disabled={busy}
+              value={mode}
+              onChange={(event) => setMode(event.target.value)}
+            >
+              <option value="">Automatic</option>
+              <option value="centerline">Centerlines</option>
+              <option value="double_line">Paired faces</option>
+            </select>
+          </label>
         )}
       </div>
-      {region && (
-        <p role="status">
-          Selected drawing bounds {region.min.x.toFixed(2)},{" "}
-          {region.min.y.toFixed(2)} to {region.max.x.toFixed(2)},{" "}
-          {region.max.y.toFixed(2)}
-        </p>
+      {reviewArea && (
+        <>
+          <p>
+            In Model, pan and zoom to frame one floor, then choose the visible
+            area.
+          </p>
+          <div className="actions">
+            {suggested && (
+              <button
+                type="button"
+                disabled={!view || busy}
+                onClick={() => {
+                  if (view?.modelViewport) view.fitRegion(suggested);
+                }}
+              >
+                Show suggested area
+              </button>
+            )}
+            {suggested && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setRegion(suggested)}
+              >
+                Use suggested area
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!view || busy}
+              onClick={() => {
+                const visible = visibleRegion();
+                if (visible) {
+                  setRegion(visible);
+                  setError(undefined);
+                } else
+                  setError(
+                    "Switch the source drawing to Model to choose an area.",
+                  );
+              }}
+            >
+              Use visible area
+            </button>
+            {region && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setRegion(undefined)}
+              >
+                Clear area
+              </button>
+            )}
+          </div>
+          {region && (
+            <p role="status">
+              Selected drawing bounds {region.min.x.toFixed(2)},{" "}
+              {region.min.y.toFixed(2)} to {region.max.x.toFixed(2)},{" "}
+              {region.max.y.toFixed(2)}
+            </p>
+          )}
+        </>
       )}
       <details>
         <summary>Override layer roles</summary>
@@ -318,12 +361,23 @@ function CadChoices({
         </div>
       </details>
       {error && <p role="alert">{error}</p>}
-      <button className="primary" type="submit" disabled={busy}>
-        Extract selected floor
-      </button>
+      <div className="actions">
+        <button className="primary" type="submit" disabled={busy}>
+          {isV3 ? "Retry CAD V3 with choices" : "Extract selected floor"}
+        </button>
+        {isV3 && (
+          <button type="button" disabled={busy} onClick={() => submit("v2")}>
+            Try CAD V2 fallback
+          </button>
+        )}
+      </div>
       {canEditIncomplete && (
         <div className="actions">
-          <button type="button" disabled={busy} onClick={() => submit(true)}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => submit("v2", true)}
+          >
             Edit extracted layout
           </button>
         </div>

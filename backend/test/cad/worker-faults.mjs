@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { processCad } from "../../dist/worker/source/cad.js";
+import { checkCadRuntime, processCad } from "../../dist/worker/source/cad.js";
+import { cadV3ConfigSha256 } from "../../dist/worker/source/cad-v3-config.js";
 
 const bytes = await readFile(
   new URL(
@@ -103,6 +104,106 @@ test("CAD subprocess rejects invalid and empty success, cancels, times out and r
       ),
     );
     assert.deepEqual(await readdir(scratch), ["interpreter"]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("CAD V3 validates the actual producer and rejects a legacy or forged response", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "cad-v3-worker-"));
+  const real = "/opt/sd-cad/bin/python";
+  const stub = join(scratch, "interpreter");
+  const runtime = { python: real, scratch, v3: true };
+  const signal = new AbortController().signal;
+  const request = {
+    ...payload,
+    engine: "v3",
+    overrides: {
+      unit: "mm",
+      regionWcs: { min: { x: -600.25, y: -750 }, max: { x: 10000, y: 10000 } },
+      layerRoles: { Å不: "ignore", "A-WALL": "wall" },
+    },
+  };
+  const run = (selected, job = request, data = bytes) =>
+    processCad(
+      selected,
+      { payload: job, attempt: 1 },
+      { bytes: data, artifact },
+      signal,
+      async () => {},
+    );
+  try {
+    await checkCadRuntime(runtime);
+    const { publication } = await run(runtime);
+    assert.equal(publication.status, "ok");
+    assert.equal(publication.draft.level.walls.length, 4);
+    assert.equal(
+      publication.trace.configSha256,
+      cadV3ConfigSha256(request.overrides),
+    );
+    assert.deepEqual(publication.trace.overrides, request.overrides);
+    assert.equal(publication.trace.selected.unitEvidence, "user");
+    assert.equal(publication.trace.selected.regionDecision, "user");
+    assert.ok(
+      publication.trace.elements.every(
+        (row) => row.kind === "room" || row.sourceRefs.length > 0,
+      ),
+    );
+
+    const review = await run(runtime, {
+      ...request,
+      overrides: { ...request.overrides, wallMode: "double_line" },
+    });
+    assert.equal(review.publication.status, "review_required");
+    assert.ok(review.publication.reasons.includes("AMBIGUOUS_WALL_MODE"));
+    assert.equal(
+      review.publication.reviewEvidence.selected.wallModeDecision,
+      "user",
+    );
+
+    const fixture = join(scratch, "publication.json");
+    const inject = (result) => writeFile(fixture, JSON.stringify(result));
+    const install = (script) =>
+      writeFile(stub, "#!/bin/sh\n" + script, { mode: 0o700 });
+    await install(`cp '${fixture}' "$9"\n`);
+    await inject({
+      ...publication,
+      trace: { ...publication.trace, configSha256: "f".repeat(64) },
+    });
+    await assert.rejects(run({ ...runtime, python: stub }), {
+      code: "CAD_V3_LINEAGE_MISMATCH",
+    });
+    const envelope = { ...publication };
+    delete envelope.draft;
+    delete envelope.trace;
+    await inject({
+      ...envelope,
+      document: {
+        schemaVersion: 1,
+        units: "mm",
+        levels: [publication.draft.level],
+      },
+    });
+    await assert.rejects(run({ ...runtime, python: stub }), {
+      code: "CAD_V3_INVALID_PUBLICATION",
+    });
+    await install('truncate -s 8388609 "$9"\n');
+    await assert.rejects(run({ ...runtime, python: stub }), {
+      code: "CAD_V3_INVALID_PUBLICATION",
+    });
+    await install("exit 1\n");
+    await assert.rejects(run({ ...runtime, python: stub }), {
+      code: "JOB_FAILED",
+    });
+    const changed = Buffer.from(bytes);
+    changed[0] ^= 1;
+    await assert.rejects(run(runtime, request, changed), {
+      code: "UPLOAD_FAILED",
+    });
+    assert.deepEqual((await readdir(scratch)).sort(), [
+      "interpreter",
+      "publication.json",
+    ]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

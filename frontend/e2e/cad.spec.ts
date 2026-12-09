@@ -101,6 +101,29 @@ async function uploadBytes(
   return { started, accepted: performance.now(), sha256, size: buffer.length };
 }
 
+async function openRectangle() {
+  const source = await readFile(
+    new URL("../../datasets/cad/" + files.rectangle[0], import.meta.url),
+  );
+  expect(digest(source)).toBe(files.rectangle[1]);
+  const groups = source.toString("ascii").trimEnd().split(/\r?\n/);
+  const north = groups.findIndex(
+    (value, index) =>
+      index % 2 === 0 &&
+      value.trim() === "0" &&
+      groups[index + 1]?.trim() === "LINE" &&
+      groups[index + 2]?.trim() === "5" &&
+      groups[index + 3]?.trim() === "32",
+  );
+  const next = groups.findIndex(
+    (value, index) => index > north && index % 2 === 0 && value.trim() === "0",
+  );
+  expect(north).toBeGreaterThan(0);
+  expect(next).toBeGreaterThan(north);
+  groups.splice(north, next - north);
+  return Buffer.from(groups.join("\n") + "\n", "ascii");
+}
+
 async function captureDrawing(page: Page) {
   await expect(drawing(page)).toBeVisible();
   await page.getByRole("button", { name: "Fit drawing" }).click();
@@ -112,6 +135,150 @@ async function captureDrawing(page: Page) {
   );
   return page.locator('iframe[title="CAD drawing viewport"]').screenshot();
 }
+
+test.describe("CAD V3 runtime", () => {
+  test.skip(
+    !process.env.SD_CAD_V3_ACCEPTANCE,
+    "Needs the isolated V3 API and worker.",
+  );
+
+  test("@cad-v3 house opens the registered 2D layout with explicit unknown vertical evidence", async ({
+    page,
+  }, info) => {
+    const path = await createProject(page, "V3 house");
+    const input = await upload(page, path, "house");
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    await expect(drawing(page)).toBeVisible();
+    await expect(
+      page.getByRole("checkbox", { name: "Link Model and plan views" }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole("heading", { name: "CAD V3 extraction review" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Generate 3D model" }),
+    ).toHaveCount(0);
+    await page
+      .getByText("Draft openings and structure", { exact: true })
+      .click();
+    for (const name of ["Door 5", "Window 1", "Beam 1"]) {
+      const feature = page.getByRole("button", { name, exact: true });
+      await feature.click();
+      await expect(feature).toHaveAttribute("aria-pressed", "true");
+    }
+    await expect(
+      page.getByRole("button", { name: "Window 8", exact: true }),
+    ).toHaveCount(0);
+    const version = await floorplan(page, path);
+    expect(version.cad).toBeUndefined();
+    const { level } = version.cadV3!.draft;
+    expect(version.cadV3!.traceRef.sourceSha256).toBe(input.sha256);
+    expect(level.walls).toHaveLength(15);
+    expect(level.rooms).toHaveLength(5);
+    expect(level.openings.filter(({ kind }) => kind === "door")).toHaveLength(
+      5,
+    );
+    expect(level.openings.filter(({ kind }) => kind === "window")).toHaveLength(
+      7,
+    );
+    expect(level.structural.filter(({ kind }) => kind === "beam")).toHaveLength(
+      1,
+    );
+    expect(level.ceilingHeightMm).toBeNull();
+    expect(
+      [...level.openings, ...level.structural].every(
+        ({ vertical }) => vertical.status === "unknown",
+      ),
+    ).toBe(true);
+    await artifact(page, path, input);
+    const navigation = await page.evaluate(() =>
+      performance
+        .getEntriesByType("measure")
+        .filter(({ name }) => name === "cad-v3-publication-to-layout")
+        .map(({ duration }) => duration),
+    );
+    await info.attach("cad-v3-browser-timing", {
+      contentType: "application/json",
+      body: JSON.stringify({
+        uploadToVerifiedDrawingMs: performance.now() - input.started,
+        navigation,
+      }),
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    expect(
+      (await floorplan(page, path)).cadV3!.draft.level.openings.map(
+        ({ id }) => id,
+      ),
+    ).toEqual(level.openings.map(({ id }) => id));
+  });
+
+  test("@cad-v3 unknown scale prompts once and explicit V2 fallback reports its origin", async ({
+    page,
+  }) => {
+    const path = await createProject(page, "V3 scale review");
+    const contents = await readFile(
+      new URL("../../datasets/cad/" + files.rectangle[0], import.meta.url),
+      "utf8",
+    );
+    const unitless = contents.replace(
+      /(\$INSUNITS\r?\n\s*70\r?\n)4\b/u,
+      (_, key: string) => key + "0",
+    );
+    expect(unitless).not.toBe(contents);
+    await uploadBytes(
+      page,
+      path,
+      "unitless-rectangle.dxf",
+      Buffer.from(unitless),
+    );
+    await expect(
+      page.getByRole("heading", { name: "CAD V3 extraction review" }),
+    ).toBeVisible();
+    await expect(page.getByText("Confirm the drawing units.")).toBeVisible();
+    expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
+    await page
+      .getByRole("button", { name: "Retry CAD V3 with choices" })
+      .click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Provide the drawing choices",
+    );
+    await page.getByLabel("Drawing units").selectOption("mm");
+    await page.getByRole("button", { name: "Try CAD V2 fallback" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("CAD V2 layout", { exact: true }),
+    ).toBeVisible();
+    const version = await floorplan(page, path);
+    expect(version.cadV3).toBeUndefined();
+    expect(version.cad?.registration.measurement.unit).toBe("mm");
+  });
+
+  test("@cad-v3 open wall graph with zero rooms opens directly in 2D", async ({
+    page,
+  }) => {
+    const path = await createProject(page, "V3 open rectangle");
+    const drawing = (await openRectangle())
+      .toString("ascii")
+      .replaceAll("\nWALLS\n", "\nWALLS-CENTERLINE\n");
+    await uploadBytes(page, path, "open-rectangle.dxf", Buffer.from(drawing));
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "CAD V3 extraction review" }),
+    ).toHaveCount(0);
+    const draft = (await floorplan(page, path)).cadV3!.draft;
+    expect(draft.level.walls).toHaveLength(3);
+    expect(draft.level.rooms).toHaveLength(0);
+  });
+});
 
 test("@dwg-generated verified derivative reaches the signed product viewer", async ({
   page,
@@ -521,30 +688,11 @@ test("@cad repairs an open DXF in Konva before generating 3D", async ({
   page,
 }) => {
   const path = await createProject(page, "CAD manual repair");
-  const source = await readFile(
-    new URL("../../datasets/cad/" + files.rectangle[0], import.meta.url),
-  );
-  expect(digest(source)).toBe(files.rectangle[1]);
-  const groups = source.toString("ascii").trimEnd().split(/\r?\n/);
-  const north = groups.findIndex(
-    (value, index) =>
-      index % 2 === 0 &&
-      value.trim() === "0" &&
-      groups[index + 1]?.trim() === "LINE" &&
-      groups[index + 2]?.trim() === "5" &&
-      groups[index + 3]?.trim() === "32",
-  );
-  const next = groups.findIndex(
-    (value, index) => index > north && index % 2 === 0 && value.trim() === "0",
-  );
-  expect(north).toBeGreaterThan(0);
-  expect(next).toBeGreaterThan(north);
-  groups.splice(north, next - north);
   const input = await uploadBytes(
     page,
     path,
     "open-rectangle.dxf",
-    Buffer.from(groups.join("\n") + "\n", "ascii"),
+    await openRectangle(),
   );
 
   await page.getByRole("button", { name: "Edit extracted layout" }).click();
