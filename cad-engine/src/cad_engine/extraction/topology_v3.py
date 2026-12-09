@@ -9,7 +9,7 @@ from shapely import Point
 from .model import MAX_WALL_THICKNESS, SNAP, Axis, Budget, SpatialIndex, XY, dot, ordered_axis
 from .wall_opening_contract import (
     GeometryIssue, OpeningAssociations, OpeningHypotheses, OpeningKind, Support,
-    WallEvidence, merge_support,
+    ThicknessBasis, WallEvidence, merge_support,
 )
 from .walls import Run
 
@@ -28,6 +28,8 @@ class Host:
     width: float
     support: Support
     openings: tuple[HostedOpening, ...] = ()
+    # Producer identities survive seam removal for publication.
+    thickness_sources: tuple[tuple[str, ThicknessBasis], ...] = ()
 
     def as_run(self) -> Run:
         return Run(self.axis, self.width, self.support.source_refs)
@@ -79,7 +81,10 @@ def _coalesce(hosts: list[Host], budget: Budget) -> list[Host]:
                 HostedOpening(o.id, o.kind, (offset + o.interval[0], offset + o.interval[1]), o.support)
                 for o in host.openings
             )
-        result.append(Host(axis, path[0].width, merge_support(*(h.support for h in path)), tuple(apertures)))
+        result.append(Host(
+            axis, path[0].width, merge_support(*(h.support for h in path)), tuple(apertures),
+            tuple(dict.fromkeys(source for host in path for source in host.thickness_sources)),
+        ))
     return sorted(result, key=lambda host: (host.axis.a, host.axis.b))
 
 
@@ -88,7 +93,10 @@ def materialize_hosts(
 ) -> tuple[list[Host], list[GeometryIssue]]:
     """Use gap terminals as new edges only where independent openings resolve them."""
     spans = {w.id: w for w in walls.walls if w.host_eligible}
-    hosts = {key: Host(w.axis, w.thickness.value_mm, w.support) for key, w in spans.items()}
+    hosts = {
+        key: Host(w.axis, w.thickness.value_mm, w.support, thickness_sources=((key, w.thickness.basis),))
+        for key, w in spans.items()
+    }
     gaps = {g.id: g for g in walls.gaps}
     hypotheses = {h.id: h for h in openings.candidates}
     assignments: dict[str, list[HostedOpening]] = defaultdict(list)
@@ -108,7 +116,12 @@ def materialize_hosts(
             left, right = (hosts[end.wall_id] for end in gap.ends)
             # The noded graph keeps the exact pre-existing terminals. Width uses
             # the narrower supported side at a material transition.
-            gap_hosts[key] = Host(gap.axis, min(left.width, right.width), attachment.support)
+            narrower = left if left.width <= right.width else right
+            tied_sources = right.thickness_sources if left.width == right.width else ()
+            gap_hosts[key] = Host(
+                gap.axis, narrower.width, attachment.support,
+                thickness_sources=tuple(dict.fromkeys((*narrower.thickness_sources, *tied_sources))),
+            )
             lo, hi = gap.axis.interval(attachment.selected_axis)
             interval = max(0.0, lo), min(gap.axis.length, hi)
         assignments[key].append(HostedOpening(hypothesis.id, hypothesis.kind, interval, attachment.support))
@@ -143,7 +156,7 @@ def materialize_hosts(
             if key in gap_hosts:
                 continue
             apertures = []
-        combined.append(Host(host.axis, host.width, host.support, tuple(apertures)))
+        combined.append(Host(host.axis, host.width, host.support, tuple(apertures), host.thickness_sources))
     result = _coalesce(combined, budget)
     degrees = defaultdict(int)
     for host in result:

@@ -43,6 +43,10 @@ const configSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
+  CAD_V3_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   CAD_PYTHON: z.string().min(1).default("/opt/sd-cad/bin/python"),
   CAD_SCRATCH: z.string().min(1).default("/tmp"),
   CORS_ORIGIN: z

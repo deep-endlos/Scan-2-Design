@@ -184,6 +184,7 @@ function ProjectFlow({
   }>();
   const actionLock = useRef(false);
   const editorSection = useRef<HTMLElement>(null);
+  const measuredCadJob = useRef<string | undefined>(undefined);
   const save = useAutosave(id, version, refresh, !!pending);
   const cad = save.base?.cad;
   const publishedCad = save.base?.cadV3;
@@ -426,6 +427,34 @@ function ProjectFlow({
           .find((wall) => wall.id === selection.id)
       : undefined;
   const editorVisible = step === "layout" || (!!save.draft && !version);
+  useEffect(() => {
+    if (!editorVisible || !publishedCad || !editorSection.current) return;
+    const origin = publishedCad.traceRef.jobId;
+    if (measuredCadJob.current === origin) return;
+    const frame = requestAnimationFrame(() => {
+      measuredCadJob.current = origin;
+      performance.mark("cad-v3-layout-mounted", { detail: { jobId: origin } });
+      if (job?.id !== origin || job.status !== "done") return;
+      const start = Date.parse(job.finishedAt) - performance.timeOrigin;
+      if (start >= 0 && start <= performance.now())
+        performance.measure("cad-v3-publication-to-layout", {
+          start,
+          end: performance.now(),
+          detail: { jobId: origin },
+        });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editorVisible, job, publishedCad]);
+
+  function syncPlanCamera(camera: CadPlanCamera) {
+    if (!registration || !matchingDrawing?.view.modelViewport || !cameraLink)
+      return;
+    setCadCamera(camera);
+    matchingDrawing.view.modelViewport.setCamera(
+      toCadSourceCamera(camera, registration),
+    );
+  }
+
   const modelVisible =
     (step === "model" && (!!review?.report.passed || approved)) ||
     (step === "studio" && approved);
@@ -573,6 +602,7 @@ function ProjectFlow({
               review={
                 cadResult?.status === "review_required" ? cadResult : undefined
               }
+              reviewId={job?.id}
               busy={busy}
               onExtract={(body) =>
                 void act("Requesting CAD extraction…", () =>
@@ -657,6 +687,8 @@ function ProjectFlow({
               aria-labelledby="layout-heading"
             >
               <h2 id="layout-heading">Review the 2D layout</h2>
+              {publishedCad && <p role="status">CAD V3 draft</p>}
+              {cad && <p role="status">CAD V2 layout</p>}
               {(publishedCad || cad?.importedForRepair) &&
                 !review?.report.passed && (
                   <div className="notice">
@@ -754,18 +786,7 @@ function ProjectFlow({
                       ? cadCamera
                       : undefined
                   }
-                  onCadCameraChange={(camera) => {
-                    if (
-                      !registration ||
-                      !matchingDrawing?.view.modelViewport ||
-                      !cameraLink
-                    )
-                      return;
-                    setCadCamera(camera);
-                    matchingDrawing.view.modelViewport.setCamera(
-                      toCadSourceCamera(camera, registration),
-                    );
-                  }}
+                  onCadCameraChange={syncPlanCamera}
                   {...(underlayUrl ? { underlayUrl } : {})}
                   selection={selection}
                   onSelect={select}

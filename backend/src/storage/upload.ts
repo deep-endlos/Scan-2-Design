@@ -58,7 +58,7 @@ export async function verifyUpload(
   source: SourceRecord,
   prefix: string,
   limit: number,
-  cadV2 = false,
+  verifiedCad = false,
 ): Promise<NonNullable<SourceRecord["verified"]>> {
   const bytes = await storage.readStagedObject(
     source.uploadKey,
@@ -73,7 +73,7 @@ export async function verifyUpload(
   verifyBytes(source.summary.kind, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   let cadArtifact: NonNullable<SourceRecord["verified"]>["cadArtifact"];
-  if (cadV2 && source.summary.kind === "dxf") {
+  if (verifiedCad && source.summary.kind === "dxf") {
     const lines = bytes
       .subarray(0, 128 * 1024)
       .toString("latin1")
@@ -105,7 +105,7 @@ export async function verifyUpload(
       throw new ApiError(
         415,
         "UNSUPPORTED_FORMAT",
-        "CAD V2 requires an ASCII DXF with a revision in its header.",
+        "CAD processing requires an ASCII DXF with a revision in its header.",
       );
     cadArtifact = identity.data;
   }

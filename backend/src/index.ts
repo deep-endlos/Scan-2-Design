@@ -48,6 +48,7 @@ async function start() {
       maxUploadBytes: config.MAX_UPLOAD_BYTES,
       presignTtl: config.PRESIGN_TTL_SECONDS,
       cadV2: config.CAD_V2_ENABLED,
+      cadV3: config.CAD_V3_ENABLED,
       uploadRateLimit: config.UPLOAD_RATE_LIMIT_PER_MINUTE,
       shutdown: shutdownSignal.signal,
       async readiness() {

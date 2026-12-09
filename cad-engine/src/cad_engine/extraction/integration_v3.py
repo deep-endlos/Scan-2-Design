@@ -142,7 +142,9 @@ def _graph_valid(hosts: list[Host], budget: Budget) -> bool:
     return True
 
 
-def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget | None = None) -> Qualification:
+def qualify_drawing(
+    drawing: IngestedDrawing, request: Request, budget: Budget | None = None,
+) -> Qualification:
     """Keep source refs and unresolved evidence alongside the canonical preview."""
     if budget is None:
         budget = Budget()

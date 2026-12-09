@@ -4,8 +4,10 @@ import json
 import logging
 import os
 import signal
+import sys
 import tempfile
 from pathlib import Path
+from time import perf_counter
 
 from . import __version__
 from .contracts.wire import (
@@ -80,15 +82,22 @@ def main(
     inspect: InspectOperation = inspect_drawing,
     extract: ExtractOperation = extract_drawing,
 ) -> int:
+    if (argv if argv is not None else sys.argv[1:]) == ["--v3-config"]:
+        from .publication_v3 import config_sha256
+
+        print(config_sha256({}))
+        return 0
     parser = argparse.ArgumentParser(prog="python -m cad_engine")
     parser.add_argument("operation", choices=["inspect", "extract"])
     parser.add_argument("input", type=Path)
     parser.add_argument("--request", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--editable-draft", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--editable-draft", action="store_true")
+    mode.add_argument("--v3", action="store_true")
     args = parser.parse_args(argv)
-    if args.editable_draft and args.operation != "extract":
-        parser.error("--editable-draft requires extract")
+    if (args.editable_draft or args.v3) and args.operation != "extract":
+        parser.error("The selected mode requires extract")
     paths = (args.input, args.request, args.output)
     if (
         any(path.is_symlink() for path in paths)
@@ -126,13 +135,18 @@ def main(
             # Preserve the verification gate for injected readers as well.
             if reader is not read_dxf:
                 verify_artifact(args.input, request["context"])
+            started = perf_counter()
             drawing = reader(args.input, request)
             operation = inspect if args.operation == "inspect" else extract
-            result = (
-                extract_drawing(drawing, request, editable_draft=True)
-                if args.editable_draft
-                else operation(drawing, request)
-            )
+            if args.v3:
+                from .publication_v3 import ENGINE_VERSION, extract_publication
+
+                envelope["engineVersion"] = ENGINE_VERSION
+                result = extract_publication(drawing, request, round((perf_counter() - started) * 1000))
+            elif args.editable_draft:
+                result = extract_drawing(drawing, request, editable_draft=True)
+            else:
+                result = operation(drawing, request)
             data = encode({**result, **envelope})
             status = 0
         except KeyboardInterrupt:

@@ -36,6 +36,7 @@ interface ApiDependencies {
   objectPrefix: string;
   presignTtl: number;
   cadV2?: boolean;
+  cadV3?: boolean;
   uploadRateLimit: number;
   readiness?: () => Promise<boolean>;
   shutdown?: AbortSignal;
@@ -318,9 +319,13 @@ export function createApp(deps: ApiDependencies) {
         source,
         deps.objectPrefix,
         deps.maxUploadBytes,
-        deps.cadV2,
+        deps.cadV2 || deps.cadV3,
       );
-      const job = await repository.completeSource(scope, verified);
+      const job = await repository.completeSource(
+        scope,
+        verified,
+        deps.cadV3 ? "v3" : undefined,
+      );
       await cleanupStaging(scope, source);
       return accepted(res, job);
     } catch (error) {
@@ -415,15 +420,35 @@ export function createApp(deps: ApiDependencies) {
 
   register("extractCad", async (req, res) => {
     const { scope } = await getSource(req);
-    const { editableDraft, ...overrides } = parse(
+    const { editableDraft, engine, ...overrides } = parse(
       apiRoutes.extractCad.body,
       req.body,
     );
+    const useV3 = engine === "v3" || (engine === undefined && deps.cadV3);
+    if (useV3 && !deps.cadV3)
+      throw new ApiError(
+        409,
+        "SOURCE_NOT_READY",
+        "CAD V3 is disabled on this instance.",
+      );
+    if (engine === "v2" && !deps.cadV2 && !deps.cadV3)
+      throw new ApiError(
+        409,
+        "SOURCE_NOT_READY",
+        "The CAD V2 runner is disabled.",
+      );
+    if (useV3 && editableDraft)
+      throw new ApiError(
+        400,
+        "INVALID_REQUEST",
+        "The editable draft override is for CAD V2.",
+      );
     return accepted(
       res,
       await repository.queueSourceJob(scope, {
         kind: "cad-process",
         overrides,
+        ...(useV3 ? { engine: "v3" as const } : {}),
         ...(editableDraft ? { editableDraft } : {}),
       }),
     );

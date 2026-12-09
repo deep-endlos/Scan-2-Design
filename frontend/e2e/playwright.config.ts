@@ -11,7 +11,10 @@ export default defineConfig({
     baseURL: process.env.SD_PRODUCT_URL ?? "http://127.0.0.1:5173",
     browserName: "chromium",
     channel:
-      process.env.SD_PRODUCT_BROWSER === "chromium" ? "chromium" : "chrome",
+      process.env.SD_PRODUCT_BROWSER === "chromium" ||
+      process.env.SD_PRODUCT_BROWSER === "msedge"
+        ? process.env.SD_PRODUCT_BROWSER
+        : "chrome",
     viewport: { width: 1440, height: 950 },
     trace: "retain-on-failure",
     launchOptions: {
