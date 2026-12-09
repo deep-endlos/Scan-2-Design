@@ -149,10 +149,16 @@ def _open_end_conflicts(walls: list[Run], dangles: list, budget: Budget) -> bool
 
 def extract_rooms(
     walls: list[Run], wall_ids: list[str], level_id: str, labels: list[Label],
-    budget: Budget, diagnostics: Diagnostics,
+    budget: Budget, diagnostics: Diagnostics, *, retain_valid_faces: bool = False,
 ) -> tuple[list[dict], list[Polygon], bool]:
+    if retain_valid_faces:
+        budget.spend(len(walls) + len(labels))
     geometry = [run.axis.geometry() for run in walls]
     edges = {(run.axis.a, run.axis.b): (key, run) for key, run in zip(wall_ids, walls)}
+    boundary_strips = {
+        key: line.buffer(run.thickness / 2 - 1e-7, cap_style="flat")
+        for key, run, line in zip(wall_ids, walls, geometry)
+    } if retain_valid_faces else {}
     faces, cut_edges, dangles, invalid = polygonize_full(geometry)
     dangling_lines = list(dangles.geoms)
     dangling_walls = set()
@@ -169,6 +175,7 @@ def extract_rooms(
     label_index = SpatialIndex(anchors, budget)
     rooms: list[dict] = []
     polygons: list[Polygon] = []
+    invalid_interior = False
     for face in orient_polygons(faces).geoms:
         outline, boundary = _interior_ring(face.exterior, edges, outgoing, budget)
         holes = []
@@ -178,11 +185,25 @@ def extract_rooms(
             boundary |= hole_walls
         if len(outline) < 3 or any(len(ring) < 3 for ring in holes):
             diagnostics.add("INCOMPLETE_TOPOLOGY")
+            if retain_valid_faces:
+                invalid_interior = True
+                continue
             return rooms, polygons, False
         room = Polygon(outline, holes)
         if not room.is_valid or not room.exterior.is_ccw or room.area <= 1e-7 or not face.covers(room):
             diagnostics.add("INCOMPLETE_TOPOLOGY")
+            if retain_valid_faces:
+                invalid_interior = True
+                continue
             return rooms, polygons, False
+        if retain_valid_faces:
+            budget.spend(len(boundary))
+            # A miter can fold back into a wall and still form an apparently
+            # valid ring (for example, a narrow bay with very thick walls).
+            if any(room.intersection(boundary_strips[key]).area > 1e-7 for key in boundary):
+                diagnostics.add("INCOMPLETE_TOPOLOGY")
+                invalid_interior = True
+                continue
         matches = [semantics[i] for i in label_index.nearby(room, 0) if room.contains(anchors[i])]
         values = {value for _, value in matches}
         label, room_type = "", None
@@ -200,7 +221,7 @@ def extract_rooms(
         })
         polygons.append(room)
     incomplete = (
-        not rooms or not cut_edges.is_empty or not invalid.is_empty
+        invalid_interior or not rooms or not cut_edges.is_empty or not invalid.is_empty
         or covered_dangles != dangling_walls or _open_end_conflicts(walls, dangling_lines, budget)
     )
     if incomplete:

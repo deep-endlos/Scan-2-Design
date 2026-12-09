@@ -42,7 +42,14 @@ export interface SourceLog {
   attempt?: number;
   progress?: number;
   code?: ErrorBody["code"];
-  stage?: "read_and_verify" | "inspect" | "extract";
+  stage?:
+    | "claim"
+    | "read_and_verify"
+    | "subprocess_spawn"
+    | "inspect"
+    | "extract"
+    | "persistence"
+    | "worker_total";
   elapsedMs?: number;
 }
 
@@ -150,12 +157,25 @@ export function createSourceProcessor(
       sourceId: payload.sourceId,
       kind: payload.kind,
     };
+    const started = performance.now();
     const attempt = await repository.claimJob(payload, expectedAttempt);
     if (!attempt) {
       log?.({ ...scope, event: "stale" });
       return { status: "unclaimed" } as const;
     }
     const fields = { ...scope, attempt: attempt.attempt };
+    const timing = (
+      stage: NonNullable<SourceLog["stage"]>,
+      elapsedMs: number,
+    ) =>
+      log?.({
+        ...fields,
+        event: "timing",
+        stage,
+        elapsedMs: Math.round(elapsedMs),
+      });
+    if (payload.kind === "cad-process")
+      timing("claim", performance.now() - started);
 
     const progress = async (progress: number) => {
       if (!(await repository.updateProgress(attempt, progress)))
@@ -248,8 +268,7 @@ export function createSourceProcessor(
             signal,
             progress,
             undefined,
-            (stage, elapsedMs) =>
-              log?.({ ...fields, event: "timing", stage, elapsedMs }),
+            timing,
           );
         } finally {
           clearInterval(monitor);
@@ -339,11 +358,16 @@ export function createSourceProcessor(
       await progress(95);
     } catch (failure) {
       const error = sourceError(failure);
+      const saving = performance.now();
       const saved = await repository.failJob(
         attempt,
         error,
         RETRYABLE.has(error.code),
       );
+      if (payload.kind === "cad-process") {
+        timing("persistence", performance.now() - saving);
+        timing("worker_total", performance.now() - started);
+      }
       if (saved.outcome === "stale" || error.code === "STALE_JOB") {
         log?.({ ...fields, event: "stale", code: "STALE_JOB" });
         return { status: "stale" } as const;
@@ -352,7 +376,12 @@ export function createSourceProcessor(
       return { status: "failed", error } as const;
     }
     // Claim/progress checks save work. This conditional transaction is the publication guard.
+    const saving = performance.now();
     const saved = await repository.publishJob(attempt, publication);
+    if (payload.kind === "cad-process") {
+      timing("persistence", performance.now() - saving);
+      timing("worker_total", performance.now() - started);
+    }
     if (saved.outcome === "stale") {
       log?.({ ...fields, event: "stale", code: "STALE_JOB" });
       return { status: "stale" } as const;

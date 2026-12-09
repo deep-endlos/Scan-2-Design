@@ -1,0 +1,257 @@
+"""CAD V3 orchestration for qualification of a verified single-floor drawing."""
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from math import isfinite
+from time import perf_counter
+
+from shapely import Point, box
+
+from ..contracts.records import Bounds
+from ..contracts.wire import Diagnostic, IngestedDrawing, Request, ReviewCode
+from ..ingest.normalization import (
+    EvidenceRecord, NormalizedEvidence, RegionDecision, StageObservation, normalize_drawing, paths_wcs, region_status,
+)
+from .classification import Feature, Label, select_region, tokens
+from .model import Budget, Diagnostics, SpatialIndex, XY, geometry_id, point, ref_key
+from .openings import AssociateOpenings, detect_openings
+from .rooms import extract_rooms, semantic_label
+from .structure import StructuralEvidence, extract_structural_evidence
+from .topology_v3 import Host, materialize_hosts
+from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence
+from .walls import reconstruct_walls
+
+
+@dataclass(frozen=True, slots=True)
+class Qualification:
+    evidence: NormalizedEvidence
+    walls: WallEvidence
+    openings: OpeningHypotheses
+    associations: OpeningAssociations
+    structure: StructuralEvidence
+    hosts: tuple[Host, ...]
+    document: dict | None
+    review: tuple[ReviewCode, ...]
+    issues: tuple[GeometryIssue, ...]
+    diagnostics: list[Diagnostic]
+    topology_complete: bool
+    suggested_region: Bounds | None
+    stages: dict[str, dict[str, int]]
+
+
+def _view_bounds(evidence: NormalizedEvidence, budget: Budget) -> bool:
+    """Detect explicit overlapping plan and non-plan view placements."""
+    views: dict[tuple[str, str], list[XY]] = defaultdict(list)
+    for row in evidence.records:
+        path = row.source["ref"]["insertPath"]
+        if not path or row.source["space"]["kind"] != "model":
+            continue
+        outer = path[0]
+        words = tokens(outer["block"])
+        kind = "section" if words & {"SECTION", "ELEVATION"} else "plan" if "PLAN" in words else None
+        if kind is None:
+            continue
+        vertices = views[kind, outer["handle"]]
+        for segment in row.paths_mm:
+            budget.spend(len(segment.points_mm))
+            vertices.extend(segment.points_mm)
+    plans, sections = [], []
+    for (kind, _), vertices in views.items():
+        if vertices:
+            x, y = zip(*vertices)
+            (plans if kind == "plan" else sections).append(box(min(x), min(y), max(x), max(y)))
+    index = SpatialIndex(sections, budget)
+    return any(plan.intersection(sections[i]).area > 0 for plan in plans for i in index.nearby(plan, 0))
+
+
+def _region(
+    evidence: NormalizedEvidence, openings: OpeningHypotheses, budget: Budget, diagnostics: Diagnostics,
+) -> tuple[Bounds | None, bool]:
+    if evidence.region.bounds_wcs is not None or evidence.transform is None:
+        return evidence.region.bounds_wcs, False
+    walls, labels, dimensions = [], [], []
+    for row in evidence.records:
+        budget.spend()
+        record = row.source
+        if row.disposition == "accepted" and row.semantic.role == "wall" and row.paths_mm and row.arc_center_mm is None:
+            path, *holes = row.paths_mm
+            budget.spend(len(path.points_mm))
+            walls.append(Feature(
+                row.id, "wall", record["ref"], record["entityType"], path.points_mm, path.closed,
+                tuple(hole.points_mm for hole in holes),
+            ))
+        if row.anchor_mm is not None and _model_annotation(row) and not record["ref"]["insertPath"]:
+            if record["kind"] == "text" and semantic_label(record["text"]):
+                labels.append(row.anchor_mm)
+            if record["kind"] == "dimension":
+                dimensions.append(row.anchor_mm)
+    axes = [axis for opening in openings.candidates for axis in opening.axes]
+    _, bounds, competing = select_region(walls, walls, axes, labels, dimensions, budget, diagnostics)
+    if not bounds or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+        return None, False
+    x0, y0, x1, y1 = bounds
+    margin = 600
+    region = {"min": evidence.transform.to_wcs((x0 - margin, y0 - margin)),
+              "max": evidence.transform.to_wcs((x1 + margin, y1 + margin))}
+    return region, competing or _view_bounds(evidence, budget)
+
+
+def _model_annotation(row: EvidenceRecord) -> bool:
+    return row.source["space"]["kind"] == "model" and row.semantic.role in ("annotation", "dimension")
+
+
+def _scope(evidence: NormalizedEvidence, bounds: Bounds, budget: Budget) -> NormalizedEvidence:
+    """Apply the frozen region disposition to cached normalized records."""
+    records = []
+    for row in evidence.records:
+        budget.spend(1 + sum(len(path.points_mm) for path in row.paths_mm))
+        if row.disposition not in ("accepted", "unresolved"):
+            records.append(row)
+            continue
+        anchor = evidence.transform.to_wcs(row.anchor_mm) if row.anchor_mm is not None else None
+        relation = region_status(paths_wcs(row.source), anchor, bounds)
+        if relation is None:
+            records.append(row)
+        else:
+            disposition = "excluded" if relation == "outside_region" else "unresolved"
+            records.append(replace(row, disposition=disposition, reason=relation))
+    reasons = tuple(reason for reason in evidence.review_reasons if reason != "AMBIGUOUS_REGION")
+    return replace(evidence, region=RegionDecision("selected", bounds), records=tuple(records), review_reasons=reasons)
+
+
+def _graph_valid(hosts: list[Host], budget: Budget) -> bool:
+    lines = [host.axis.geometry() for host in hosts]
+    index = SpatialIndex(lines, budget)
+    for i, host in enumerate(hosts):
+        if not isfinite(host.axis.length) or not isfinite(host.width) or host.width <= 0:
+            return False
+        for j in index.nearby(lines[i], 0):
+            if j <= i:
+                continue
+            other = hosts[j]
+            shared = {host.axis.a, host.axis.b} & {other.axis.a, other.axis.b}
+            intersection = lines[i].intersection(lines[j])
+            if not intersection.is_empty and not (isinstance(intersection, Point) and intersection.coords[0] in shared):
+                return False
+    return True
+
+
+def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget | None = None) -> Qualification:
+    """Keep source refs and unresolved evidence alongside the canonical preview."""
+    if budget is None:
+        budget = Budget()
+    overrides = request.get("overrides", {})
+    diagnostics = Diagnostics(drawing["diagnostics"])
+    stages = {}
+
+    def stage(name: str, start: float, before: int, inputs: int, outputs: int, issues: int = 0) -> None:
+        stages[name] = {"elapsedMs": round((perf_counter() - start) * 1000), "inputCount": inputs,
+                        "outputCount": outputs, "issueCount": issues, "budgetUsed": before - budget.remaining}
+
+    def observe(row: StageObservation) -> None:
+        budget.spend(row.input_count + (row.candidate_count or 0))
+        stages[row.name] = {"elapsedMs": row.elapsed_ms, "inputCount": row.input_count,
+                            "outputCount": row.output_count, "rejectedCount": row.rejected_count,
+                            "candidateCount": row.candidate_count or 0}
+
+    evidence = normalize_drawing(drawing, overrides, observe=observe)
+    start, before = perf_counter(), budget.remaining
+    openings = detect_openings(evidence, budget)
+    stage("opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
+    start, before = perf_counter(), budget.remaining
+    suggested, competing = _region(evidence, openings, budget, diagnostics)
+    auto_selected = bool(suggested and not competing and evidence.region.status == "unresolved")
+    if auto_selected:
+        evidence = _scope(evidence, suggested, budget)
+    selected = evidence.region.status == "selected"
+    stage("region_selection", start, before, len(evidence.records), int(selected))
+    if auto_selected:
+        start, before = perf_counter(), budget.remaining
+        openings = detect_openings(evidence, budget)
+        stage("scoped_opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
+    start, before = perf_counter(), budget.remaining
+    structure = extract_structural_evidence(evidence, budget)
+    stage("structure_detection", start, before, len(evidence.records), len(structure.candidates), len(structure.issues))
+    start, before = perf_counter(), budget.remaining
+    walls = reconstruct_walls(evidence, budget)
+    stage("wall_reconstruction", start, before, len(evidence.records), len(walls.walls), len(walls.issues))
+    start, before = perf_counter(), budget.remaining
+    associations = AssociateOpenings(evidence)(walls, openings, budget)
+    stage("opening_association", start, before, len(openings.candidates),
+          sum(a.state in ("attached", "gap_supported") for a in associations.attachments), len(associations.issues))
+
+    issues = [*walls.issues, *openings.issues, *structure.issues]
+    hosts: list[Host] = []
+    document = None
+    complete = False
+    review: list[ReviewCode] = []
+    if evidence.transform is None:
+        review.append("AMBIGUOUS_UNITS")
+    elif competing:
+        review.append("AMBIGUOUS_REGION")
+    elif not selected:
+        review.append("AMBIGUOUS_ROLE")
+    else:
+        start, before = perf_counter(), budget.remaining
+        hosts, host_issues = materialize_hosts(walls, openings, associations, budget)
+        issues.extend(host_issues)
+        complete_graph = bool(hosts) and _graph_valid(hosts, budget)
+        stage("validation", start, before, len(hosts), len(hosts) if complete_graph else 0)
+        if complete_graph:
+            start, before = perf_counter(), budget.remaining
+            document, complete = _project(request, evidence, hosts, budget, diagnostics)
+            stage("room_polygonization", start, before, len(hosts), len(document["levels"][0]["rooms"]))
+        if document is None or not document["levels"][0]["rooms"]:
+            review.append("INCOMPLETE_TOPOLOGY")
+            document = None
+    hosted = {opening.id for host in hosts for opening in host.openings}
+    issues.extend(issue for issue in associations.issues
+                  if issue.code != "CANONICAL_HOST_PENDING" or not hosted.intersection(issue.candidate_ids))
+    return Qualification(evidence, walls, openings, associations, structure, tuple(hosts), document,
+                         tuple(review), tuple(issues), diagnostics.result(), complete, suggested, stages)
+
+
+def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
+             budget: Budget, diagnostics: Diagnostics) -> tuple[dict, bool]:
+    transform = evidence.transform
+    level_id = geometry_id("level_", request["context"]["sourceId"])
+    wall_ids = [geometry_id("wall_", level_id, evidence.source.sha256, h.axis.a, h.axis.b) for h in hosts]
+    bounds = evidence.region.bounds_wcs
+    lower, upper = transform.to_mm(bounds["min"]), transform.to_mm(bounds["max"])
+    labels = [
+        Label(row.source["text"], row.anchor_mm, row.source["ref"])
+        for row in evidence.records
+        if row.source["kind"] == "text" and _model_annotation(row) and row.anchor_mm is not None
+        and all(lo <= p <= hi for lo, p, hi in zip(lower, row.anchor_mm, upper))
+    ]
+    rooms, _, complete = extract_rooms([host.as_run() for host in hosts], wall_ids, level_id, labels,
+                                       budget, diagnostics, retain_valid_faces=True)
+    factor = transform.mm_per_drawing_unit
+    ox, oy = transform.origin_wcs
+
+    def registered(p: XY) -> dict:
+        # V1 camera registration expects absolute WCS millimetres.
+        return point((p[0] + ox * factor, p[1] + oy * factor))
+
+    nodes = {p: geometry_id("node_", level_id, p) for p in sorted({p for h in hosts for p in (h.axis.a, h.axis.b)})}
+    level = {"id": level_id, "name": "Ground Floor", "index": 0, "elevationMm": 0, "ceilingHeightMm": None,
+             "nodes": [{"id": key, **registered(p)} for p, key in nodes.items()],
+             "walls": [], "openings": [], "rooms": rooms, "structural": []}
+    for host, key in zip(hosts, wall_ids):
+        level["walls"].append({
+            "id": key, "startNodeId": nodes[host.axis.a], "endNodeId": nodes[host.axis.b], "thicknessMm": host.width,
+            "loadBearing": None, "source": {"kind": "dxf", "ref": "+".join(map(ref_key, host.support.source_refs))},
+        })
+        for opening in host.openings:
+            lo, hi = opening.interval
+            window = opening.kind == "window"
+            level["openings"].append({
+                "id": opening.id, "kind": opening.kind, "wallId": key, "offsetMm": lo, "widthMm": hi - lo,
+                "heightMm": 1200 if window else 2100, "sillHeightMm": 900 if window else 0,
+            })
+            diagnostics.add("MISSING_DIMENSION", opening.support.source_refs)
+    for room in rooms:
+        room["polygon"] = [registered((p["x"], p["y"])) for p in room["polygon"]]
+        if "holes" in room:
+            room["holes"] = [[registered((p["x"], p["y"])) for p in ring] for ring in room["holes"]]
+    return {"schemaVersion": 1, "units": "mm", "levels": [level]}, complete

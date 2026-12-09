@@ -47,7 +47,7 @@ export interface CadRuntime {
 }
 
 export type CadTiming = (
-  stage: "inspect" | "extract",
+  stage: "subprocess_spawn" | "inspect" | "extract",
   elapsedMs: number,
 ) => void;
 
@@ -72,9 +72,11 @@ function execute(
   directory: string,
   args: string[],
   signal: AbortSignal,
+  timing?: CadTiming,
 ) {
   signal.throwIfAborted();
   return new Promise<number>((resolve, reject) => {
+    const started = performance.now();
     const child = spawn(
       LIMITER,
       [
@@ -103,6 +105,9 @@ function execute(
           LANG: "C.UTF-8",
         },
       },
+    );
+    child.once("spawn", () =>
+      timing?.("subprocess_spawn", Math.round(performance.now() - started)),
     );
     let failure: SourceProcessingError | undefined;
     let escalation: NodeJS.Timeout | undefined;
@@ -207,6 +212,7 @@ async function invoke(
   request: CadEngineRequest,
   signal: AbortSignal,
   editableDraft = false,
+  timing?: CadTiming,
 ) {
   const body = JSON.stringify(cadEngineRequestSchema.parse(request));
   if (Buffer.byteLength(body) > CAD_ENGINE_REQUEST_MAX_BYTES)
@@ -217,20 +223,27 @@ async function invoke(
   const requestPath = join(directory, request.operation + ".request.json");
   const outputPath = join(directory, request.operation + ".result.json");
   await writeFile(requestPath, body, { mode: 0o600, flag: "wx" });
-  const code = await execute(
-    runtime,
-    directory,
-    [
-      request.operation,
-      inputPath,
-      "--request",
-      requestPath,
-      "--output",
-      outputPath,
-      ...(editableDraft ? ["--editable-draft"] : []),
-    ],
-    signal,
-  );
+  const started = performance.now();
+  let code: number;
+  try {
+    code = await execute(
+      runtime,
+      directory,
+      [
+        request.operation,
+        inputPath,
+        "--request",
+        requestPath,
+        "--output",
+        outputPath,
+        ...(editableDraft ? ["--editable-draft"] : []),
+      ],
+      signal,
+      timing,
+    );
+  } finally {
+    timing?.(request.operation, Math.round(performance.now() - started));
+  }
   signal.throwIfAborted();
   const stat = await lstat(outputPath).catch(() => null);
   if (
@@ -242,9 +255,16 @@ async function invoke(
       "JOB_FAILED",
       "The CAD engine did not return a bounded result.",
     );
-  const response = cadEngineResponseSchema.safeParse(
-    JSON.parse(await readFile(outputPath, "utf8")),
-  );
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(await readFile(outputPath, "utf8"));
+  } catch {
+    throw new SourceProcessingError(
+      "JOB_FAILED",
+      "The CAD engine returned unreadable output.",
+    );
+  }
+  const response = cadEngineResponseSchema.safeParse(decoded);
   if (
     !response.success ||
     response.data.operation !== request.operation ||
@@ -395,7 +415,6 @@ export async function processCad(
           ...(overrides ? { overrides } : {}),
         },
       }) as const;
-    const startInspection = performance.now();
     if (!overrides) {
       const inspection = await invoke(
         runtime,
@@ -403,12 +422,12 @@ export async function processCad(
         path,
         { schemaVersion: 1, operation: "inspect", context },
         signal,
+        false,
+        timing,
       );
-      timing?.("inspect", Math.round(performance.now() - startInspection));
       if (inspection.status === "review_required") return review(inspection);
     }
     await progress(45);
-    const startExtraction = performance.now();
     const result = await invoke(
       runtime,
       dirname(path),
@@ -421,8 +440,9 @@ export async function processCad(
       },
       signal,
       editableDraft,
+      timing,
     );
-    timing?.("extract", Math.round(performance.now() - startExtraction));
+    signal.throwIfAborted();
     if (result.status === "review_required") return review(result);
     if (
       result.operation !== "extract" ||
@@ -438,6 +458,11 @@ export async function processCad(
       throw new SourceProcessingError(
         parsed.error.code,
         "Extracted geometry failed the floorplan contract.",
+      );
+    if (!parsed.data.levels[0]?.walls.length)
+      throw new SourceProcessingError(
+        "JOB_FAILED",
+        "CAD extraction returned no editable walls.",
       );
     return {
       kind: "cad-process",
