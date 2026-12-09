@@ -11,6 +11,7 @@ import {
   validationStageSchema,
 } from "@scan-design/shared";
 import type {
+  CadStoredEvidence,
   FloorplanVersion,
   Job,
   Project,
@@ -38,6 +39,7 @@ interface Collections {
   floorplan_versions: FloorplanVersion;
   jobs: JobRecord;
   validation_reports: VersionValidation;
+  cad_extraction_evidence: CadStoredEvidence;
 }
 type Collection = keyof Collections;
 
@@ -56,6 +58,7 @@ type Lookup = IndexFields & {
 };
 interface Row extends IndexFields {
   _id: string;
+  sourceId?: string;
   revision?: number;
 }
 interface ListOptions {
@@ -132,6 +135,14 @@ function writeRow(collection: Collection, value: Collections[Collection]) {
     }
     case "validation_reports":
       return value as VersionValidation;
+    case "cad_extraction_evidence": {
+      const evidence = value as CadStoredEvidence;
+      return {
+        ...evidence,
+        projectId: evidence.ref.projectId,
+        sourceId: evidence.ref.sourceId,
+      };
+    }
   }
 }
 
@@ -214,6 +225,12 @@ function readRow<K extends Collection>(
       value = fields as VersionValidation;
       break;
     }
+    case "cad_extraction_evidence": {
+      delete fields.projectId;
+      delete fields.sourceId;
+      value = fields as CadStoredEvidence;
+      break;
+    }
   }
   return value as Collections[K];
 }
@@ -282,6 +299,7 @@ export async function createMongoDatabase(
       changeNote: String,
       document: { type: mixed, required: true },
       cad: mixed,
+      cadV3: mixed,
     },
     jobs: {
       projectId: requiredString,
@@ -314,6 +332,15 @@ export async function createMongoDatabase(
       },
       report: { type: mixed, required: true },
     },
+    cad_extraction_evidence: {
+      projectId: requiredString,
+      sourceId: requiredString,
+      ref: { type: mixed, required: true },
+      artifact: { type: mixed, required: true },
+      engineVersion: requiredString,
+      diagnostics: { type: mixed, required: true },
+      trace: { type: mixed, required: true },
+    },
   };
   const indexes = {
     projects: [[{ createdAt: -1, _id: -1 }, false]],
@@ -327,6 +354,7 @@ export async function createMongoDatabase(
       [{ projectId: 1 }, false],
     ],
     validation_reports: [[{ projectId: 1, version: 1, stage: 1 }, true]],
+    cad_extraction_evidence: [],
   } as const;
 
   const models = Object.fromEntries(
@@ -379,20 +407,23 @@ export async function createMongoDatabase(
         await models.sources.deleteOne(scope).session(clientSession).exec();
       },
       async put(collection, id, fields, value) {
+        const replacement = {
+          ...writeRow(collection, value),
+          ...fields,
+          _id: id,
+        };
+        if (collection === "cad_extraction_evidence") {
+          await models[collection].create([replacement], {
+            session: clientSession ?? undefined,
+          });
+          return;
+        }
         await models[collection]
-          .replaceOne(
-            { _id: id },
-            {
-              ...writeRow(collection, value),
-              ...fields,
-              _id: id,
-            },
-            {
-              upsert: true,
-              session: clientSession ?? undefined,
-              ignoreUndefined: true,
-            },
-          )
+          .replaceOne({ _id: id }, replacement, {
+            upsert: true,
+            session: clientSession ?? undefined,
+            ignoreUndefined: true,
+          })
           .exec();
       },
     };

@@ -1,4 +1,7 @@
-import { versionValidationSchema } from "@scan-design/shared";
+import {
+  hasCadDraftDependencies,
+  versionValidationSchema,
+} from "@scan-design/shared";
 import type {
   FloorplanVersion,
   Project,
@@ -37,6 +40,8 @@ export function canTransition(
     report.floorplanVersionId === current.id &&
     report.version === current.version &&
     versionValidationSchema.safeParse(report).success;
+  const cadDependencies =
+    current?.cadV3 && hasCadDraftDependencies(current.cadV3.draft);
 
   switch (transition.event) {
     case "upload_verified":
@@ -61,6 +66,7 @@ export function canTransition(
     case "generate_model":
       return project.status === "layout_review" &&
         reportMatches &&
+        !cadDependencies &&
         (!current?.cad || current.cad.dimensionsConfirmed) &&
         report.stage === "review" &&
         report.report.passed &&
@@ -70,6 +76,7 @@ export function canTransition(
     case "final_failed":
       return project.status === "model_review" &&
         reportMatches &&
+        !cadDependencies &&
         (!current?.cad || current.cad.dimensionsConfirmed) &&
         report.stage === "final" &&
         !report.report.passed
@@ -89,12 +96,15 @@ export function canTransition(
       return ["model_review", "validation_failed", "ready_for_design"].includes(
         project.status,
       )
-        ? "model_review"
+        ? saved.cadV3
+          ? "layout_review"
+          : "model_review"
         : null;
     }
     case "design_ready":
       return project.status === "model_review" &&
         reportMatches &&
+        !cadDependencies &&
         report.stage === "final" &&
         report.report.passed &&
         current.document.levels.every(

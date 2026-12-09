@@ -1,5 +1,11 @@
 import type { ErrorBody } from "./errors.js";
 import type { CadArtifactIdentity, CadRegistration } from "./cad-engine.js";
+import type { CadEditableDraft } from "./cad-v3-draft.js";
+import type {
+  CadStoredEvidence,
+  CadV3ExtractReview,
+  CadV3ExtractSuccess,
+} from "./cad-v3-publication.js";
 import type { FloorplanDocument } from "./floorplan.js";
 import type {
   Job,
@@ -86,6 +92,21 @@ export interface CalibrateFloorplanInput
   rasterKey: string;
 }
 
+export interface SaveCadDraftInput extends SourceScope {
+  baseVersion: number;
+  draft: CadEditableDraft;
+  changeNote?: string;
+}
+
+export interface CadPublicationRepository {
+  saveCadDraft(
+    input: SaveCadDraftInput,
+  ): Promise<Publication<FloorplanVersion>>;
+  getCadExtractionTrace(
+    scope: SourceScope & { floorplanVersionId: string },
+  ): Promise<CadStoredEvidence | null>;
+}
+
 export interface FloorplanRepository extends ProjectRepository {
   saveFloorplan(
     input: SaveFloorplanInput,
@@ -103,6 +124,10 @@ export type WorkerResult =
         JobResultFor<"cad-process">["outcome"],
         { status: "review_required" }
       >;
+    }
+  | {
+      kind: "cad-process";
+      publication: CadV3ExtractSuccess | CadV3ExtractReview;
     }
   | {
       kind: "cad-process";

@@ -4,6 +4,7 @@ import {
   cadInspectionSchema,
   cadReviewCodeSchema,
 } from "./cad-engine.js";
+import { cadV3ReviewEvidenceSchema } from "./cad-v3-publication.js";
 import { errorBodySchema } from "./errors.js";
 import {
   floorplanDocumentSchema,
@@ -143,6 +144,12 @@ export const jobResultSchema = z.discriminatedUnion("kind", [
         inspection: cadInspectionSchema,
         reasons: z.array(cadReviewCodeSchema).min(1).max(8),
         overrides: cadExtractionOverridesSchema.optional(),
+        v3: z
+          .strictObject({
+            engineVersion: z.string().min(1).max(128),
+            evidence: cadV3ReviewEvidenceSchema,
+          })
+          .optional(),
       }),
       z.strictObject({
         status: z.literal("extracted"),

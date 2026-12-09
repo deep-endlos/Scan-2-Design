@@ -47,7 +47,7 @@ export const cadArtifactIdentitySchema = z.discriminatedUnion("sourceKind", [
     .refine(({ sha256, conversion }) => sha256 !== conversion.originalSha256),
 ]);
 
-const context = z.strictObject({
+export const cadEngineContextSchema = z.strictObject({
   projectId: id,
   sourceId: id,
   jobId: id,
@@ -55,6 +55,7 @@ const context = z.strictObject({
   baseVersion: z.int().positive().nullable(),
   artifact: cadArtifactIdentitySchema,
 });
+const context = cadEngineContextSchema;
 
 export const cadExtractionOverridesSchema = z.strictObject({
   unit: dxfUnitsSchema.optional(),
@@ -92,7 +93,7 @@ export const cadReviewCodeSchema = z.enum([
   "AMBIGUOUS_ROOM_LABEL",
   "INCOMPLETE_TOPOLOGY",
 ]);
-const diagnostic = z.strictObject({
+export const cadEngineDiagnosticSchema = z.strictObject({
   code: z.union([
     cadReviewCodeSchema,
     z.enum([
@@ -143,7 +144,7 @@ const resultFields = {
   ...protocol,
   context,
   engineVersion: id,
-  diagnostics: z.array(diagnostic).max(128),
+  diagnostics: z.array(cadEngineDiagnosticSchema).max(128),
 };
 export const cadEngineResponseSchema = z.union([
   z.strictObject({
