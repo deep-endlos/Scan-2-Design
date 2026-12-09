@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sourceHash = (plan) =>
+  plan.cadV3?.traceRef.sourceSha256 ?? plan.cad?.registration.dxfSha256;
 const rectangle = [
   "sample_rectangle_centerline_mm.dxf",
   "4379b022a0dd9ce3a61e68d5d832f510b381a0c67ddbbd84e04192a3c47b4484",
@@ -81,7 +83,7 @@ export async function runCadFaults(origin, compose, transientOnly = false) {
     const plan = await api(`/${id}/floorplan`);
     assert.equal(plan.id, replacement.result.outcome.floorplanVersionId);
     assert.equal(plan.sourceId, replaced.sourceId);
-    assert.equal(plan.cad.registration.dxfSha256, replaced.sha256);
+    assert.equal(sourceHash(plan), replaced.sha256);
     return Math.round(performance.now() - before);
   }
 
@@ -97,8 +99,10 @@ export async function runCadFaults(origin, compose, transientOnly = false) {
           "-e",
           `import { Queue } from "bullmq";
        import { Redis } from "ioredis";
+       import { getJobQueue } from "@scan-design/shared";
        const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1 });
-       const queue = new Queue("normalize", { connection: redis, prefix: process.env.REDIS_QUEUE_PREFIX });
+       const { name, prefix } = getJobQueue("cad-process", process.env.REDIS_QUEUE_PREFIX);
+       const queue = new Queue(name, { connection: redis, prefix });
        try { if (process.argv[1] === "pause") await queue.pause(); else await queue.resume(); }
        finally { await queue.close(); redis.disconnect(); }`,
           operation,
@@ -138,7 +142,7 @@ export async function runCadFaults(origin, compose, transientOnly = false) {
     );
     const plan = await api(`/${control.id}/floorplan`);
     assert.equal(done.attempts, 2);
-    assert.equal(plan.cad.registration.dxfSha256, source.sha256);
+    assert.equal(sourceHash(plan), source.sha256);
     return {
       recoveredOnAttempt: done.attempts,
       retainedOriginalIdentity: true,
