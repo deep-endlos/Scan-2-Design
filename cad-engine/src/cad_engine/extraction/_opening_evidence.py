@@ -370,8 +370,15 @@ def _frame_candidates(
             continue
         for path in row.paths_mm[:1]:
             if path.closed and (axis := _outline_axis(path.points_mm, kind)):
-                result.append(_candidate(frame, kind, (axis,), support_for(row)))
+                center_strokes = [
+                    peer.row for i in index.nearby(axis.geometry(), 4)
+                    if (peer := strokes[i]).row.semantic.role == kind and peer.row.id not in used
+                    and len(peer.row.paths_mm) == 1 and len(peer.row.paths_mm[0].points_mm) == 2
+                    and _different_authorship(row, peer.row) and _fit_stroke(axis, peer.axis, 4)
+                ] if kind == "window" else []
+                result.append(_candidate(frame, kind, (axis,), support_for(row, *center_strokes)))
                 used.add(row.id)
+                used.update(peer.id for peer in center_strokes)
 
     for kind in ("door", "window"):
         # Only named aperture strokes can seed a frame. Anonymous short

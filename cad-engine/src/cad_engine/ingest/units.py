@@ -238,6 +238,7 @@ def resolve_units(
     extents = next((set(row.supports) for row in geometry if row.family == "extents"), set())
     layout = next((set(row.supports) for row in geometry if row.family == "repeated_layout"), set())
     thickness_diversity = next((row.count for row in strong_geometry if row.family == "wall_thickness"), 0)
+    door_width_diversity = next((row.count for row in strong_geometry if row.family == "door_width"), 0)
     unit: Unit | None = None
     confidence: Confidence
     if override:
@@ -256,7 +257,8 @@ def resolve_units(
             reason = "declared_unit" if declared else "explicit_dimension"
     elif len(strong_geometry) == 2 and not consensus:
         confidence, reason = "conflicting", "conflicting_geometry"
-    elif corroborated and extents & consensus and (layout & consensus or thickness_diversity >= 2):
+    elif corroborated and extents & consensus and (
+            layout & consensus or thickness_diversity >= 2 or door_width_diversity >= 3):
         unit, confidence, reason = next(iter(consensus)), "medium", "corroborated_geometry"
     elif corroborated:
         confidence, reason = "low", "geometry_needs_corroboration"

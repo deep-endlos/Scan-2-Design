@@ -59,14 +59,17 @@ class V3RoomTests(unittest.TestCase):
         self.assertIsNone(result.document)
         self.assertIsNotNone(result.suggested_region)
 
-    def test_open_graph_never_returns_empty_model_success(self):
+    def test_open_graph_retains_editable_walls_without_rooms(self):
         def draw(model):
             points = rectangle(0, 0, 6000, 4000)
             model.add_lwpolyline(points[:-1], dxfattribs={"layer": "WALL_CENTERLINE"})
 
         result = self.qualify(draw)
-        self.assertEqual(result.review, ("INCOMPLETE_TOPOLOGY",))
-        self.assertIsNone(result.document)
+        self.assertEqual(result.review, ())
+        self.assertFalse(result.topology_complete)
+        level, = result.document["levels"]
+        self.assertEqual(len(level["walls"]), 3)
+        self.assertEqual(level["rooms"], [])
 
     def test_invalid_room_does_not_discard_independent_valid_face(self):
         runs = []

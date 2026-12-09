@@ -191,7 +191,7 @@ def _merge_face_strokes(strokes: list[Stroke], budget: Budget) -> list[Stroke]:
     return sorted(merged, key=_span_order)
 
 
-def _fit_pair(first: Stroke, second: Stroke, i: int, j: int) -> Pair | None:
+def _fit_pair(first: Stroke, second: Stroke, i: int, j: int, *, allow_capped_short: bool = False) -> Pair | None:
     a, b = first.axis, second.axis
     if not _parallel(a, b):
         return None
@@ -204,7 +204,7 @@ def _fit_pair(first: Stroke, second: Stroke, i: int, j: int) -> Pair | None:
     width = abs((left + right) / 2)
     if not MIN_WALL_THICKNESS <= width <= MAX_WALL_THICKNESS or abs(left - right) > SNAP:
         return None
-    if overlap < 1.2 * width:
+    if overlap < 1.2 * width and not allow_capped_short:
         return None
     center = _axis(a.at(lo, left / 2), a.at(hi, right / 2))
     if center is None:
@@ -226,13 +226,16 @@ def _end_cap(stroke: Axis, span: Span) -> bool:
     return abs(sides[0] + half) <= SNAP and abs(sides[1] - half) <= SNAP
 
 
-def _pair_options(faces: list[Stroke], budget: Budget) -> list[Pair]:
+def _pair_options(faces: list[Stroke], open_face_rows: set[str], budget: Budget) -> list[Pair]:
     lines = [face.axis.geometry() for face in faces]
     index = SpatialIndex(lines, budget)
     options = []
     for i, face in enumerate(faces):
         for j in index.nearby(lines[i], MAX_WALL_THICKNESS + SNAP):
-            if j <= i or (pair := _fit_pair(face, faces[j], i, j)) is None:
+            if j <= i:
+                continue
+            allow_short = face.rows <= open_face_rows and faces[j].rows <= open_face_rows
+            if (pair := _fit_pair(face, faces[j], i, j, allow_capped_short=allow_short)) is None:
                 continue
             center = pair.span.axis
             width = pair.span.widths[0].mm
@@ -250,7 +253,10 @@ def _pair_options(faces: list[Stroke], budget: Budget) -> list[Pair]:
                     station = center.along(other.a)
                     caps.add(station >= center.length / 2)
             else:
-                options.append(replace(pair, score=pair.score + 0.15 * len(caps)))
+                # Very short paired fragments are common at both sides of a
+                # door jamb. A transverse cap must corroborate the thickness.
+                if center.length >= 1.2 * width or caps:
+                    options.append(replace(pair, score=pair.score + 0.15 * len(caps)))
     return sorted(options, key=lambda pair: (-pair.score, *_span_order(pair.span), pair.first, pair.second))
 
 
@@ -757,7 +763,8 @@ def reconstruct(evidence: NormalizedEvidence, budget: Budget) -> WallEvidence:
             faces.extend(strokes)
 
     faces = _merge_face_strokes(faces, budget)
-    pairs, usage = _choose_pairs(_pair_options(faces, budget), budget)
+    open_face_rows = {row.id for row in evidence.records if row.paths_mm and not row.paths_mm[0].closed}
+    pairs, usage = _choose_pairs(_pair_options(faces, open_face_rows, budget), budget)
     spans.extend(pairs)
     promotions = []
     if frame.region.status == "selected" and "EVIDENCE_SEARCH_LIMIT" not in evidence.review_reasons:

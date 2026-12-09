@@ -17,6 +17,7 @@ from cad_engine.extraction.wall_opening_contract import UnknownElevation
 from cad_engine.extraction.model import Budget
 from cad_engine.ingest import read_dxf
 from test_ingest_fixtures import request_for
+from v3_source_audit import write_source_audit
 
 ORIGINALS = (
     ("rectangle", "sample_rectangle_centerline_mm.dxf", "AC1024", "4379b022a0dd9ce3a61e68d5d832f510b381a0c67ddbbd84e04192a3c47b4484"),
@@ -98,7 +99,7 @@ def control(fixture_id, value):
     return metrics
 
 
-def run(trial, previews):
+def run(trial, previews, audit=None):
     fixture_id, path, revision, digest, size, choices = trial
     request = request_for(path, revision, "extract")
     artifact = request["context"]["artifact"]
@@ -118,11 +119,19 @@ def run(trial, previews):
     outcome = {
         "fixture": fixture_id, "unit": evidence.unit.unit, "unitEvidence": evidence.unit.reason,
         "region": "user" if "regionWcs" in choices else evidence.region.status,
+        "regionWcs": evidence.region.bounds_wcs,
+        "suggestedRegionWcs": result.suggested_region,
         "choices": list(choices), "candidateWalls": len(result.walls.walls),
         "canonicalWalls": len(result.hosts), "hosted": Counter(kinds[key] for key in hosted),
         "unresolved": Counter(kind for key, kind in kinds.items() if key not in hosted),
         "structure": Counter(s.kind for s in result.structure.candidates),
         "rooms": len(level["rooms"]) if level else 0, "completeTopology": result.topology_complete,
+        "editableGeometry": level is not None,
+        "sourceVerticalDependencies": {
+            "openings": len(hosted),
+            "structure": sum(isinstance(s.elevation, UnknownElevation) for s in result.structure.candidates),
+        },
+        "unexplainedGaps": sum(i.code == "UNEXPLAINED_GAP" for i in result.issues),
         "blocking": result.review, "findings": Counter(i.code for i in result.issues),
         "readMs": read_ms, "extractMs": extract_ms, "engineTotalMs": total_ms, "stages": result.stages,
     }
@@ -130,6 +139,8 @@ def run(trial, previews):
         outcome["control"] = control(fixture_id, result)
     if previews and level:
         (previews / f"{fixture_id}.json").write_text(json.dumps(result.document), encoding="utf-8")
+    if audit:
+        write_source_audit(audit, fixture_id, drawing, result)
     return outcome
 
 
@@ -137,12 +148,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, default=Path("datasets/cad"))
     parser.add_argument("--previews", type=Path)
+    parser.add_argument("--audit", type=Path, help="Local private output directory for source evidence and overlays")
+    parser.add_argument("--trial", action="append", help="Run only the named trial. Repeat for multiple trials.")
     args = parser.parse_args()
     manifest = args.fixtures / "development-export/DEVELOPMENT_EXPORT_MANIFEST.csv"
     print(json.dumps({"manifestSha256": sha256(manifest.read_bytes()).hexdigest()}), flush=True)
-    for trial in fixture_specs(args.fixtures):
+    for output in (args.previews, args.audit):
+        if output:
+            output.mkdir(parents=True, exist_ok=True)
+    trials = list(fixture_specs(args.fixtures))
+    if args.trial and (unknown := set(args.trial) - {trial[0] for trial in trials}):
+        parser.error(f"Unknown trials: {', '.join(sorted(unknown))}")
+    for trial in trials:
+        if args.trial and trial[0] not in args.trial:
+            continue
         try:
-            row = run(trial, args.previews)
+            row = run(trial, args.previews, args.audit)
         except EngineError as error:
             row = {"fixture": trial[0], "error": error.code}
         print(json.dumps(row), flush=True)

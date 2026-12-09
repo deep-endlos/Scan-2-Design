@@ -303,7 +303,7 @@ class LocalNormalizationFixtures(unittest.TestCase):
             ("sample_rectangle_centerline_mm.dxf", "AC1024", "mm", "4379b022a0dd9ce3a61e68d5d832f510b381a0c67ddbbd84e04192a3c47b4484"),
             ("sample_house_mm.dxf", "AC1024", "mm", "593dcd633a85fab38684d77cb5be550410a42c213bbbd615637a433d2c5acf7b"),
             ("704.dxf", "AC1014", "in", "ef38a03094f1560c9a5243dcd686c4298779c9168bdf278f886635a2c43ee759"),
-            ("Apartment-413201.dxf", "AC1014", None, "26a237878b7376ac0d0d9c6693b69a3410f7589ccbc61945dcc3cc8f3a8f1414"),
+            ("Apartment-413201.dxf", "AC1014", "m", "26a237878b7376ac0d0d9c6693b69a3410f7589ccbc61945dcc3cc8f3a8f1414"),
         )
         for name, revision, unit, digest in fixtures:
             with self.subTest(fixture=name):
@@ -319,6 +319,11 @@ class LocalNormalizationFixtures(unittest.TestCase):
                                  tuple(partition[key] for key in ("accepted", "excluded", "unresolved", "rejected")))
                 if name.startswith("Apartment"):
                     self.assertEqual(result.unit.ranked[0].unit, "m")
+                    self.assertEqual(result.unit.reason, "corroborated_geometry")
+                    families = {row.family: row for row in result.unit.observations}
+                    self.assertEqual(families["door_width"].count, 3)
+                    self.assertEqual(families["wall_thickness"].supports, ("m",))
+                    self.assertNotIn("dimension", families)
                     self.assertEqual(partition, {"accepted": 330, "excluded": 1031, "unresolved": 525, "rejected": 4})
                     roles = Counter(row.semantic.role for row in result.records if row.disposition == "accepted")
                     self.assertEqual(roles, {"wall": 254, "door": 40, "stair": 34, "window": 2})

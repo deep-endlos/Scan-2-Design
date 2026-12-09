@@ -45,7 +45,18 @@ _ROLE_WORDS = {role: frozenset(words.split()) for role, words in _VOCABULARY.ite
 def named_roles(name: str) -> frozenset[Role]:
     folded = "".join(char for char in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(char))
     words = set(re.findall(r"[^\W\d_]+", folded))
-    return frozenset(role for role, keywords in _ROLE_WORDS.items() if words & keywords)
+    roles = {role for role, keywords in _ROLE_WORDS.items() if words & keywords}
+    if "glaz" in words:
+        roles.add("window")
+    return frozenset(roles)
+
+
+def wall_pattern_layer(entity: CadEntity) -> bool:
+    """Exploded hatch strokes on a layer explicitly marked as wall pattern."""
+    name = entity["effectiveLayer"]
+    words = set(re.findall(r"[^\W\d_]+", name.casefold()))
+    return (entity["entityType"] == "LINE" and "wall" in named_roles(name)
+            and bool(words & {"patt", "pattern", "hatch"}))
 
 
 def xy(point: Point) -> XY:
@@ -177,7 +188,7 @@ def collect_architecture(records: CadRecords, layer_roles: dict[str, LayerRole])
         if record["space"]["kind"] != "model" or record["kind"] != "path":
             continue
         override = roles_by_layer.get(record["effectiveLayer"].casefold())
-        if override == "ignore":
+        if override == "ignore" or (override is None and wall_pattern_layer(record)):
             continue
         roles: frozenset[Role]
         if override:

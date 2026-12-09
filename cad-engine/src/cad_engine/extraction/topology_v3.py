@@ -6,7 +6,7 @@ from itertools import pairwise
 
 from shapely import Point
 
-from .model import Axis, Budget, SpatialIndex, XY, dot, ordered_axis
+from .model import MAX_WALL_THICKNESS, SNAP, Axis, Budget, SpatialIndex, XY, dot, ordered_axis
 from .wall_opening_contract import (
     GeometryIssue, OpeningAssociations, OpeningHypotheses, OpeningKind, Support,
     WallEvidence, merge_support,
@@ -144,4 +144,32 @@ def materialize_hosts(
                 continue
             apertures = []
         combined.append(Host(host.axis, host.width, host.support, tuple(apertures)))
-    return _coalesce(combined, budget), issues
+    result = _coalesce(combined, budget)
+    degrees = defaultdict(int)
+    for host in result:
+        degrees[host.axis.a] += 1
+        degrees[host.axis.b] += 1
+    apertures = [(host, opening) for host in result for opening in host.openings]
+    aperture_lines = [
+        ordered_axis(host.axis.at(opening.interval[0]), host.axis.at(opening.interval[1])).geometry()
+        for host, opening in apertures
+    ]
+    aperture_index = SpatialIndex(aperture_lines, budget)
+    for host in result:
+        for endpoint in (host.axis.a, host.axis.b):
+            if degrees[endpoint] != 1:
+                continue
+            tip = Point(endpoint)
+            for index in aperture_index.nearby(tip, MAX_WALL_THICKNESS / 2 + SNAP):
+                other, opening = apertures[index]
+                crossing = host.axis.intersection(other.axis)
+                if other is host or crossing is None:
+                    continue
+                source_station, aperture_station = crossing
+                extension = max(-source_station, source_station - host.axis.length)
+                if (0 < extension <= other.width / 2 + SNAP
+                        and abs(host.axis.along(endpoint) - source_station) <= other.width / 2 + SNAP
+                        and opening.interval[0] + SNAP < aperture_station < opening.interval[1] - SNAP):
+                    issues.append(GeometryIssue("unresolved", "WALL_TERMINATES_AT_OPENING",
+                                                merge_support(host.support, opening.support), (opening.id,)))
+    return result, issues

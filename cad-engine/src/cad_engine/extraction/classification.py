@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import dist
 from typing import TYPE_CHECKING, Literal
 
-from shapely import LineString, Point as GeometryPoint, box, union_all
+from shapely import LineString, Point as GeometryPoint, Polygon, box, union_all
 from shapely.geometry.base import BaseGeometry
 
 from ..contracts.records import Bounds, CadRecords, EntityRef, Point, Unit
@@ -17,6 +17,7 @@ from ..contracts.wire import LayerRole, MM_PER_UNIT, Overrides
 from ..geometry import wcs_to_mm
 from ..ingest.architecture import (
     DECORATIVE_ROLES, ArchitecturalObservations, Role as EvidenceRole, named_roles, override_roles,
+    wall_pattern_layer,
 )
 from .model import Axis, BoundsTuple, Budget, Diagnostics, SNAP, SpatialIndex, XY, ordered_axis, point
 
@@ -152,6 +153,8 @@ def classify_evidence(
             confidence, reason = "high", "entity_type"
         elif override:
             role, confidence, reason = override, "confirmed", "user_role"
+        elif wall_pattern_layer(record):
+            role, confidence, reason = "decoration", "high", "wall_pattern_stroke"
         elif lexical_roles & DECORATIVE_ROLES:
             if lexical_roles - DECORATIVE_ROLES:
                 confidence, reason = "conflicting", "conflicting_roles"
@@ -313,6 +316,7 @@ def source_bounds(bounds: BoundsTuple, factor: float) -> Bounds | None:
 def select_region(
     features: list[Feature], boundary_features: list[Feature], aperture_axes: list[Axis],
     annotation_anchors: list[XY], dimension_anchors: list[XY], budget: Budget, diagnostics: Diagnostics,
+    *, include_connected_boundaries: bool = False,
 ) -> tuple[set[str], BoundsTuple | None, bool]:
     walls = [feature for feature in features if feature.role == "wall"]
     if not walls:
@@ -330,12 +334,16 @@ def select_region(
 
     for i, geometry in enumerate(geometries):
         for j in index.nearby(geometry, 600):
-            tolerance = 600 if j < len(walls) else SNAP
+            # The frame axis sits inside the jamb thickness on many drawings.
+            # This proximity joins region evidence only, never wall geometry.
+            tolerance = (600 if j < len(walls) else
+                         150 if include_connected_boundaries and i < len(walls) else SNAP)
             if j > i and geometry.distance(geometries[j]) <= tolerance:
                 parent[root(j)] = root(i)
 
     # A drawn aperture can connect interrupted clusters before wall reconstruction.
     # Require evidence at both ends and leave final gap verification to the wall solver.
+    bridges = []
     for axis in aperture_axes:
         ends = [GeometryPoint(axis.a), GeometryPoint(axis.b)]
         sides = [
@@ -346,6 +354,10 @@ def select_region(
             first = root(sides[0][0])
             for j in (*sides[0], *sides[1]):
                 parent[root(j)] = first
+            if include_connected_boundaries:
+                near_walls = [{j for j in neighbors if j < len(walls)} for neighbors in sides]
+                if all(near_walls) and len(near_walls[0] | near_walls[1]) > 1:
+                    bridges.append((sides[0][0], axis.geometry()))
 
     groups = defaultdict(list)
     for i in range(len(walls)):
@@ -369,6 +381,38 @@ def select_region(
     ))
     main_evidence, main = ordered[0]
     other_groups = ordered[1:]
+    boundaries = defaultdict(list)
+    if include_connected_boundaries and other_groups:
+        for i in range(len(walls), len(geometries)):
+            boundaries[root(i)].append(geometries[i])
+        for i, geometry in bridges:
+            boundaries[root(i)].append(geometry)
+        enclosure_cache = {}
+
+        def encloses(candidate: list[int], inner: list[int]) -> bool:
+            key = root(candidate[0])
+            connected = boundaries[key]
+            if not connected:
+                return False
+            if key not in enclosure_cache:
+                shell = [*(geometries[i] for i in candidate), *connected]
+                budget.spend(len(shell))
+                # A drawn glazing perimeter can surround a detached service
+                # core. Require a void in a thin corridor around that boundary.
+                outline = union_all([line.buffer(150, quad_segs=1) for line in shell])
+                solids = [outline] if outline.geom_type == "Polygon" else list(getattr(outline, "geoms", ()))
+                enclosure_cache[key] = [Polygon(ring).buffer(150) for solid in solids
+                                        if solid.geom_type == "Polygon" for ring in solid.interiors]
+            holes = enclosure_cache[key]
+            budget.spend(len(inner) * len(holes))
+            return any(all(hole.covers(geometries[i]) for i in inner) for hole in holes)
+
+        for score, group in other_groups:
+            if score[2] >= plausible and encloses(group, main):
+                main_evidence, main = score, group
+                other_groups = [(s, g) for s, g in ordered if g is not main]
+                break
+        other_groups = [(s, g) for s, g in other_groups if not encloses(main, g)]
     if other_groups:
         from ..geometry.planar import polygonize_lines
 
@@ -401,5 +445,9 @@ def select_region(
     elif other_groups:
         excluded = [walls[i].ref for _, group in other_groups for i in group]
         diagnostics.add("IGNORED_DECORATION", excluded, stage="classification", severity="info", count=len(excluded))
-    x0, y0, x1, y1 = zip(*(geometries[i].bounds for i in main))
+    extent = main
+    if include_connected_boundaries:
+        roots = {root(i) for i in main}
+        extent = [*main, *(i for i in range(len(walls), len(geometries)) if root(i) in roots)]
+    x0, y0, x1, y1 = zip(*(geometries[i].bounds for i in extent))
     return {walls[i].record_id for i in main}, (min(x0), min(y0), max(x1), max(y1)), bool(competing)

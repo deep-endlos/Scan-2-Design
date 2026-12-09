@@ -69,24 +69,30 @@ def _region(
 ) -> tuple[Bounds | None, bool]:
     if evidence.region.bounds_wcs is not None or evidence.transform is None:
         return evidence.region.bounds_wcs, False
-    walls, labels, dimensions = [], [], []
+    walls, connectors, labels, dimensions = [], [], [], []
     for row in evidence.records:
         budget.spend()
         record = row.source
-        if row.disposition == "accepted" and row.semantic.role == "wall" and row.paths_mm and row.arc_center_mm is None:
+        role = row.semantic.role
+        if (row.disposition == "accepted" and role in ("wall", "window", "column", "structure")
+                and row.paths_mm and row.arc_center_mm is None):
             path, *holes = row.paths_mm
             budget.spend(len(path.points_mm))
-            walls.append(Feature(
-                row.id, "wall", record["ref"], record["entityType"], path.points_mm, path.closed,
-                tuple(hole.points_mm for hole in holes),
-            ))
+            if role == "wall" or role == "window" or (
+                    path.closed and max(max(coords) - min(coords) for coords in zip(*path.points_mm)) <= 1600):
+                target = walls if role == "wall" else connectors
+                target.append(Feature(
+                    row.id, role, record["ref"], record["entityType"], path.points_mm, path.closed,
+                    tuple(hole.points_mm for hole in holes),
+                ))
         if row.anchor_mm is not None and _model_annotation(row) and not record["ref"]["insertPath"]:
             if record["kind"] == "text" and semantic_label(record["text"]):
                 labels.append(row.anchor_mm)
             if record["kind"] == "dimension":
                 dimensions.append(row.anchor_mm)
     axes = [axis for opening in openings.candidates for axis in opening.axes]
-    _, bounds, competing = select_region(walls, walls, axes, labels, dimensions, budget, diagnostics)
+    _, bounds, competing = select_region(walls, [*walls, *connectors], axes, labels, dimensions, budget, diagnostics,
+                                         include_connected_boundaries=True)
     if not bounds or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
         return None, False
     x0, y0, x1, y1 = bounds
@@ -180,6 +186,7 @@ def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget |
     stage("opening_association", start, before, len(openings.candidates),
           sum(a.state in ("attached", "gap_supported") for a in associations.attachments), len(associations.issues))
 
+    bridged = {row.gap_id: row.hypothesis_id for row in associations.attachments if row.gap_id is not None}
     issues = [*walls.issues, *openings.issues, *structure.issues]
     hosts: list[Host] = []
     document = None
@@ -197,14 +204,16 @@ def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget |
         issues.extend(host_issues)
         complete_graph = bool(hosts) and _graph_valid(hosts, budget)
         stage("validation", start, before, len(hosts), len(hosts) if complete_graph else 0)
-        if complete_graph:
+        if hosts:
             start, before = perf_counter(), budget.remaining
-            document, complete = _project(request, evidence, hosts, budget, diagnostics)
+            document, complete = _project(request, evidence, hosts, budget, diagnostics,
+                                          polygonize=complete_graph)
             stage("room_polygonization", start, before, len(hosts), len(document["levels"][0]["rooms"]))
-        if document is None or not document["levels"][0]["rooms"]:
+        else:
             review.append("INCOMPLETE_TOPOLOGY")
-            document = None
     hosted = {opening.id for host in hosts for opening in host.openings}
+    issues = [issue for issue in issues if issue.code != "UNEXPLAINED_WALL_GAP" or not any(
+        bridged.get(candidate) in hosted for candidate in issue.candidate_ids)]
     issues.extend(issue for issue in associations.issues
                   if issue.code != "CANONICAL_HOST_PENDING" or not hosted.intersection(issue.candidate_ids))
     return Qualification(evidence, walls, openings, associations, structure, tuple(hosts), document,
@@ -212,7 +221,7 @@ def qualify_drawing(drawing: IngestedDrawing, request: Request, budget: Budget |
 
 
 def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
-             budget: Budget, diagnostics: Diagnostics) -> tuple[dict, bool]:
+             budget: Budget, diagnostics: Diagnostics, *, polygonize: bool) -> tuple[dict, bool]:
     transform = evidence.transform
     level_id = geometry_id("level_", request["context"]["sourceId"])
     wall_ids = [geometry_id("wall_", level_id, evidence.source.sha256, h.axis.a, h.axis.b) for h in hosts]
@@ -224,8 +233,12 @@ def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
         if row.source["kind"] == "text" and _model_annotation(row) and row.anchor_mm is not None
         and all(lo <= p <= hi for lo, p, hi in zip(lower, row.anchor_mm, upper))
     ]
-    rooms, _, complete = extract_rooms([host.as_run() for host in hosts], wall_ids, level_id, labels,
-                                       budget, diagnostics, retain_valid_faces=True)
+    if polygonize:
+        rooms, _, complete = extract_rooms([host.as_run() for host in hosts], wall_ids, level_id, labels,
+                                           budget, diagnostics, retain_valid_faces=True)
+    else:
+        diagnostics.add("INCOMPLETE_TOPOLOGY", stage="topology")
+        rooms, complete = [], False
     factor = transform.mm_per_drawing_unit
     ox, oy = transform.origin_wcs
 
