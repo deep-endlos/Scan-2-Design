@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import atan2, degrees, dist
+from typing import TYPE_CHECKING, Literal
 
 from shapely import Point as GeometryPoint, Polygon
 
@@ -10,6 +11,53 @@ from ..contracts.records import EntityRef
 from .classification import Feature
 from .model import Budget, Diagnostics, SNAP, SpatialIndex, XY, geometry_id, point, ref_key, refs_union, rounded
 from .walls import Run
+
+if TYPE_CHECKING:
+    from ..ingest.normalization import NormalizedEvidence
+    from .model import Axis
+    from .wall_opening_contract import Decision, Frame, GeometryIssue, Support, VerticalEvidence
+
+StructuralKind = Literal["column", "beam"]
+
+
+@dataclass(frozen=True, slots=True)
+class StructuralCandidate:
+    id: str
+    kind: StructuralKind
+    outline_mm: tuple[XY, ...]
+    holes_mm: tuple[tuple[XY, ...], ...]
+    support: "Support"
+    elevation: "VerticalEvidence"
+
+
+@dataclass(frozen=True, slots=True)
+class StructuralEvidence:
+    frame: "Frame"
+    decision: "Decision"
+    candidates: tuple[StructuralCandidate, ...]
+    issues: tuple["GeometryIssue", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BeamOverlap:
+    beam_id: str
+    clearance_mm: float | None
+
+
+def extract_structural_evidence(evidence: "NormalizedEvidence", budget: Budget) -> "StructuralEvidence":
+    """Extract V3 structural footprints independently of walls and openings."""
+    from ._structural_evidence import structural_evidence
+
+    return structural_evidence(evidence, budget)
+
+
+def opening_beam_overlap(
+    aperture: "Axis", opening_elevation: "VerticalEvidence", beam: "StructuralCandidate", budget: Budget,
+) -> "BeamOverlap | None":
+    """Describe XY overlap and the independently verified vertical clearance."""
+    from ._structural_evidence import beam_overlap
+
+    return beam_overlap(aperture, opening_elevation, beam, budget)
 
 SUGGESTED_CEILING_MM = 2700
 

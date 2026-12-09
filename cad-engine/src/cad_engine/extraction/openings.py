@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import dist
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from shapely import MultiPoint, Point as GeometryPoint
 
@@ -14,6 +14,31 @@ from .model import (
     MAX_WALL_THICKNESS, XY, cross, dot, geometry_id, ordered_axis, refs_union,
 )
 from .walls import Run, collinear, midpoint
+
+if TYPE_CHECKING:
+    from ..ingest.normalization import NormalizedEvidence
+    from .wall_opening_contract import OpeningAssociations, OpeningHypotheses, WallEvidence
+
+
+def detect_openings(evidence: "NormalizedEvidence", budget: Budget) -> "OpeningHypotheses":
+    """Implement the V3 OpeningDetector protocol."""
+    from ._opening_evidence import detect_openings as detect
+
+    return detect(evidence, budget)
+
+
+@dataclass(frozen=True, slots=True)
+class AssociateOpenings:
+    """Bind the verified normalization frame for the V3 OpeningAssociator."""
+
+    evidence: "NormalizedEvidence"
+
+    def __call__(
+        self, walls: "WallEvidence", openings: "OpeningHypotheses", budget: Budget,
+    ) -> "OpeningAssociations":
+        from ._opening_association import associate
+
+        return associate(self.evidence, walls, openings, budget)
 
 ApertureKind = Literal["door", "window", "opening"]
 MIN_APERTURE = 350.0
