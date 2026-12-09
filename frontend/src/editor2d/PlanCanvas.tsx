@@ -9,7 +9,12 @@ import {
 } from "react";
 import { Group, Layer, Line, Stage } from "./canvasPrimitives";
 import type { KonvaEventObject } from "konva/lib/Node";
-import type { CadPlanCamera, Level, Point } from "@scan-design/shared";
+import type {
+  CadEditableDraft,
+  CadPlanCamera,
+  Level,
+  Point,
+} from "@scan-design/shared";
 import {
   Grid,
   IssueMarker,
@@ -32,6 +37,7 @@ import "./editor.css";
 
 export interface PlanCanvasProps {
   level: Level;
+  cadLevel?: CadEditableDraft["level"] | undefined;
   underlayUrl?: string | undefined;
   height?: number | undefined;
   selection?: PlanSelection | null;
@@ -89,6 +95,7 @@ export function PlanCanvas(props: PlanCanvasProps) {
 
 function LevelCanvas({
   level,
+  cadLevel,
   underlayUrl,
   selection = null,
   height = 520,
@@ -111,7 +118,10 @@ function LevelCanvas({
   );
   const suppressClick = useRef(false);
   const { image, failed } = useRasterImage(underlayUrl);
-  const bounds = useMemo(() => levelBounds(level, image), [level, image]);
+  const bounds = useMemo(
+    () => levelBounds(level, image, cadLevel),
+    [level, image, cadLevel],
+  );
   const viewport = { width, height };
   const fitted = fitPlan(viewport, bounds);
   const view = cadCamera
@@ -138,20 +148,17 @@ function LevelCanvas({
   const fit = () => setView(fitted);
   const zoom = (factor: number) =>
     setView(zoomAt(view, { x: width / 2, y: height / 2 }, factor));
-  const displayedLevel = useMemo(
-    () =>
-      alignWallEndpoints(
-        drag
-          ? {
-              ...level,
-              nodes: level.nodes.map((node) =>
-                node.id === drag.id ? { ...node, ...drag.point } : node,
-              ),
-            }
-          : level,
-      ),
-    [level, drag],
-  );
+  const displayedLevel = useMemo(() => {
+    const preview = drag
+      ? {
+          ...level,
+          nodes: level.nodes.map((node) =>
+            node.id === drag.id ? { ...node, ...drag.point } : node,
+          ),
+        }
+      : level;
+    return cadLevel ? preview : alignWallEndpoints(preview);
+  }, [level, cadLevel, drag]);
 
   const pick = useCallback(
     (item: PlanSelection) => {
@@ -327,6 +334,7 @@ function LevelCanvas({
               >
                 <PlanDrawing
                   level={displayedLevel}
+                  cadLevel={cadLevel}
                   scale={view.scale}
                   selection={selection}
                   canDrag={mode === "select" && Boolean(onMoveNode)}

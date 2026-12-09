@@ -1,7 +1,5 @@
-import {
-  hasCadDraftDependencies,
-  versionValidationSchema,
-} from "@scan-design/shared";
+import { versionValidationSchema } from "@scan-design/shared";
+import { cadSceneDependencies } from "@scan-design/shared/scene";
 import type {
   FloorplanVersion,
   Project,
@@ -40,8 +38,12 @@ export function canTransition(
     report.floorplanVersionId === current.id &&
     report.version === current.version &&
     versionValidationSchema.safeParse(report).success;
+  const cadLevel = current?.cadV3?.draft.level;
   const cadDependencies =
-    current?.cadV3 && hasCadDraftDependencies(current.cadV3.draft);
+    current?.cadV3 &&
+    Object.values(cadSceneDependencies(current.cadV3.draft)).some(
+      (ids) => ids.length > 0,
+    );
 
   switch (transition.event) {
     case "upload_verified":
@@ -70,6 +72,7 @@ export function canTransition(
         (!current?.cad || current.cad.dimensionsConfirmed) &&
         report.stage === "review" &&
         report.report.passed &&
+        (!cadLevel || cadLevel.rooms.length > 0) &&
         current.document.levels.every((level) => level.ceilingHeightMm !== null)
         ? "model_review"
         : null;
@@ -107,6 +110,11 @@ export function canTransition(
         !cadDependencies &&
         report.stage === "final" &&
         report.report.passed &&
+        (!cadLevel ||
+          (cadLevel.rooms.length > 0 &&
+            cadLevel.structural.every(
+              (item) => item.status !== "suggested",
+            ))) &&
         current.document.levels.every(
           (level) =>
             level.ceilingHeightMm !== null &&

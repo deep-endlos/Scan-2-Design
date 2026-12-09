@@ -47,10 +47,12 @@ try {
       options.map((option) => [option.label, JSON.parse(option.value)[1]]),
     );
   const doors = [];
+  const windows = [];
   assert.equal(entries.length, 12);
   for (const [label, id] of entries) {
     await picker.selectOption({ label });
     assert.deepEqual(JSON.parse(await picker.inputValue()), ["opening", id]);
+    if (label.startsWith("Window ")) windows.push(label);
     if (!label.startsWith("Door ")) continue;
     const opening = level.openings.find((candidate) => candidate.id === id);
     const wall = walls.get(opening.wallId);
@@ -66,12 +68,22 @@ try {
   }
   assert.equal(doors.length, 5);
   assert.deepEqual(
-    doors.find(({ label }) => label === "Door 4")?.midpoint,
-    [1450, 4000],
+    doors.map(({ label }) => label),
+    Array.from({ length: 5 }, (_, i) => `Door ${i + 1}`),
   );
-  assert.ok(doors.every(({ label }) => label !== "Door 5"));
+  assert.deepEqual(
+    windows,
+    Array.from({ length: 7 }, (_, i) => `Window ${i + 1}`),
+  );
+  const audited = doors.find(
+    ({ midpoint }) => midpoint[0] === 1450 && midpoint[1] === 4000,
+  );
+  assert.ok(
+    audited,
+    "The aperture at the independently audited source anchor must be selectable.",
+  );
   if (screenshot) {
-    await picker.selectOption({ label: "Door 4" });
+    await picker.selectOption({ label: audited.label });
     await page.screenshot({ path: screenshot });
   }
   console.log(JSON.stringify({ openingOptions: entries.length, doors }));

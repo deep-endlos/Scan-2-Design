@@ -7,6 +7,8 @@ import {
 } from "react";
 import {
   DEFAULT_SNAP_TOLERANCE_MM,
+  cadEditableDraftSchema,
+  type CadEditableDraft,
   type FloorplanDocument,
   type Opening,
   type Point,
@@ -15,7 +17,9 @@ import {
 import {
   applyEditorCommand,
   closestNode,
+  endpoints,
   newOpening,
+  openingPlacement,
   selectionExists,
   wallEndpoint,
   type EditorCommand,
@@ -30,6 +34,7 @@ import {
   SelectionInspector,
   StructuralAlerts,
 } from "./Inspector";
+import { CadDraftFields, unknownCadElevation } from "./CadDraftFields";
 import { dimensionLabel, distance, positive } from "./coordinates";
 import { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas";
 import "./editor.css";
@@ -50,6 +55,8 @@ export interface PlanEditorProps {
   cadCamera?: PlanCanvasProps["cadCamera"];
   onCadCameraChange?: PlanCanvasProps["onCadCameraChange"];
   cadDimensions?: boolean;
+  cadDraft?: CadEditableDraft | undefined;
+  onCadChange?: ((draft: CadEditableDraft) => void) | undefined;
 }
 
 const historyLimit = 100;
@@ -81,6 +88,8 @@ function LevelEditor({
   cadCamera,
   onCadCameraChange,
   cadDimensions,
+  cadDraft,
+  onCadChange,
 }: PlanEditorProps & { levelId: string }) {
   const level = document.levels.find(({ id }) => id === levelId)!;
   const [mode, setMode] = useState<EditorMode>("select");
@@ -117,7 +126,14 @@ function LevelEditor({
   const selected =
     controlledSelection === undefined ? localSelection : controlledSelection;
   const selection =
-    selected && selectionExists(level, selected) ? selected : null;
+    selected &&
+    (selectionExists(level, selected) ||
+      (selected.type === "opening" &&
+        cadDraft?.level.openings.some(({ id }) => id === selected.id)) ||
+      (selected.type === "structural" &&
+        cadDraft?.level.structural.some(({ id }) => id === selected.id)))
+      ? selected
+      : null;
   const activeOpening =
     selection?.type === "opening"
       ? level.openings.find(({ id }) => id === selection.id)
@@ -139,11 +155,57 @@ function LevelEditor({
   );
 
   const emit = useCallback(
-    (next: FloorplanDocument) => {
+    (next: FloorplanDocument): boolean => {
+      if (cadDraft && onCadChange) {
+        const planar = next.levels[0]!;
+        const walls = new Map(planar.walls.map((wall) => [wall.id, wall]));
+        const nodes = new Map(planar.nodes.map((node) => [node.id, node]));
+        const previousNodes = new Map(
+          cadDraft.level.nodes.map((node) => [node.id, node]),
+        );
+        const moved = (id: string) => {
+          const a = nodes.get(id);
+          const b = previousNodes.get(id);
+          return a?.x !== b?.x || a?.y !== b?.y;
+        };
+        const openings = cadDraft.level.openings.flatMap((opening) => {
+          const wall = walls.get(opening.wallId);
+          if (!wall) return [];
+          return [
+            moved(wall.startNodeId) || moved(wall.endNodeId)
+              ? { ...opening, vertical: unknownCadElevation }
+              : opening,
+          ];
+        });
+        const draft = {
+          ...cadDraft,
+          level: {
+            ...cadDraft.level,
+            nodes: planar.nodes,
+            walls: planar.walls,
+            ceilingHeightMm: planar.ceilingHeightMm,
+            rooms: planar.rooms.map((room) => ({
+              ...room,
+              holes: room.holes ?? [],
+            })),
+            openings,
+          },
+        };
+        const parsed = cadEditableDraftSchema.safeParse(draft);
+        if (!parsed.success) {
+          setError(
+            "Keep at least one wall and make sure openings still fit their hosts.",
+          );
+          return false;
+        }
+        onCadChange(parsed.data);
+      } else {
+        onChange(next);
+      }
       expectedDocument.current = next;
-      onChange(next);
+      return true;
     },
-    [onChange],
+    [cadDraft, onCadChange, onChange],
   );
 
   const dispatch = useCallback(
@@ -152,11 +214,11 @@ function LevelEditor({
       setError(result.error);
       if (result.error) return false;
       if (result.document !== document) {
+        if (!emit(result.document)) return false;
         setHistory(({ undo }) => ({
           undo: [...undo.slice(1 - historyLimit), document],
           redo: [],
         }));
-        emit(result.document);
       }
       return true;
     },
@@ -215,6 +277,19 @@ function LevelEditor({
     selection?.type === "node" ||
     selection?.type === "wall";
   function remove() {
+    if (cadDraft && onCadChange && selection?.type === "opening") {
+      onCadChange({
+        ...cadDraft,
+        level: {
+          ...cadDraft.level,
+          openings: cadDraft.level.openings.filter(
+            ({ id }) => id !== selection.id,
+          ),
+        },
+      });
+      select(null);
+      return;
+    }
     if (canDelete && selection && dispatch({ type: "delete", selection }))
       select(null);
   }
@@ -249,12 +324,37 @@ function LevelEditor({
 
   function addOpening(wallId: string) {
     const wall = level.walls.find(({ id }) => id === wallId);
-    const opening =
-      wall && newOpening(level, wall, `open_${crypto.randomUUID()}`);
-    if (!opening) {
+    if (!wall) return;
+    const id = `open_${crypto.randomUUID()}`;
+    const noSpace = () =>
       setError("There is no space left for an opening on that wall.");
+    if (cadDraft && onCadChange) {
+      const line = endpoints(level, wall);
+      const placement =
+        line && openingPlacement(line.length, wall.id, cadDraft.level.openings);
+      if (!placement) return noSpace();
+      setError(undefined);
+      onCadChange({
+        ...cadDraft,
+        level: {
+          ...cadDraft.level,
+          openings: [
+            ...cadDraft.level.openings,
+            {
+              id,
+              kind: "door",
+              wallId,
+              ...placement,
+              vertical: unknownCadElevation,
+            },
+          ],
+        },
+      });
+      select({ type: "opening", id });
       return;
     }
+    const opening = newOpening(level, wall, id);
+    if (!opening) return noSpace();
     setError(undefined);
     setOpeningDraft(opening);
     setPreview(opening);
@@ -404,6 +504,7 @@ function LevelEditor({
       <div className="sd2d-editor-layout">
         <PlanCanvas
           level={displayLevel}
+          cadLevel={cadDraft?.level}
           mode={mode}
           height={height}
           underlayUrl={underlayUrl}
@@ -425,13 +526,18 @@ function LevelEditor({
         <aside className="sd2d-inspector" aria-label="Plan properties">
           <EntityPicker
             level={level}
+            cadLevel={cadDraft?.level}
             selection={selection}
             onSelect={(item) => {
               changeMode("select");
               select(item);
             }}
           />
-          {!(openingDraft || activeOpening) && (
+          {!(
+            openingDraft ||
+            activeOpening ||
+            (cadDraft && selection?.type === "opening")
+          ) && (
             <SelectionInspector
               level={level}
               selection={selection}
@@ -453,7 +559,7 @@ function LevelEditor({
               }}
             />
           )}
-          {!openingDraft && activeOpening && (
+          {!cadDraft && !openingDraft && activeOpening && (
             <OpeningFields
               key={JSON.stringify(activeOpening)}
               opening={activeOpening}
@@ -469,18 +575,26 @@ function LevelEditor({
               dispatch({ type: "ceiling-height", heightMm })
             }
           />
-          <StructuralAlerts
-            items={level.structural}
-            showElevations={cadDimensions ?? false}
-            selectedId={
-              selection?.type === "structural" ? selection.id : undefined
-            }
-            onSelect={(item) => {
-              changeMode("select");
-              select(item);
-            }}
-            dispatch={dispatch}
-          />
+          {cadDraft && onCadChange ? (
+            <CadDraftFields
+              level={cadDraft.level}
+              selection={selection}
+              onChange={(level) => onCadChange({ ...cadDraft, level })}
+            />
+          ) : (
+            <StructuralAlerts
+              items={level.structural}
+              showElevations={cadDimensions ?? false}
+              selectedId={
+                selection?.type === "structural" ? selection.id : undefined
+              }
+              onSelect={(item) => {
+                changeMode("select");
+                select(item);
+              }}
+              dispatch={dispatch}
+            />
+          )}
         </aside>
       </div>
     </section>

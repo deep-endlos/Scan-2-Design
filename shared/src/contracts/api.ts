@@ -4,6 +4,8 @@ import {
   cadExtractionOverridesSchema,
 } from "./cad-engine.js";
 import { floorplanDocumentSchema, idSchema, pointSchema } from "./floorplan.js";
+import { cadEditableDraftSchema } from "./cad-v3-draft.js";
+import { cadStoredEvidenceSchema } from "./cad-v3-publication.js";
 import { jobSchema } from "./jobs.js";
 import {
   floorplanVersionMetadataSchema,
@@ -96,6 +98,9 @@ export const createFloorplanVersionRequestSchema = z.strictObject({
 export const listFloorplanVersionsResponseSchema = z.strictObject({
   items: z.array(floorplanVersionMetadataSchema),
 });
+const saveCadDraftRequestSchema = createFloorplanVersionRequestSchema
+  .pick({ baseVersion: true, changeNote: true })
+  .extend({ draft: cadEditableDraftSchema });
 export const validateFloorplanRequestSchema = z.strictObject({
   baseVersion: versionNumberSchema,
   stage: validationStageSchema,
@@ -216,6 +221,17 @@ export const apiRoutes = {
     path: "/projects/:id/floorplan/versions",
     body: createFloorplanVersionRequestSchema,
     responses: { 201: floorplanVersionSchema },
+  },
+  saveCadDraft: {
+    method: "POST",
+    path: "/projects/:id/sources/:sourceId/cad-draft/versions",
+    body: saveCadDraftRequestSchema,
+    responses: { 201: floorplanVersionSchema },
+  },
+  getCadExtractionTrace: {
+    method: "GET",
+    path: "/projects/:id/sources/:sourceId/cad-draft/versions/:floorplanVersionId/trace",
+    responses: { 200: cadStoredEvidenceSchema },
   },
   validateFloorplan: {
     method: "POST",

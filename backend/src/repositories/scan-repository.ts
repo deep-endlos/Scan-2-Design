@@ -54,6 +54,7 @@ import {
   prepareCadDraftEdit,
   validateCadPublication,
 } from "./cad-publication.js";
+import { completeCadValidation } from "./cad-validation.js";
 
 type NewSourceJob =
   | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
@@ -1109,7 +1110,7 @@ export class ScanRepository
         const updated = { ...project };
         let output: JobResult;
         if (result.kind === "validate") {
-          const { validation } = result;
+          let { validation } = result;
           if (
             payload.kind !== "validate" ||
             !version ||
@@ -1121,7 +1122,8 @@ export class ScanRepository
               "Validation does not match the claimed version and stage.",
             );
           assertCad3DDependencies(version);
-          output = jobResultSchema.parse(result);
+          validation = completeCadValidation(version, validation);
+          output = jobResultSchema.parse({ ...result, validation });
           await db.put(
             "validation_reports",
             reportId(version.id, validation.stage),

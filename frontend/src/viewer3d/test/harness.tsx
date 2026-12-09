@@ -1,16 +1,18 @@
 import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
 import type { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Ray } from "@babylonjs/core/Culling/ray.js";
 import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type {
+  CadEditableDraft,
   FloorplanDocument,
   ScenePick,
   SceneSelection,
 } from "@scan-design/shared/contracts";
 import { floorplanFixtures } from "@scan-design/shared/fixtures";
-import { buildSceneModel } from "@scan-design/shared/scene";
+import { buildCadSceneModel, buildSceneModel } from "@scan-design/shared/scene";
 import { applySceneModel, Viewer3D } from "../index.js";
 
 const container = document.getElementById("root")!;
@@ -150,8 +152,11 @@ const active = () => EngineStore.Instances.at(-1)!.scenes[0]!;
 const camera = () => active().activeCamera as ArcRotateCamera;
 let model = buildSceneModel(singleWall);
 
-function mount(name: Name, selection?: SceneSelection) {
-  model = buildSceneModel(fixture(name));
+function mount(name: Name | "cad-polygon", selection?: SceneSelection) {
+  model =
+    name === "cad-polygon"
+      ? buildCadSceneModel(polygonDraft)
+      : buildSceneModel(fixture(name));
   flushSync(() =>
     root.render(
       <StrictMode>
@@ -167,6 +172,52 @@ function mount(name: Name, selection?: SceneSelection) {
     ),
   );
 }
+
+const polygonDraft: CadEditableDraft = {
+  schemaVersion: 1,
+  units: "mm",
+  frame: "absolute_wcs_mm",
+  level: {
+    ...singleWall.levels[0]!,
+    index: 0,
+    elevationMm: 0,
+    openings: [],
+    rooms: [],
+    structural: [
+      {
+        id: "beam_polygon",
+        kind: "beam",
+        detectedBy: "heuristic",
+        status: "confirmed",
+        vertical: {
+          status: "user_confirmed",
+          confirmationId: "test_confirmation",
+          datum: "level_floor",
+          bottomMm: 2000,
+          topMm: 2300,
+          sourceRefs: [],
+        },
+        geometry: {
+          shape: "polygon",
+          outline: [
+            { x: 500, y: 1000 },
+            { x: 3500, y: 1000 },
+            { x: 4000, y: 3000 },
+            { x: 500, y: 3000 },
+          ],
+          holes: [
+            [
+              { x: 1500, y: 1500 },
+              { x: 2000, y: 1500 },
+              { x: 2000, y: 2000 },
+              { x: 1500, y: 2000 },
+            ],
+          ],
+        },
+      },
+    ],
+  },
+};
 
 export const viewerTest = {
   mount,
@@ -184,6 +235,16 @@ export const viewerTest = {
       value: undefined,
     }),
   report: () => reports.at(-1),
+  pickCadFootprint(x: number, z: number) {
+    const ray = new Ray(new Vector3(x, 5, z), Vector3.Down());
+    const hit = active().pickWithRay(
+      ray,
+      (mesh) => mesh.metadata?.id === "beam_polygon",
+    );
+    return hit?.hit
+      ? { metadata: hit.pickedMesh?.metadata, y: hit.pickedPoint?.y }
+      : null;
+  },
   pickCount: () => reports.length,
   lookAtBothSides(fromNorth: boolean, glass = false) {
     const view = camera();

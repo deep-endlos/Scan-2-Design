@@ -9,6 +9,7 @@ import {
   type ValidationStage,
   type CadArtifactAccess,
   type CadPlanCamera,
+  projectCadDraft,
   toCadPlanCamera,
   toCadSourceCamera,
 } from "@scan-design/shared";
@@ -17,10 +18,12 @@ import {
   suggestStructural,
   validateFloorplan,
 } from "@scan-design/shared/geometry";
+import { cadSceneDependencies } from "@scan-design/shared/scene";
 import { errorMessage, request } from "../api/client";
 import { PlanEditor, type PlanSelection } from "../editor2d";
 import type { CadSourceView } from "../cad-source";
 import { CadDrawingPanel } from "../flow/CadDrawingPanel";
+import { CadDraftReview } from "../flow/CadDraftReview";
 import { SourceReview } from "../flow/SourceReview";
 import { UploadStep } from "../flow/UploadStep";
 import { ValidationReport } from "../flow/ValidationReport";
@@ -183,14 +186,18 @@ function ProjectFlow({
   const editorSection = useRef<HTMLElement>(null);
   const save = useAutosave(id, version, refresh, !!pending);
   const cad = save.base?.cad;
+  const publishedCad = save.base?.cadV3;
+  const cadDraft =
+    save.draft && "frame" in save.draft ? save.draft : publishedCad?.draft;
   const isCad =
     !!sourceId &&
-    (job?.kind === "cad-process" || cad?.registration.sourceId === sourceId);
+    (job?.kind === "cad-process" ||
+      (publishedCad ?? cad)?.registration.sourceId === sourceId);
   const cadResult =
     job?.status === "done" && job.result.kind === "cad-process"
       ? job.result.outcome
       : undefined;
-  const registration = cad?.registration;
+  const registration = (publishedCad ?? cad)?.registration;
   const matchingDrawing =
     drawing &&
     registration?.sourceId === sourceId &&
@@ -214,9 +221,8 @@ function ProjectFlow({
       ? version
       : undefined;
   const review = saved?.validation?.review;
-  const persistedCadDraft = save.base?.cad?.importedForRepair
-    ? save.base.document
-    : undefined;
+  const persistedCadDraft =
+    publishedCad || cad?.importedForRepair ? save.base?.document : undefined;
   const draftJunctions = useMemo(
     () =>
       persistedCadDraft && !review
@@ -251,7 +257,16 @@ function ProjectFlow({
         ? view
         : defaultStep;
   const busy = !!pending || isProcessing;
-  const editorDocument = save.draft ?? save.base?.document;
+  const cadDocument = useMemo(
+    () => cadDraft && projectCadDraft(cadDraft),
+    [cadDraft],
+  );
+  const editorDocument =
+    cadDocument ??
+    (save.draft && "levels" in save.draft ? save.draft : save.base?.document);
+  const cadBlocked =
+    cadDraft &&
+    Object.values(cadSceneDependencies(cadDraft)).some((ids) => ids.length > 0);
   const underlay = editorDocument?.levels[0]?.underlay;
   const underlayUrl =
     underlay && source?.raster?.rasterKey === underlay.assetKey
@@ -642,37 +657,38 @@ function ProjectFlow({
               aria-labelledby="layout-heading"
             >
               <h2 id="layout-heading">Review the 2D layout</h2>
-              {cad?.importedForRepair && !review?.report.passed && (
-                <div className="notice">
-                  <p role="status">
-                    This CAD draft may have missing or disconnected walls and
-                    openings. Compare it with the source drawing, repair the
-                    layout, and pass validation to generate 3D.
-                  </p>
-                  {draftJunctions.length > 0 && (
-                    <details>
-                      <summary>Wall junctions to inspect</summary>
-                      <ul className="issue-list">
-                        {draftJunctions.slice(0, 12).map((issue, index) => (
-                          <li key={`${issue.code}:${index}`}>
-                            <button
-                              type="button"
-                              className="text-button"
-                              onClick={() => showIssue(issue)}
-                            >
-                              {issue.message}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                      {draftJunctions.length > 12 && (
-                        <p>Run layout validation to see the full report.</p>
-                      )}
-                    </details>
-                  )}
-                </div>
-              )}
-              {cad && (
+              {(publishedCad || cad?.importedForRepair) &&
+                !review?.report.passed && (
+                  <div className="notice">
+                    <p role="status">
+                      This CAD draft may have missing or disconnected walls and
+                      openings. Compare it with the source drawing, repair the
+                      layout, and pass validation to generate 3D.
+                    </p>
+                    {draftJunctions.length > 0 && (
+                      <details>
+                        <summary>Wall junctions to inspect</summary>
+                        <ul className="issue-list">
+                          {draftJunctions.slice(0, 12).map((issue, index) => (
+                            <li key={`${issue.code}:${index}`}>
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() => showIssue(issue)}
+                              >
+                                {issue.message}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        {draftJunctions.length > 12 && (
+                          <p>Run layout validation to see the full report.</p>
+                        )}
+                      </details>
+                    )}
+                  </div>
+                )}
+              {registration && (
                 <label className="cad-link">
                   <input
                     type="checkbox"
@@ -725,10 +741,13 @@ function ProjectFlow({
                   key={`${id}:${save.base?.sourceId}`}
                   document={editorDocument}
                   onChange={save.edit}
-                  {...(save.acknowledgedDraft
+                  {...(save.acknowledgedDraft &&
+                  "levels" in save.acknowledgedDraft
                     ? { acknowledgedDraft: save.acknowledgedDraft }
                     : {})}
-                  geometry={cad ? cadGeometry : geometry}
+                  geometry={isCad ? cadGeometry : geometry}
+                  cadDraft={cadDraft}
+                  onCadChange={save.edit}
                   {...(cad ? { cadDimensions: true } : {})}
                   cadCamera={
                     matchingDrawing && cameraLink && modelSpace
@@ -751,6 +770,16 @@ function ProjectFlow({
                   selection={selection}
                   onSelect={select}
                   {...(issuePoint ? { issuePoint } : {})}
+                />
+              )}
+              {cadDraft && publishedCad && (
+                <CadDraftReview
+                  key={publishedCad.traceRef.floorplanVersionId}
+                  projectId={id}
+                  sourceId={publishedCad.traceRef.sourceId}
+                  originVersionId={publishedCad.traceRef.floorplanVersionId}
+                  draft={cadDraft}
+                  onSelect={select}
                 />
               )}
             </section>
@@ -777,7 +806,7 @@ function ProjectFlow({
             <button
               type="button"
               className="primary"
-              disabled={busy}
+              disabled={busy || cadBlocked}
               onClick={() => validate("review")}
             >
               Run layout validation
@@ -916,6 +945,7 @@ function ProjectFlow({
           <Suspense fallback={<p role="status">Loading the 3D viewer…</p>}>
             <ModelPreview
               document={saved.document}
+              cadDraft={saved.cadV3?.draft}
               selection={selection}
               onSelect={select}
             />

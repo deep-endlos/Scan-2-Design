@@ -155,33 +155,42 @@ export function openingError(
   }
 }
 
-export function newOpening(
-  level: Level,
-  wall: Wall,
-  id: string,
-): Opening | undefined {
-  const line = endpoints(alignWallEndpoints(level), wall);
-  if (!line?.length) return;
+export function openingPlacement(
+  length: number,
+  wallId: string,
+  openings: readonly Pick<Opening, "wallId" | "offsetMm" | "widthMm">[],
+) {
   let start = 0;
   let best = { offset: 0, width: 0 };
-  const occupied = level.openings
-    .filter(({ wallId }) => wallId === wall.id)
+  const occupied = openings
+    .filter((opening) => opening.wallId === wallId)
     .sort((a, b) => a.offsetMm - b.offsetMm);
   for (const opening of occupied) {
     if (opening.offsetMm - start > best.width)
       best = { offset: start, width: opening.offsetMm - start };
     start = Math.max(start, opening.offsetMm + opening.widthMm);
   }
-  if (line.length - start > best.width)
-    best = { offset: start, width: line.length - start };
+  if (length - start > best.width)
+    best = { offset: start, width: length - start };
   if (!positive(best.width)) return;
   const widthMm = Math.min(900, best.width);
+  return { offsetMm: best.offset + (best.width - widthMm) / 2, widthMm };
+}
+
+export function newOpening(
+  level: Level,
+  wall: Wall,
+  id: string,
+): Opening | undefined {
+  const line = endpoints(alignWallEndpoints(level), wall);
+  const placement =
+    line && openingPlacement(line.length, wall.id, level.openings);
+  if (!placement) return;
   return {
     id,
     wallId: wall.id,
     kind: "door",
-    offsetMm: best.offset + (best.width - widthMm) / 2,
-    widthMm,
+    ...placement,
     heightMm: Math.min(
       2100,
       wall.heightMm ?? level.ceilingHeightMm ?? DEFAULT_CEILING_HEIGHT_MM,

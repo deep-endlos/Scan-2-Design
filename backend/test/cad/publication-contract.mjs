@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { after, before, test } from "node:test";
 import {
   cadDraftDependencies,
+  API_BASE_PATH,
   cadEngineResponseSchema,
   cadPublicationEngineResponseSchema,
   floorplanVersionSchema,
@@ -12,6 +14,11 @@ import {
 import { createConnection } from "mongoose";
 import { createMongoDatabase } from "../../dist/repositories/database.js";
 import { ScanRepository } from "../../dist/repositories/scan-repository.js";
+import {
+  buildCadSceneModel,
+  cadSceneDependencies,
+} from "@scan-design/shared/scene";
+import { createApp } from "../../dist/api/app.js";
 
 const artifact = {
   sourceKind: "dxf",
@@ -92,6 +99,49 @@ const draft = {
   },
 };
 const bounds = { min: { x: 9000, y: 9000 }, max: { x: 15000, y: 11000 } };
+
+test("native CAD scene preserves a polygon with a hole and explicit vertical evidence", () => {
+  const sceneDraft = structuredClone(draft);
+  sceneDraft.level.ceilingHeightMm = 2700;
+  const [structure] = sceneDraft.level.structural;
+  structure.geometry.holes.push([
+    { x: 10600, y: 9960 },
+    { x: 11000, y: 9960 },
+    { x: 11000, y: 10040 },
+    { x: 10600, y: 10040 },
+  ]);
+  assert.throws(
+    () => buildCadSceneModel(sceneDraft),
+    /elevation and footprint/,
+  );
+  sceneDraft.level.openings[0].vertical = measured;
+  structure.vertical = { ...measured, bottomMm: 2380, topMm: 2570 };
+  assert.deepEqual(
+    cadSceneDependencies(sceneDraft).structuralProjectionIds,
+    [],
+  );
+  const beam = buildCadSceneModel(sceneDraft).meshes.filter(
+    ({ metadata }) => metadata.id === structure.id,
+  );
+  assert.equal(beam.length, 10);
+  assert.equal(
+    beam.find(({ meshId }) => meshId.endsWith(":top")).holes.length,
+    1,
+  );
+  assert.equal(
+    Math.min(...beam.flatMap(({ outer }) => outer.map(({ y }) => y))),
+    2380,
+  );
+  assert.equal(
+    Math.max(...beam.flatMap(({ outer }) => outer.map(({ y }) => y))),
+    2570,
+  );
+  assert.equal(structure.confidence, undefined);
+  structure.geometry.holes[0][0].x = 9900;
+  assert.deepEqual(cadSceneDependencies(sceneDraft).structuralProjectionIds, [
+    structure.id,
+  ]);
+});
 const inspection = {
   modelBoundsWcs: bounds,
   layers: [],
@@ -404,6 +454,66 @@ async function read(scope) {
 }
 
 mongoTest(
+  "CAD HTTP edits and trace reads are fenced by project, source and version",
+  async () => {
+    const attempt = await seed();
+    const scope = attempt.payload;
+    await repository.publishJob(attempt, makeResult(attempt));
+    const version = await read(scope);
+    const app = createApp({
+      repository,
+      storage: {},
+      events: {},
+      log: () => {},
+      origins: [],
+      deriveFloorplan: (document) => document,
+    });
+    const listener = app.listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    try {
+      const server = `http://127.0.0.1:${listener.address().port}${API_BASE_PATH}`;
+      const route = (sourceId) =>
+        `${server}/projects/${scope.projectId}/sources/${sourceId}/cad-draft/versions`;
+      const endpoint = route(scope.sourceId);
+      const lookup = (id) => `${endpoint}/${id}/trace`;
+      const trace = await fetch(lookup(version.id));
+      assert.equal(trace.status, 200);
+      assert.equal(trace.headers.get("cache-control"), "private, no-store");
+      const origin = await trace.json();
+      assert.equal((await fetch(lookup(randomUUID()))).status, 404);
+      assert.equal(
+        (await fetch(`${route(randomUUID())}/${version.id}/trace`)).status,
+        404,
+      );
+      const edit = (draft) =>
+        fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ baseVersion: 1, draft }),
+        });
+      assert.equal((await edit({})).status, 422);
+      const current = structuredClone(version.cadV3.draft);
+      current.level.ceilingHeightMm = 2600;
+      const saved = await edit(current);
+      assert.equal(saved.status, 201);
+      const next = floorplanVersionSchema.parse(await saved.json());
+      assert.equal(next.cadV3.draft.level.ceilingHeightMm, 2600);
+      assert.equal(next.cadV3.draft.level.openings[0].id, "open_a");
+      assert.equal(
+        next.cadV3.draft.level.openings[0].vertical.status,
+        "unknown",
+      );
+      assert.deepEqual(await (await fetch(lookup(next.id))).json(), origin);
+      assert.equal((await edit(current)).status, 409);
+    } finally {
+      await new Promise((resolve, reject) =>
+        listener.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  },
+);
+
+mongoTest(
   "roundtrip, scoped trace lookup, idempotent publication and immutable draft edits",
   async () => {
     const attempt = await seed();
@@ -522,11 +632,22 @@ mongoTest(
     const attempt = await seed({ unit: "mm" });
     const scope = attempt.payload;
     const { publication } = makeResult(attempt);
-    const { registration, draft, trace, ...base } = publication;
+    const {
+      context,
+      diagnostics,
+      engineVersion,
+      operation,
+      schemaVersion,
+      trace,
+    } = publication;
     const reviewed = await repository.publishJob(attempt, {
       kind: "cad-process",
       publication: {
-        ...base,
+        context,
+        diagnostics,
+        engineVersion,
+        operation,
+        schemaVersion,
         status: "review_required",
         inspection,
         reasons: ["AMBIGUOUS_REGION"],

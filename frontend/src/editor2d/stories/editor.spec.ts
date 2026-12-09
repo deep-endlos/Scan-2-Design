@@ -139,6 +139,33 @@ test("keeps multiple doors visible and independently pickable beneath a continuo
   await expect(canvas.locator("canvas")).toHaveCount(2);
 });
 
+test("edits a zero-room CAD draft with unknown vertical evidence and canonical feature identities", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft");
+  const picker = page.getByLabel("Plan element");
+  await picker.selectOption({ label: "Door 2" });
+  await expect(picker).toHaveValue(
+    JSON.stringify(["opening", "open_overlap_second"]),
+  );
+  await expect(
+    page.getByText("Vertical dimensions are unknown."),
+  ).toBeVisible();
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("");
+  await page.getByLabel("Bottom (mm)").fill("0");
+  await page.getByLabel("Top (mm)").fill("2100");
+  await page.getByRole("button", { name: "Apply dimensions" }).click();
+  await expect(page.getByTestId("cad-draft")).toContainText(
+    '"status":"user_confirmed"',
+  );
+  await picker.selectOption({ label: "Window 1" });
+  await expect(picker).toHaveValue(JSON.stringify(["opening", "open_window"]));
+  await expect(page.getByLabel("Top (mm)")).toHaveValue("");
+  await picker.selectOption({ label: "Beam 1" });
+  await expect(page.getByText("Source confidence unavailable.")).toBeVisible();
+  await expect(page.getByTestId("cad-draft")).toContainText('"rooms":[]');
+});
+
 test("picks image calibration points and traces a numeric-length wall in millimetres", async ({
   page,
 }) => {

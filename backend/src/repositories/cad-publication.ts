@@ -2,13 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { mongo } from "mongoose";
 import {
   CAD_ENGINE_RESPONSE_MAX_BYTES,
-  cadDraftDependencies,
   cadEditableDraftSchema,
   cadStoredEvidenceSchema,
   cadV3ExtractReviewSchema,
   cadV3ExtractSuccessSchema,
   projectCadDraft,
 } from "@scan-design/shared";
+import { cadSceneDependencies } from "@scan-design/shared/scene";
 import type {
   CadEditableDraft,
   CadPublishedDraft,
@@ -199,7 +199,7 @@ export function prepareCadDraftEdit(
 
 export function assertCad3DDependencies(version: FloorplanVersion) {
   if (!version.cadV3) return;
-  const dependencies = cadDraftDependencies(version.cadV3.draft);
+  const dependencies = cadSceneDependencies(version.cadV3.draft);
   if (Object.values(dependencies).some((ids) => ids.length))
     throw new ApiError(
       409,

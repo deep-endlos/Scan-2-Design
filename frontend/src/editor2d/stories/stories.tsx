@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { detectRooms } from "@scan-design/shared/geometry";
 import {
   assertFloorplanIntegrity,
+  cadEditableDraftSchema,
+  projectCadDraft,
   type DxfInfo,
   type FloorplanDocument,
   type LayerPreview,
@@ -296,6 +298,84 @@ function DxfStory() {
   );
 }
 
+function CadDraftStory() {
+  const overlap = makeDoorBeamOverlap().levels[0]!;
+  const [draft, setDraft] = useState(() => {
+    const vertical = {
+      status: "unknown",
+      reason: "source_is_planar",
+      sourceRefs: [],
+    };
+    const openings = overlap.openings.map(
+      ({ id, kind, offsetMm, wallId, widthMm }) => ({
+        id,
+        kind,
+        offsetMm,
+        wallId,
+        widthMm,
+        vertical,
+      }),
+    );
+    return cadEditableDraftSchema.parse({
+      schemaVersion: 1,
+      units: "mm",
+      frame: "absolute_wcs_mm",
+      level: {
+        ...overlap,
+        index: 0,
+        elevationMm: 0,
+        ceilingHeightMm: null,
+        rooms: [],
+        walls: overlap.walls.filter(({ id }) => id === "wall_1"),
+        openings: [
+          openings[0],
+          {
+            ...openings[0],
+            id: "open_window",
+            kind: "window",
+            offsetMm: 1500,
+            widthMm: 700,
+          },
+          openings[1],
+        ],
+        structural: [
+          {
+            id: "beam_polygon",
+            kind: "beam",
+            detectedBy: "heuristic",
+            status: "suggested",
+            vertical,
+            geometry: {
+              shape: "polygon",
+              holes: [],
+              outline: [
+                { x: 75, y: -125 },
+                { x: 4000, y: -125 },
+                { x: 4400, y: 125 },
+                { x: 75, y: 125 },
+              ],
+            },
+          },
+        ],
+      },
+    });
+  });
+  return (
+    <>
+      <PlanEditor
+        document={projectCadDraft(draft)}
+        cadDraft={draft}
+        geometry={fixtureGeometry}
+        onCadChange={setDraft}
+        onChange={() => {
+          throw new Error("Expected CAD draft edit");
+        }}
+      />
+      <pre data-testid="cad-draft">{JSON.stringify(draft)}</pre>
+    </>
+  );
+}
+
 const names = [
   ...Object.keys(floorplanFixtures),
   "raster",
@@ -303,6 +383,7 @@ const names = [
   "60-walls",
   "door-beam-overlap",
   "save-acknowledgement",
+  "cad-draft",
 ];
 const story =
   new URLSearchParams(window.location.search).get("story") ?? "with-columns";
@@ -333,6 +414,8 @@ createRoot(root).render(
       <RasterStory />
     ) : story === "dxf-layers" ? (
       <DxfStory />
+    ) : story === "cad-draft" ? (
+      <CadDraftStory />
     ) : (
       <DocumentStory
         initial={

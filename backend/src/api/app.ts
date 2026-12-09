@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   API_BASE_PATH,
   apiRoutes,
+  cadEditableDraftSchema,
   idSchema,
   inferSourceKind,
   parseFloorplanDocument,
@@ -554,6 +555,47 @@ export function createApp(deps: ApiDependencies) {
       items: await repository.listVersions((await getProject(req)).id),
     }),
   );
+  register("saveCadDraft", async (req, res) => {
+    const { scope } = await getSource(req);
+    const body = parse(
+      apiRoutes.saveCadDraft.body.extend({ draft: z.unknown() }),
+      req.body,
+    );
+    const draft = cadEditableDraftSchema.safeParse(body.draft);
+    if (!draft.success)
+      throw new ApiError(
+        422,
+        "CAD_V3_INVALID_DRAFT",
+        "The CAD V3 draft failed geometry checks.",
+      );
+    const result = await repository.saveCadDraft({
+      ...scope,
+      baseVersion: body.baseVersion,
+      draft: draft.data,
+      ...(body.changeNote ? { changeNote: body.changeNote } : {}),
+    });
+    if (result.outcome === "stale")
+      throw conflict(
+        (await repository.getCurrentFloorplan({ projectId: scope.projectId }))
+          ?.version ?? null,
+      );
+    return res.status(201).json(result.value);
+  });
+  register("getCadExtractionTrace", async (req, res) => {
+    const { scope } = await getSource(req);
+    const trace = await repository.getCadExtractionTrace({
+      ...scope,
+      floorplanVersionId: parse(idSchema, req.params.floorplanVersionId),
+    });
+    if (!trace)
+      throw new ApiError(
+        404,
+        "FLOORPLAN_NOT_FOUND",
+        "CAD extraction trace not found.",
+      );
+    res.set("Cache-Control", "private, no-store");
+    return res.json(trace);
+  });
   register("createFloorplanVersion", async (req, res) => {
     const project = await getProject(req);
     const body = parse(

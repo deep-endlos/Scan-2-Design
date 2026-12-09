@@ -2,6 +2,7 @@ import {
   DEFAULT_CEILING_HEIGHT_MM,
   roomTypeSchema,
   type Level,
+  type CadEditableDraft,
   type Opening,
   type StructuralElement,
   type WallNode,
@@ -139,13 +140,16 @@ function ceilingDisplay(
 
 export function EntityPicker({
   level,
+  cadLevel,
   selection,
   onSelect,
 }: {
   level: Level;
+  cadLevel?: CadEditableDraft["level"] | undefined;
   selection: PlanSelection | null;
   onSelect: (selection: PlanSelection | null) => void;
 }) {
+  const counts = new Map<string, number>();
   const groups = [
     {
       label: "Walls",
@@ -166,10 +170,11 @@ export function EntityPicker({
     {
       label: "Openings",
       type: "opening",
-      entries: level.openings.map((item, i) => ({
-        id: item.id,
-        name: `${pretty(item.kind)} ${i + 1}`,
-      })),
+      entries: (cadLevel?.openings ?? level.openings).map(({ id, kind }) => {
+        const number = (counts.get(kind) ?? 0) + 1;
+        counts.set(kind, number);
+        return { id, name: `${pretty(kind)} ${number}` };
+      }),
     },
     {
       label: "Rooms",
@@ -182,7 +187,7 @@ export function EntityPicker({
     {
       label: "Structure",
       type: "structural",
-      entries: level.structural.map((item, i) => ({
+      entries: (cadLevel?.structural ?? level.structural).map((item, i) => ({
         id: item.id,
         name: `${pretty(item.kind)} ${i + 1}`,
       })),

@@ -1,10 +1,11 @@
 import { useMemo } from "react";
 import type {
   FloorplanDocument,
+  CadEditableDraft,
   ScenePick,
   SceneSelection,
 } from "@scan-design/shared";
-import { buildSceneModel } from "@scan-design/shared/scene";
+import { buildCadSceneModel, buildSceneModel } from "@scan-design/shared/scene";
 import type { PlanSelection } from "../editor2d";
 import { Viewer3D } from "../viewer3d";
 
@@ -43,20 +44,24 @@ function mapSelection(
 
 export default function ModelPreview({
   document,
+  cadDraft,
   selection,
   onSelect,
 }: {
   document: FloorplanDocument;
+  cadDraft?: CadEditableDraft | undefined;
   selection: PlanSelection | null;
   onSelect: (selection: PlanSelection) => void;
 }) {
   const scene = useMemo(() => {
     try {
-      return buildSceneModel(document);
+      return cadDraft
+        ? buildCadSceneModel(cadDraft)
+        : buildSceneModel(document);
     } catch {
       return null;
     }
-  }, [document]);
+  }, [cadDraft, document]);
   if (!scene)
     return (
       <p className="notice error" role="alert">
@@ -67,7 +72,18 @@ export default function ModelPreview({
   return (
     <Viewer3D
       scene={scene}
-      selection={mapSelection(document, selection)}
+      selection={
+        cadDraft && selection?.type === "structural"
+          ? (() => {
+              const item = cadDraft.level.structural.find(
+                ({ id }) => id === selection.id,
+              );
+              return item
+                ? { kind: item.kind, id: item.id, levelId: cadDraft.level.id }
+                : null;
+            })()
+          : mapSelection(document, selection)
+      }
       onPick={(pick) => onSelect(fromPick(pick))}
     />
   );

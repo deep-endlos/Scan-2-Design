@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FloorplanDocument, FloorplanVersion } from "@scan-design/shared";
+import type {
+  CadEditableDraft,
+  FloorplanDocument,
+  FloorplanVersion,
+} from "@scan-design/shared";
 import { errorMessage, request, RequestError } from "../api/client";
 
 type SavePhase = "saved" | "unsaved" | "saving" | "failed" | "conflict";
+type Editable = FloorplanDocument | CadEditableDraft;
 interface DraftState {
   phase: SavePhase;
   base?: FloorplanVersion | undefined;
-  draft?: FloorplanDocument | undefined;
-  acknowledgedDraft?: FloorplanDocument | undefined;
+  draft?: Editable | undefined;
+  acknowledgedDraft?: Editable | undefined;
   latest?: FloorplanVersion | null | undefined;
   error?: string | undefined;
 }
@@ -67,10 +72,16 @@ export function useAutosave(
       return;
     update({ ...started, phase: "saving", error: undefined });
     try {
-      const canonical = await request("createFloorplanVersion", {
-        params: { id: projectId },
-        body: { baseVersion: base.version, document: draft },
-      });
+      const canonical =
+        "frame" in draft
+          ? await request("saveCadDraft", {
+              params: { id: projectId, sourceId: base.sourceId },
+              body: { baseVersion: base.version, draft },
+            })
+          : await request("createFloorplanVersion", {
+              params: { id: projectId },
+              body: { baseVersion: base.version, document: draft },
+            });
       if (!mounted.current) return;
       const newer = current.current.draft;
       if (newer !== draft)
@@ -120,7 +131,7 @@ export function useAutosave(
   }, [paused, save, state.phase, state.draft]);
 
   const edit = useCallback(
-    (draft: FloorplanDocument) => {
+    (draft: Editable) => {
       const value = current.current;
       const phase =
         value.phase === "saving" || value.phase === "conflict"

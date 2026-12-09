@@ -1,5 +1,10 @@
 import { alignWallEndpoints } from "../geometry/wall-graph.js";
 import { structuralElevation } from "../geometry/structural.js";
+import {
+  CAD_V3_LEVEL_DATUM,
+  projectCadDraft,
+  type CadEditableDraft,
+} from "../contracts/cad-v3-draft.js";
 import type {
   Level,
   Point,
@@ -14,18 +19,25 @@ import type {
 } from "../contracts/scene.js";
 import { triangulateSurface } from "./surfaces.js";
 import { wallGeometry } from "./walls.js";
+import { cadPolygonMeshes, cadSceneDependencies } from "./cad-structure.js";
+
+export { cadSceneDependencies };
 
 function toScenePoint({ x, y }: Point, elevationMm: number): ScenePoint {
   return { x, y: elevationMm, z: y };
 }
 
 function structuralBox(
-  level: Level,
-  element: StructuralElement,
+  level: Pick<Level, "id" | "elevationMm">,
+  element: Pick<
+    StructuralElement,
+    "status" | "kind" | "id" | "geometry" | "elevation"
+  >,
+  range = structuralElevation(element),
 ): SceneBox | undefined {
   if (element.status === "dismissed") return;
   const { geometry, id, kind } = element;
-  const { bottomMm, topMm } = structuralElevation(element);
+  const { bottomMm, topMm } = range;
   const elevation = level.elevationMm + (bottomMm + topMm) / 2;
   let center: ScenePoint;
   let yawDeg: number;
@@ -96,7 +108,22 @@ function boundsOf(meshes: SceneMesh[]): SceneModel["bounds"] {
   return { min, max };
 }
 
-export const buildSceneModel: BuildSceneModel = (document, options) => {
+export const buildSceneModel: BuildSceneModel = (document, options) =>
+  buildScene(document, options);
+
+export function buildCadSceneModel(draft: CadEditableDraft): SceneModel {
+  if (Object.values(cadSceneDependencies(draft)).some((ids) => ids.length))
+    throw new Error(
+      "Resolve CAD elevation and footprint dependencies before building the scene.",
+    );
+  return buildScene(projectCadDraft(draft), undefined, draft.level);
+}
+
+function buildScene(
+  document: Parameters<BuildSceneModel>[0],
+  options: Parameters<BuildSceneModel>[1],
+  cadLevel?: CadEditableDraft["level"],
+): SceneModel {
   const selected = options?.levelIds && new Set(options.levelIds);
   const levels = document.levels.filter(
     ({ id }) => !selected || selected.has(id),
@@ -143,9 +170,40 @@ export const buildSceneModel: BuildSceneModel = (document, options) => {
       }
     }
 
-    for (const element of level.structural) {
-      const box = structuralBox(level, element);
-      if (box) meshes.push(box);
+    if (cadLevel?.id === level.id) {
+      for (const {
+        geometry,
+        vertical,
+        id,
+        kind,
+        status,
+      } of cadLevel.structural) {
+        if (
+          status === "dismissed" ||
+          vertical.status === "unknown" ||
+          vertical.datum !== CAD_V3_LEVEL_DATUM
+        )
+          continue;
+        const { bottomMm, topMm } = vertical;
+        if (geometry.shape === "polygon") {
+          meshes.push(
+            ...cadPolygonMeshes(geometry, id, kind, level.id, bottomMm, topMm),
+          );
+        } else {
+          const elevation = { bottomMm, topMm };
+          const box = structuralBox(
+            level,
+            { geometry, id, kind, status, elevation },
+            elevation,
+          );
+          if (box) meshes.push(box);
+        }
+      }
+    } else {
+      for (const element of level.structural) {
+        const box = structuralBox(level, element);
+        if (box) meshes.push(box);
+      }
     }
   }
   return {
@@ -159,4 +217,4 @@ export const buildSceneModel: BuildSceneModel = (document, options) => {
     meshes,
     bounds: boundsOf(meshes),
   };
-};
+}

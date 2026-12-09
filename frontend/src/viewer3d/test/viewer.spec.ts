@@ -160,6 +160,25 @@ test("renders translucent window glass that can be picked from either side", asy
   }
 });
 
+test("picks a CAD polygon beam at its explicit elevation and leaves its hole open", async ({
+  page,
+}) => {
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.mount("cad-polygon"));
+  await waitForReady(page);
+  const observed = await page.evaluate(() => ({
+    cap: window.viewerTest.pickCadFootprint(1, 1.25),
+    hole: window.viewerTest.pickCadFootprint(1.75, 1.75),
+  }));
+  expect(observed.cap?.metadata).toEqual({
+    kind: "beam",
+    id: "beam_polygon",
+    levelId: "level_pick",
+  });
+  expect(observed.cap?.y).toBeCloseTo(2.3);
+  expect(observed.hole).toBeNull();
+});
+
 test("disposes 20 StrictMode mounts with no retained Babylon engines or viewer listeners", async ({
   page,
 }) => {

@@ -8,6 +8,7 @@ import {
   Text,
 } from "./canvasPrimitives";
 import type {
+  CadEditableDraft,
   Level,
   Point,
   StructuralElement,
@@ -28,7 +29,12 @@ export const selectedColor = "#087e85";
 const wallColor = "#263b4a";
 const points = (ring: readonly Point[]) => ring.flatMap(({ x, y }) => [x, -y]);
 
-export function structureOutline({ geometry }: StructuralElement): Point[] {
+type CadLevel = CadEditableDraft["level"];
+
+export function structureOutline({
+  geometry,
+}: StructuralElement | CadLevel["structural"][number]): Point[] {
+  if (geometry.shape === "polygon") return geometry.outline;
   if (geometry.shape === "rect") {
     const angle = (geometry.rotationDeg * Math.PI) / 180;
     const halfW = geometry.widthMm / 2;
@@ -57,7 +63,11 @@ export function structureOutline({ geometry }: StructuralElement): Point[] {
   ];
 }
 
-export function levelBounds(level: Level, image?: HTMLImageElement) {
+export function levelBounds(
+  level: Level,
+  image?: HTMLImageElement,
+  cadLevel?: CadLevel,
+) {
   const nodes = new Map(level.nodes.map((node) => [node.id, node]));
   const extents: Point[] = [...level.nodes];
   for (const wall of level.walls) {
@@ -72,7 +82,7 @@ export function levelBounds(level: Level, image?: HTMLImageElement) {
     }
   }
   for (const room of level.rooms) extents.push(...room.polygon);
-  for (const item of level.structural) {
+  for (const item of cadLevel?.structural ?? level.structural) {
     if (item.status !== "dismissed") extents.push(...structureOutline(item));
   }
   if (image && level.underlay) {
@@ -112,6 +122,7 @@ export function RasterImage({
 
 interface PlanDrawingProps {
   level: Level;
+  cadLevel?: CadLevel | undefined;
   scale: number;
   selection: PlanSelection | null;
   onPick: (selection: PlanSelection) => void;
@@ -123,6 +134,7 @@ interface PlanDrawingProps {
 
 export const PlanDrawing = memo(function PlanDrawing({
   level,
+  cadLevel,
   scale,
   selection,
   onPick,
@@ -132,8 +144,11 @@ export const PlanDrawing = memo(function PlanDrawing({
   showNodes,
 }: PlanDrawingProps) {
   const nodes = new Map(level.nodes.map((node) => [node.id, node]));
-  const byWall = new Map<string, Level["openings"]>();
-  for (const opening of level.openings) {
+  const byWall = new Map<
+    string,
+    (Level["openings"][number] | CadLevel["openings"][number])[]
+  >();
+  for (const opening of cadLevel?.openings ?? level.openings) {
     const group = byWall.get(opening.wallId) ?? [];
     group.push(opening);
     byWall.set(opening.wallId, group);
@@ -254,7 +269,7 @@ export const PlanDrawing = memo(function PlanDrawing({
           </Group>
         );
       })}
-      {level.structural
+      {(cadLevel?.structural ?? level.structural)
         .filter(
           (item) =>
             item.status !== "dismissed" || selected("structural", item.id),
@@ -263,11 +278,26 @@ export const PlanDrawing = memo(function PlanDrawing({
           const active = selected("structural", item.id);
           const pick = () => onPick({ type: "structural", id: item.id });
           return (
-            <Line
+            <Shape
               key={item.id}
               name={`structural-${item.id}`}
-              points={points(structureOutline(item))}
-              closed
+              fillRule="evenodd"
+              sceneFunc={(context, shape) => {
+                const rings = [
+                  structureOutline(item),
+                  ...(item.geometry.shape === "polygon"
+                    ? item.geometry.holes
+                    : []),
+                ];
+                context.beginPath();
+                for (const ring of rings) {
+                  ring.forEach(({ x, y }, i) =>
+                    i === 0 ? context.moveTo(x, -y) : context.lineTo(x, -y),
+                  );
+                  context.closePath();
+                }
+                context.fillStrokeShape(shape);
+              }}
               fill={item.status === "suggested" ? "#ffd88d" : "#91a5b5"}
               stroke={active ? selectedColor : "#8b5a22"}
               strokeWidth={(active ? 3 : 1) / scale}
