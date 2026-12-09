@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import dist
+from typing import TYPE_CHECKING
 
 from shapely import Point as GeometryPoint, Polygon
 
@@ -13,6 +14,17 @@ from .model import (
     MIN_WALL_THICKNESS, PARALLEL_SINE, SNAP, SpatialIndex, THICKNESS_TOLERANCE,
     XY, cross, ordered_axis, refs_union, rounded,
 )
+
+if TYPE_CHECKING:
+    from ..ingest.normalization import NormalizedEvidence
+    from .wall_opening_contract import WallEvidence
+
+
+def reconstruct_walls(evidence: "NormalizedEvidence", budget: Budget) -> "WallEvidence":
+    """Produce the validated CAD V3 wall-to-opening handoff from normalized evidence."""
+    from .walls_v3 import reconstruct
+
+    return reconstruct(evidence, budget)
 
 
 @dataclass(frozen=True)
