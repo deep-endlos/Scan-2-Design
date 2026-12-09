@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { cadRegistrationSchema } from "./cad-engine.js";
+import { isCadDraftProjection } from "./cad-v3-draft.js";
+import { cadPublishedDraftSchema } from "./cad-v3-publication.js";
 import { floorplanDocumentSchema, idSchema } from "./floorplan.js";
 import { jobSchema } from "./jobs.js";
 import { sourceSummarySchema } from "./source.js";
@@ -64,6 +66,7 @@ export const floorplanVersionSchema = floorplanVersionMetadataSchema
         importedForRepair: z.literal(true).optional(),
       })
       .optional(),
+    cadV3: cadPublishedDraftSchema.optional(),
     validation: z
       .strictObject({
         review: versionValidationSchema.optional(),
@@ -72,6 +75,25 @@ export const floorplanVersionSchema = floorplanVersionMetadataSchema
       .optional(),
   })
   .superRefine((version, ctx) => {
+    if (version.cadV3) {
+      const { traceRef, draft } = version.cadV3;
+      if (
+        version.cad ||
+        traceRef.projectId !== version.projectId ||
+        traceRef.sourceId !== version.sourceId ||
+        (version.parentVersionId
+          ? traceRef.version >= version.version
+          : traceRef.version !== version.version ||
+            traceRef.floorplanVersionId !== version.id) ||
+        !isCadDraftProjection(draft, version.document)
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["cadV3"],
+          message:
+            "Draft, compatibility document and immutable trace must match this version.",
+        });
+    }
     if (version.cad && version.cad.registration.sourceId !== version.sourceId)
       ctx.addIssue({
         code: "custom",

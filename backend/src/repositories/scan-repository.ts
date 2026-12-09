@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  cadStoredEvidenceSchema,
   floorplanVersionSchema,
   jobResultSchema,
   parseFloorplanDocument,
+  projectCadDraft,
 } from "@scan-design/shared";
 import type {
   CalibrateFloorplanInput,
+  CadPublicationRepository,
+  CadPublishedDraft,
   CreateProjectRequest,
   ErrorBody,
   FloorplanPublication,
@@ -24,6 +28,7 @@ import type {
   ProjectStatus,
   Publication,
   SaveFloorplanInput,
+  SaveCadDraftInput,
   SourceRecord,
   SourceScope,
   TransitionProjectRequest,
@@ -43,6 +48,12 @@ import type {
   JobRecord,
   ProjectRecord,
 } from "./database.js";
+import {
+  assertCad3DDependencies,
+  buildCadEvidence,
+  prepareCadDraftEdit,
+  validateCadPublication,
+} from "./cad-publication.js";
 
 type NewSourceJob =
   | { kind: "dxf-normalize"; normalize: NormalizeSourceRequest }
@@ -156,6 +167,8 @@ async function insertVersion(
   publication: FloorplanPublication,
   parent: FloorplanVersion | null,
   cad?: FloorplanVersion["cad"],
+  cadV3?: CadPublishedDraft,
+  id = randomUUID(),
 ) {
   const parsed = parseFloorplanDocument(publication.document);
   if (!parsed.success)
@@ -169,7 +182,8 @@ async function insertVersion(
     ...(publication.changeNote ? { changeNote: publication.changeNote } : {}),
     document: parsed.data,
     ...(cad ? { cad } : {}),
-    id: randomUUID(),
+    ...(cadV3 ? { cadV3 } : {}),
+    id,
     projectId: record.project.id,
     sourceId,
     version: record.sequence + 1,
@@ -188,7 +202,11 @@ async function insertVersion(
 }
 
 export class ScanRepository
-  implements FloorplanRepository, ValidationRepository, WorkerRepository
+  implements
+    CadPublicationRepository,
+    FloorplanRepository,
+    ValidationRepository,
+    WorkerRepository
 {
   constructor(
     private readonly db: Database,
@@ -656,6 +674,12 @@ export class ScanRepository
           current.sourceId !== input.sourceId
         )
           throw conflict(current?.version ?? null);
+        if (current.cadV3)
+          throw new ApiError(
+            422,
+            "CAD_V3_INVALID_DRAFT",
+            "Use the CAD V3 draft save contract for this version.",
+          );
         const { document, createdBy, changeNote } = input;
         if (input.confirmCadDimensions && !current.cad)
           throw new ApiError(
@@ -709,6 +733,109 @@ export class ScanRepository
     );
   }
 
+  saveCadDraft(
+    input: SaveCadDraftInput,
+  ): Promise<Publication<FloorplanVersion>> {
+    return this.change<Publication<FloorplanVersion>>(
+      input.projectId,
+      async (db, record) => {
+        const { project } = record;
+        const current = await currentVersion(db, project);
+        if (
+          !current ||
+          current.version !== input.baseVersion ||
+          current.sourceId !== input.sourceId ||
+          project.currentSourceId !== input.sourceId
+        )
+          throw conflict(current?.version ?? null);
+        if (!current.cadV3)
+          throw new ApiError(
+            422,
+            "CAD_V3_INVALID_DRAFT",
+            "This version has no CAD V3 draft.",
+          );
+        const draft = prepareCadDraftEdit(current.cadV3, input.draft);
+        const value = await insertVersion(
+          db,
+          record,
+          input.sourceId,
+          {
+            document: projectCadDraft(draft),
+            createdBy: "user",
+            changeNote: input.changeNote,
+          },
+          current,
+          undefined,
+          { ...current.cadV3, draft },
+        );
+        const status = requireTransition(
+          canTransition(project, current, null, {
+            event: "edit",
+            saved: value,
+          }),
+        );
+        const updated = {
+          ...project,
+          status,
+          currentFloorplanVersionId: value.id,
+        };
+        delete updated.currentJobId;
+        return { project: updated, value: { outcome: "published", value } };
+      },
+    );
+  }
+
+  async getCadExtractionTrace({
+    projectId,
+    sourceId,
+    floorplanVersionId,
+  }: Parameters<CadPublicationRepository["getCadExtractionTrace"]>[0]) {
+    const version = await this.db.get("floorplan_versions", {
+      _id: floorplanVersionId,
+      projectId,
+      sourceId,
+    });
+    if (!version?.cadV3) return null;
+    const { traceRef } = version.cadV3;
+    const origin = await this.db.get("floorplan_versions", {
+      _id: traceRef.floorplanVersionId,
+      projectId,
+      sourceId,
+      version: traceRef.version,
+    });
+    const row = await this.db.get("cad_extraction_evidence", {
+      _id: traceRef.floorplanVersionId,
+      projectId,
+      sourceId,
+    });
+    const originJob = await this.db.get("jobs", {
+      _id: traceRef.jobId,
+      projectId,
+      sourceId,
+    });
+    const parsed = cadStoredEvidenceSchema.safeParse(row);
+    const job = originJob?.job;
+    if (
+      !parsed.success ||
+      origin?.parentVersionId ||
+      !origin?.cadV3 ||
+      !isDeepStrictEqual(origin.cadV3.traceRef, traceRef) ||
+      !isDeepStrictEqual(parsed.data.ref, traceRef) ||
+      job?.status !== "done" ||
+      job.attempts !== traceRef.attempt ||
+      job.result.kind !== "cad-process" ||
+      job.result.outcome.status !== "extracted" ||
+      job.result.outcome.floorplanVersionId !== traceRef.floorplanVersionId ||
+      job.result.outcome.version !== traceRef.version
+    )
+      throw new ApiError(
+        500,
+        "CAD_V3_LINEAGE_MISMATCH",
+        "The immutable CAD evidence could not be resolved.",
+      );
+    return parsed.data;
+  }
+
   requestValidation(
     projectId: string,
     baseVersion: number,
@@ -720,6 +847,7 @@ export class ScanRepository
         const current = await currentVersion(db, project);
         if (!current || current.version !== baseVersion)
           throw conflict(current?.version ?? null);
+        assertCad3DDependencies(current);
         if (current.cad && !current.cad.dimensionsConfirmed)
           throw new ApiError(
             409,
@@ -992,6 +1120,7 @@ export class ScanRepository
             throw new Error(
               "Validation does not match the claimed version and stage.",
             );
+          assertCad3DDependencies(version);
           output = jobResultSchema.parse(result);
           await db.put(
             "validation_reports",
@@ -1015,6 +1144,86 @@ export class ScanRepository
             updated.status = requireTransition(
               canTransition(project, null, null, { event: "source_inspected" }),
             );
+          } else if ("publication" in result) {
+            const source = await db.get("sources", {
+              _id: payload.sourceId,
+              projectId: project.id,
+            });
+            const extracted = validateCadPublication(
+              attempt,
+              result.publication,
+              source,
+            );
+            if (extracted.status === "review_required") {
+              output = jobResultSchema.parse({
+                kind: result.kind,
+                outcome: {
+                  status: extracted.status,
+                  inspection: extracted.inspection,
+                  reasons: extracted.reasons,
+                  overrides: extracted.reviewEvidence.overrides,
+                  v3: {
+                    engineVersion: extracted.engineVersion,
+                    evidence: extracted.reviewEvidence,
+                  },
+                },
+              });
+              updated.status = requireTransition(
+                canTransition(project, null, null, {
+                  event: "source_inspected",
+                }),
+              );
+            } else {
+              const id = randomUUID();
+              const cad: CadPublishedDraft = {
+                registration: extracted.registration,
+                draft: extracted.draft,
+                traceRef: {
+                  schemaVersion: 1,
+                  projectId: project.id,
+                  sourceId: payload.sourceId,
+                  jobId: payload.jobId,
+                  attempt: attempt.attempt,
+                  floorplanVersionId: id,
+                  version: record.sequence + 1,
+                  sourceSha256: extracted.trace.sourceSha256,
+                },
+              };
+              const evidence = buildCadEvidence(cad, extracted);
+              const floorplan = await insertVersion(
+                db,
+                record,
+                payload.sourceId,
+                {
+                  document: projectCadDraft(cad.draft),
+                  createdBy: "system",
+                },
+                null,
+                undefined,
+                cad,
+                id,
+              );
+              await db.put(
+                "cad_extraction_evidence",
+                id,
+                { projectId: project.id },
+                evidence,
+              );
+              updated.currentFloorplanVersionId = floorplan.id;
+              updated.status = requireTransition(
+                canTransition(updated, floorplan, null, {
+                  event: "initial_floorplan",
+                }),
+              );
+              output = jobResultSchema.parse({
+                kind: result.kind,
+                outcome: {
+                  status: "extracted",
+                  floorplanVersionId: floorplan.id,
+                  version: floorplan.version,
+                },
+              });
+            }
           } else {
             const source = await db.get("sources", {
               _id: payload.sourceId,
