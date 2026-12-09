@@ -1,14 +1,21 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
   API_BASE_PATH,
   cadArtifactAccessSchema,
   cadArtifactIdentitySchema,
+  cadExtractionOverridesSchema,
+  cadStoredEvidenceSchema,
   floorplanVersionSchema,
+  jobSchema,
   projectDetailsSchema,
+  type CadExtractionOverrides,
 } from "@scan-design/shared";
 import { fitPlan, planToScreen } from "../src/editor2d/coordinates";
+import { levelBounds } from "../src/editor2d/PlanDrawing";
 
 const files = {
   rectangle: [
@@ -160,17 +167,6 @@ test.describe("CAD V3 runtime", () => {
     await expect(
       page.getByRole("button", { name: "Generate 3D model" }),
     ).toHaveCount(0);
-    await page
-      .getByText("Draft openings and structure", { exact: true })
-      .click();
-    for (const name of ["Door 5", "Window 1", "Beam 1"]) {
-      const feature = page.getByRole("button", { name, exact: true });
-      await feature.click();
-      await expect(feature).toHaveAttribute("aria-pressed", "true");
-    }
-    await expect(
-      page.getByRole("button", { name: "Window 8", exact: true }),
-    ).toHaveCount(0);
     const version = await floorplan(page, path);
     expect(version.cad).toBeUndefined();
     const { level } = version.cadV3!.draft;
@@ -192,6 +188,62 @@ test.describe("CAD V3 runtime", () => {
         ({ vertical }) => vertical.status === "unknown",
       ),
     ).toBe(true);
+    const ref = version.cadV3!.traceRef;
+    const tracePath = `${path}/sources/${ref.sourceId}/cad-draft/versions/${ref.floorplanVersionId}/trace`;
+    const trace = cadStoredEvidenceSchema.parse(
+      await (await page.request.get(tracePath)).json(),
+    );
+    const door = trace.trace.elements.find(
+      ({ kind, sourceRefs }) =>
+        kind === "opening" &&
+        ["5D", "5E"].every((handle) =>
+          sourceRefs.some((source) => source.handle === handle),
+        ),
+    );
+    expect(door).toBeDefined();
+    const beam = level.structural.find(({ kind }) => kind === "beam")!;
+    const picker = page.getByLabel("Plan element");
+    for (const [kind, id] of [
+      ["opening", door!.id],
+      ["structural", beam.id],
+    ]) {
+      await picker.selectOption(JSON.stringify([kind, id]));
+      await expect(picker).toHaveValue(JSON.stringify([kind, id]));
+      await expect(
+        page.getByText("Vertical dimensions are unknown."),
+      ).toBeVisible();
+    }
+    await expect(picker.locator("option", { hasText: /^Door 5$/ })).toHaveCount(
+      1,
+    );
+    await expect(
+      picker.locator("option", { hasText: /^Window 8$/ }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("checkbox", { name: "Link Model and plan views" })
+      .uncheck();
+    const viewport = page.locator("[data-plan-viewport]");
+    await page.getByRole("button", { name: "Fit to view" }).click();
+    await viewport.scrollIntoViewIfNeeded();
+    const box = (await viewport.boundingBox())!;
+    const camera = fitPlan(
+      { width: Math.floor(box.width), height: box.height },
+      levelBounds(version.document.levels[0]!, undefined, level),
+    );
+    // The committed reference locates the middle-west door and continuous beam.
+    for (const [point, selection] of [
+      [{ x: 1450, y: 4000 }, ["opening", door!.id]],
+      [{ x: 2500, y: 4000 }, ["structural", beam.id]],
+    ] as const) {
+      const screen = planToScreen(point, camera);
+      await page.mouse.click(box.x + screen.x, box.y + screen.y);
+      await expect(picker).toHaveValue(JSON.stringify(selection));
+    }
+    await writeFile(
+      info.outputPath("house-source.png"),
+      await captureDrawing(page),
+    );
+    await viewport.screenshot({ path: info.outputPath("house-editor.png") });
     await artifact(page, path, input);
     const navigation = await page.evaluate(() =>
       performance
@@ -199,22 +251,91 @@ test.describe("CAD V3 runtime", () => {
         .filter(({ name }) => name === "cad-v3-publication-to-layout")
         .map(({ duration }) => duration),
     );
-    await info.attach("cad-v3-browser-timing", {
-      contentType: "application/json",
-      body: JSON.stringify({
+    await writeFile(
+      info.outputPath("house-observations.json"),
+      JSON.stringify({
+        ref,
+        door: door!.id,
+        beam: beam.id,
         uploadToVerifiedDrawingMs: performance.now() - input.started,
         navigation,
       }),
-    });
+    );
+    await picker.selectOption(JSON.stringify(["room", level.rooms[0]!.id]));
+    await page.getByLabel("Room type").selectOption("other");
+    await expect
+      .poll(async () => (await floorplan(page, path)).version)
+      .toBeGreaterThan(version.version);
     await page.reload();
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
+    const edited = (await floorplan(page, path)).cadV3!;
+    expect(edited.traceRef).toEqual(ref);
+    expect(edited.draft.level.openings).toEqual(level.openings);
+    expect(edited.draft.level.structural).toEqual(level.structural);
     expect(
-      (await floorplan(page, path)).cadV3!.draft.level.openings.map(
-        ({ id }) => id,
-      ),
-    ).toEqual(level.openings.map(({ id }) => id));
+      edited.draft.level.rooms.find(({ id }) => id === level.rooms[0]!.id)
+        ?.type,
+    ).toBe("other");
+    expect(await (await page.request.get(tracePath)).json()).toEqual(trace);
+  });
+
+  test("@cad-v3 rectangle reaches Babylon and Design Studio after explicit confirmation", async ({
+    page,
+  }, info) => {
+    const path = await createProject(page, "V3 rectangle");
+    await upload(page, path, "rectangle");
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    await expect(drawing(page)).toBeVisible();
+    const initial = await floorplan(page, path);
+    const level = initial.cadV3!.draft.level;
+    expect(level.ceilingHeightMm).toBeNull();
+    await expect(
+      page.getByRole("button", { name: "Generate 3D model" }),
+    ).toHaveCount(0);
+    // Confirm the existing suggested ceiling in the synthetic control test.
+    await page.getByRole("button", { name: "Confirm height" }).click();
+    await page
+      .getByLabel("Plan element")
+      .selectOption(JSON.stringify(["room", level.rooms[0]!.id]));
+    await page.getByLabel("Room type").selectOption("living");
+    await expect
+      .poll(async () => {
+        const draft = (await floorplan(page, path)).cadV3!.draft.level;
+        return [draft.ceilingHeightMm, draft.rooms[0]?.type];
+      })
+      .toEqual([2700, "living"]);
+    await page.reload();
+    await page.getByRole("button", { name: "Run layout validation" }).click();
+    await page.getByRole("button", { name: "Generate 3D model" }).click();
+    const canvas = page.getByLabel("3D model", { exact: true });
+    await expect(canvas).toBeVisible();
+    await page.getByRole("button", { name: "Top-down" }).click();
+    await expect
+      .poll(() =>
+        canvas.evaluate((element) => {
+          const surface = element as HTMLCanvasElement;
+          return !!(
+            surface.getContext("webgl2") ?? surface.getContext("webgl")
+          );
+        }),
+      )
+      .toBe(true);
+    await canvas.screenshot({ path: info.outputPath("rectangle-babylon.png") });
+    await page.getByRole("button", { name: "Run final validation" }).click();
+    await page
+      .getByRole("button", { name: "Continue to Design Studio" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Design Studio" }),
+    ).toBeVisible();
+    await expect(canvas).toBeVisible();
+    await expect
+      .poll(async () => (await project(page, path)).status)
+      .toBe("ready_for_design");
   });
 
   test("@cad-v3 unknown scale prompts once and explicit V2 fallback reports its origin", async ({
@@ -278,7 +399,160 @@ test.describe("CAD V3 runtime", () => {
     expect(draft.level.walls).toHaveLength(3);
     expect(draft.level.rooms).toHaveLength(0);
   });
+
+  test("@cad-v3 replacing a source fences a running worker attempt", async ({
+    page,
+  }, info) => {
+    const path = await createProject(page, "V3 replace running source");
+    await upload(page, path, "office");
+    const { currentJobId } = await project(page, path);
+    expect(currentJobId).toBeDefined();
+    const oldJob = async () =>
+      jobSchema.parse(
+        await (await page.request.get(`${path}/jobs/${currentJobId}`)).json(),
+      );
+    await expect
+      .poll(async () => (await oldJob()).status, { intervals: [25, 50, 100] })
+      .toBe("running");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Upload again" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Upload a floor plan" }),
+    ).toBeVisible();
+    await expect.poll(async () => (await oldJob()).status).toBe("failed");
+    const stale = await oldJob();
+    expect(stale).toMatchObject({
+      status: "failed",
+      error: { code: "STALE_JOB" },
+      retryable: false,
+    });
+    expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
+    const input = await upload(page, path, "rectangle");
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    const fresh = (await floorplan(page, path)).cadV3!.traceRef;
+    expect(fresh.sourceId).not.toBe(stale.sourceId);
+    expect(fresh.sourceSha256).toBe(input.sha256);
+    await writeFile(
+      info.outputPath("stale-attempt.json"),
+      JSON.stringify({ stale, fresh }),
+    );
+  });
 });
+
+type MatrixTrial = {
+  fixture: string;
+  file: string;
+  sha256: string;
+  expected: "extracted" | "review_required";
+  overrides?: CadExtractionOverrides;
+};
+
+const matrixFile = process.env.SD_CAD_V3_MATRIX;
+const matrix: MatrixTrial[] = matrixFile
+  ? JSON.parse(readFileSync(matrixFile, "utf8"))
+  : [];
+for (const trial of matrix) {
+  test(`@cad-v3-matrix ${trial.fixture}`, async ({ page }, info) => {
+    const overrides =
+      trial.overrides && cadExtractionOverridesSchema.parse(trial.overrides);
+    const path = await createProject(page, `CAD V3 matrix ${trial.fixture}`);
+    const bytes = await readFile(trial.file);
+    expect(digest(bytes)).toBe(trial.sha256);
+    const input = await uploadBytes(page, path, basename(trial.file), bytes);
+    async function terminal(jobId?: string) {
+      const status = async () => {
+        const state = await project(page, path);
+        if (!jobId) return state.currentJob;
+        return jobSchema.parse(
+          await (await page.request.get(`${path}/jobs/${jobId}`)).json(),
+        );
+      };
+      await expect
+        .poll(async () => (await status())?.status, { timeout: 45_000 })
+        .toMatch(/^(done|failed)$/);
+      const job = await status();
+      if (job?.status !== "done" || job.result.kind !== "cad-process")
+        throw new Error(
+          `Expected a CAD completion, got ${JSON.stringify(job)}`,
+        );
+      return { job, outcome: job.result.outcome };
+    }
+    let { job, outcome } = await terminal();
+    if (overrides) {
+      expect(outcome.status).toBe("review_required");
+      const response = await page.request.post(
+        `${path}/sources/${job.sourceId}/cad-extract`,
+        {
+          data: { engine: "v3", ...overrides },
+        },
+      );
+      expect(response.status()).toBe(202);
+      ({ job, outcome } = await terminal((await response.json()).jobId));
+    }
+    expect(outcome.status).toBe(trial.expected);
+    const detail = {
+      fixture: trial.fixture,
+      overrides,
+      projectId: job.projectId,
+      jobId: job.id,
+      sourceId: job.sourceId,
+      queueMs: Date.parse(job.startedAt!) - Date.parse(job.createdAt),
+      workerMs: Date.parse(job.finishedAt) - Date.parse(job.startedAt!),
+      outcome: outcome.status,
+    };
+    let record: object;
+    if (outcome.status === "extracted") {
+      const editor = page.getByRole("heading", {
+        name: "Review the 2D layout",
+      });
+      await expect(editor).toBeVisible();
+      const uploadToLayoutMs = Math.round(performance.now() - input.started);
+      await expect(
+        page.getByRole("button", { name: "Add wall" }),
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", { name: "Generate 3D model" }),
+      ).toHaveCount(0);
+      const { cadV3 } = await floorplan(page, path);
+      expect(cadV3?.traceRef.sourceSha256).toBe(trial.sha256);
+      expect(cadV3?.traceRef.jobId).toBe(job.id);
+      const { level } = cadV3!.draft;
+      const ref = cadV3!.traceRef;
+      const trace = cadStoredEvidenceSchema.parse(
+        await (
+          await page.request.get(
+            `${path}/sources/${ref.sourceId}/cad-draft/versions/${ref.floorplanVersionId}/trace`,
+          )
+        ).json(),
+      );
+      record = {
+        ...detail,
+        uploadToLayoutMs,
+        ref,
+        walls: level.walls.length,
+        doors: level.openings.filter(({ kind }) => kind === "door").length,
+        windows: level.openings.filter(({ kind }) => kind === "window").length,
+        rooms: level.rooms.length,
+        findings: trace.trace.unresolved.length,
+        roomTopologyWarnings: trace.trace.unresolved
+          .filter(({ code }) => /TOPOLOGY|TERMINATES/.test(code))
+          .map(({ code }) => code),
+      };
+    } else {
+      await expect(
+        page.getByRole("heading", { name: "CAD V3 extraction review" }),
+      ).toBeVisible();
+      expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
+      expect(outcome.v3).toBeDefined();
+      record = { ...detail, reasons: outcome.reasons };
+    }
+    await writeFile(info.outputPath("result.json"), JSON.stringify(record));
+    await expect(drawing(page)).toBeVisible({ timeout: 30_000 });
+    await page.screenshot({ path: info.outputPath("workspace.png") });
+  });
+}
 
 test("@dwg-generated verified derivative reaches the signed product viewer", async ({
   page,
