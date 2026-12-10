@@ -3,6 +3,7 @@ import {
   CAD_DESIGN_DEFAULTS,
   CAD_RESIDENTIAL_DEFAULTS_V1,
   cadDesignDefaultsPolicy,
+  isCeilingDependentDefault,
   suggestedRange,
 } from "./cad-design-defaults.js";
 import {
@@ -12,6 +13,7 @@ import {
   cadVerticalEvidenceSchema,
   isDerivedSourceRef,
   matchesCadDesignDefault,
+  needsCadReconfirmation,
   projectCadDraft,
   type CadEditableDraft,
   type CadVerticalEvidence,
@@ -19,6 +21,11 @@ import {
 import { cadEntityRefSchema } from "./cad.js";
 import { cadInspectionSchema } from "./cad-engine.js";
 import { DEFAULT_CEILING_HEIGHT_MM } from "./source.js";
+import {
+  cadCeilingIssues,
+  cadOpeningClearanceIssues,
+  cadSceneDependencies,
+} from "../scene/index.js";
 
 const authoredRef = {
   handle: "5E",
@@ -352,5 +359,162 @@ describe("ranked candidate regions", () => {
         candidateRegionsWcs: [{ min: { x: 5, y: 0 }, max: { x: 1, y: 10 } }],
       }).success,
     ).toBe(false);
+  });
+});
+
+/** The door draft with a beam whose footprint crosses the door's clear space. */
+function withBeam(
+  door: CadVerticalEvidence,
+  beam: CadVerticalEvidence,
+  ceilingHeightMm: number | null,
+): CadEditableDraft {
+  const base = draft(door, unknown, ceilingHeightMm);
+  return cadEditableDraftSchema.parse({
+    ...base,
+    level: {
+      ...base.level,
+      structural: [
+        {
+          ...base.level.structural[0]!,
+          id: "beam_a",
+          kind: "beam",
+          status: "confirmed",
+          geometry: {
+            shape: "rect",
+            center: { x: 750, y: 0 },
+            widthMm: 2000,
+            depthMm: 300,
+            rotationDeg: 0,
+          },
+          vertical: beam,
+        },
+      ],
+    },
+  });
+}
+
+describe("ceiling changes", () => {
+  it("offers no door or window default that would reach above the ceiling", () => {
+    expect(suggestedRange("door", 2100)).toEqual({ bottomMm: 0, topMm: 2100 });
+    expect(suggestedRange("door", 2000)).toBeUndefined();
+    expect(suggestedRange("window", 2000)).toBeUndefined();
+    expect(suggestedRange("column", 2000)).toEqual({
+      bottomMm: 0,
+      topMm: 2000,
+    });
+    expect(isCeilingDependentDefault("column")).toBe(true);
+    expect(isCeilingDependentDefault("beam")).toBe(true);
+    expect(isCeilingDependentDefault("door")).toBe(false);
+    expect(isCeilingDependentDefault("window")).toBe(false);
+  });
+
+  it("asks to reconfirm accepted ceiling-dependent defaults only", () => {
+    // Columns and beams follow every ceiling change.
+    expect(needsCadReconfirmation("column", assumed(0, 2700), 2700)).toBe(
+      false,
+    );
+    expect(needsCadReconfirmation("column", assumed(0, 2700), 2800)).toBe(true);
+    expect(needsCadReconfirmation("beam", assumed(2400, 2700), 2500)).toBe(
+      true,
+    );
+    // Doors and windows keep their default unless it no longer fits.
+    expect(needsCadReconfirmation("door", assumed(0, 2100), 3000)).toBe(false);
+    expect(needsCadReconfirmation("window", assumed(900, 2100), 2400)).toBe(
+      false,
+    );
+    expect(needsCadReconfirmation("door", assumed(0, 2100), 2000)).toBe(true);
+    expect(needsCadReconfirmation("window", assumed(900, 2100), 2000)).toBe(
+      true,
+    );
+    // Measured and entered values are never treated as proposals.
+    for (const ceiling of [2000, 2800])
+      for (const vertical of [measured, confirmed, unknown])
+        expect(needsCadReconfirmation("column", vertical, ceiling)).toBe(false);
+  });
+
+  it("blocks 3D on stale assumptions without changing stored evidence", () => {
+    const before = draft(assumed(0, 2100), assumed(0, 2700), 2700);
+    expect(cadDraftDependencies(before)).toEqual({
+      openingElevationIds: [],
+      structuralElevationIds: [],
+      structuralProjectionIds: [],
+    });
+    const raised = {
+      ...before,
+      level: { ...before.level, ceilingHeightMm: 2800 },
+    };
+    const snapshot = structuredClone(raised);
+    expect(cadDraftDependencies(raised)).toEqual({
+      openingElevationIds: [],
+      structuralElevationIds: ["column_a"],
+      structuralProjectionIds: [],
+    });
+    expect(cadSceneDependencies(raised).structuralElevationIds).toEqual([
+      "column_a",
+    ]);
+    expect(raised).toEqual(snapshot);
+    const lowered = {
+      ...before,
+      level: { ...before.level, ceilingHeightMm: 2000 },
+    };
+    expect(cadDraftDependencies(lowered)).toEqual({
+      openingElevationIds: ["open_a"],
+      structuralElevationIds: ["column_a"],
+      structuralProjectionIds: [],
+    });
+    // Reconfirming at the new ceiling clears the dependency.
+    const reconfirmed = draft(assumed(0, 2100), assumed(0, 2800), 2800);
+    expect(cadDraftDependencies(reconfirmed).structuralElevationIds).toEqual(
+      [],
+    );
+  });
+
+  it("reports columns and beams above the ceiling whatever their origin", () => {
+    for (const vertical of [
+      { ...measured, bottomMm: 2300, topMm: 2700 },
+      { ...confirmed, bottomMm: 2300, topMm: 2700 },
+      assumed(2400, 2700),
+    ]) {
+      const level = withBeam(unknown, vertical, 2500).level;
+      expect(cadCeilingIssues(level)).toEqual([
+        expect.objectContaining({
+          code: "STRUCTURE_ABOVE_CEILING",
+          severity: "error",
+          ref: { type: "structural", id: "beam_a" },
+        }),
+      ]);
+      // Nothing is moved.
+      expect(level.structural[0]!.vertical).toEqual(vertical);
+    }
+    expect(
+      cadCeilingIssues(withBeam(unknown, assumed(2400, 2700), 2700).level),
+    ).toEqual([]);
+    expect(
+      cadCeilingIssues(withBeam(unknown, assumed(2400, 2700), null).level),
+    ).toEqual([]);
+    const dismissed = withBeam(unknown, assumed(2400, 2700), 2500).level;
+    dismissed.structural[0]!.status = "dismissed";
+    expect(cadCeilingIssues(dismissed)).toEqual([]);
+  });
+
+  it("finds genuine beam and door clearance conflicts after a ceiling change", () => {
+    const door = assumed(0, 2100);
+    // Beam reconfirmed for a 2400 mm ceiling touches the door head: no clash.
+    expect(
+      cadOpeningClearanceIssues(
+        withBeam(door, assumed(2100, 2400), 2400).level,
+      ),
+    ).toEqual([]);
+    // Beam reconfirmed for a 2300 mm ceiling hangs into the doorway.
+    expect(
+      cadOpeningClearanceIssues(
+        withBeam(door, assumed(2000, 2300), 2300).level,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        code: "OPENING_STRUCTURE_CLASH",
+        ref: { type: "opening", id: "open_a" },
+      }),
+    ]);
   });
 });

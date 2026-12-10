@@ -17,6 +17,8 @@ export const issueCodeSchema = z.enum([
   "OPENING_ABOVE_WALL",
   "OPENING_STRUCTURE_CLASH",
   "STRUCTURAL_CLEARANCE_LIMIT",
+  // Additive: a column or beam whose effective range reaches above the ceiling.
+  "STRUCTURE_ABOVE_CEILING",
   "STRUCTURAL_UNRESOLVED",
   "SCALE_SUSPICIOUS",
 ]);

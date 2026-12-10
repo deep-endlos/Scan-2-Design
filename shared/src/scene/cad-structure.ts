@@ -107,6 +107,37 @@ export function cadOpeningClearanceIssues(
   return issues;
 }
 
+/**
+ * Columns and beams whose effective range reaches above the level ceiling.
+ * Every evidence status is checked and nothing is changed: a measured,
+ * entered or carried-forward value above a lowered ceiling is reported for
+ * the user to resolve. Openings are checked by OPENING_ABOVE_WALL.
+ */
+export function cadCeilingIssues(
+  level: CadEditableDraft["level"],
+): ValidationIssue[] {
+  const ceiling = level.ceilingHeightMm;
+  if (ceiling === null) return [];
+  return level.structural.flatMap((item) =>
+    item.status !== "dismissed" &&
+    validRange(item.vertical) &&
+    item.vertical.topMm > ceiling + clearanceToleranceMm
+      ? [
+          {
+            code: "STRUCTURE_ABOVE_CEILING" as const,
+            severity: "error" as const,
+            message:
+              (item.kind === "beam" ? "This beam" : "This column") +
+              " reaches above the " +
+              ceiling +
+              " mm ceiling. Review its elevation or the ceiling height.",
+            ref: { type: "structural" as const, id: item.id },
+          },
+        ]
+      : [],
+  );
+}
+
 function closedRing(points: Point[], hole = false): Pair[] {
   const ordered =
     signedArea(points) > 0 !== hole ? points : points.toReversed();
@@ -159,10 +190,12 @@ function supportedRings({
 /** Native V3 rendering expands the subset of structures handled by the V1 projection. */
 export function cadSceneDependencies(draft: CadEditableDraft) {
   const dependencies = cadDraftDependencies(draft);
+  const awaiting = new Set(dependencies.structuralElevationIds);
   dependencies.structuralProjectionIds = draft.level.structural
     .filter(
       (item) =>
         item.status !== "dismissed" &&
+        !awaiting.has(item.id) &&
         item.vertical.status !== "unknown" &&
         item.vertical.datum === CAD_V3_LEVEL_DATUM &&
         item.geometry.shape === "polygon" &&

@@ -5,9 +5,15 @@ import {
   type CadEditableDraft,
   type CadPublishedDraft,
   type CadVerticalEvidence,
+  type FloorplanVersion,
+  type VersionValidation,
 } from "@scan-design/shared";
 import { ApiError } from "../src/api/errors.js";
-import { prepareCadDraftEdit } from "../src/repositories/cad-publication.js";
+import {
+  assertCad3DDependencies,
+  prepareCadDraftEdit,
+} from "../src/repositories/cad-publication.js";
+import { completeCadValidation } from "../src/repositories/cad-validation.js";
 
 const ref = { handle: "5E", insertPath: [] };
 const unknown: CadVerticalEvidence = {
@@ -260,5 +266,124 @@ describe("accepted design defaults on save", () => {
       category: "protected_evidence",
       featureId: "door_a",
     });
+  });
+});
+
+const asVersion = (value: CadEditableDraft) =>
+  ({ cadV3: { draft: value } }) as unknown as FloorplanVersion;
+const dependencies = (value: CadEditableDraft) => {
+  try {
+    assertCad3DDependencies(asVersion(value));
+    return undefined;
+  } catch (error) {
+    if (error instanceof ApiError) return error.body.details;
+    throw error;
+  }
+};
+
+describe("ceiling changes after accepting defaults", () => {
+  const origin = draft();
+  const accepted = draft({
+    ceiling: 2700,
+    door: assumed(0, 2100),
+    window: assumed(900, 2100),
+    column: assumed(0, 2700),
+    beam: assumed(2400, 2700),
+  });
+
+  it("keeps the stored assumptions and asks to reconfirm columns and beams", () => {
+    const raised = prepareCadDraftEdit(
+      published(accepted),
+      draft({
+        ceiling: 2800,
+        door: assumed(0, 2100),
+        window: assumed(900, 2100),
+        column: assumed(0, 2700),
+        beam: assumed(2400, 2700),
+      }),
+      origin,
+    );
+    // Historical confirmation kept, nothing moved silently.
+    expect(raised.level.structural.map(({ vertical }) => vertical)).toEqual([
+      assumed(0, 2700),
+      assumed(2400, 2700),
+    ]);
+    expect(dependencies(raised)).toEqual({
+      openingElevationIds: [],
+      structuralElevationIds: ["column_a", "beam_a"],
+      structuralProjectionIds: [],
+    });
+    // One bulk reconfirmation at the new ceiling clears it.
+    const reconfirmed = prepareCadDraftEdit(
+      published(raised),
+      draft({
+        ceiling: 2800,
+        door: assumed(0, 2100),
+        window: assumed(900, 2100),
+        column: assumed(0, 2800, "batch-2"),
+        beam: assumed(2500, 2800, "batch-2"),
+      }),
+      origin,
+    );
+    expect(dependencies(reconfirmed)).toBeUndefined();
+  });
+
+  it("rejects reconfirming the old value as a new default", () => {
+    const raised = draft({ ceiling: 2800, column: assumed(0, 2700) });
+    const error = rejection(() =>
+      prepareCadDraftEdit(
+        published(raised),
+        draft({ ceiling: 2800, column: assumed(0, 2700, "batch-2") }),
+        origin,
+      ),
+    );
+    expect(error.body.details).toMatchObject({
+      category: "protected_evidence",
+      featureId: "column_a",
+    });
+  });
+
+  it("keeps door and window defaults unless they no longer fit", () => {
+    const lowered = (ceiling: number) =>
+      draft({
+        ceiling,
+        door: assumed(0, 2100),
+        window: assumed(900, 2100),
+        column: assumed(0, ceiling, "batch-2"),
+        beam: assumed(ceiling - 300, ceiling, "batch-2"),
+      });
+    expect(dependencies(lowered(2400))).toBeUndefined();
+    expect(dependencies(lowered(2000))).toEqual({
+      openingElevationIds: ["door_a", "window_a"],
+      structuralElevationIds: [],
+      structuralProjectionIds: [],
+    });
+  });
+
+  it("never treats entered values as proposals and reports them above the ceiling", () => {
+    const entered = draft({
+      ceiling: 2700,
+      door: typed(0, 2100),
+      window: typed(900, 2100),
+      column: typed(0, 2700),
+      beam: typed(2400, 2700),
+    });
+    const lowered = prepareCadDraftEdit(
+      published(entered),
+      { ...entered, level: { ...entered.level, ceilingHeightMm: 2500 } },
+      origin,
+    );
+    expect(lowered.level.structural[1]!.vertical).toEqual(typed(2400, 2700));
+    expect(dependencies(lowered)).toBeUndefined();
+    const validation = {
+      report: { passed: false, issues: [] },
+    } as unknown as VersionValidation;
+    const report = completeCadValidation(asVersion(lowered), validation).report;
+    expect(
+      report.issues
+        .filter(({ code }) => code === "STRUCTURE_ABOVE_CEILING")
+        .map(({ ref }) => ref?.id),
+    ).toEqual(["column_a", "beam_a"]);
+    expect(report.passed).toBe(false);
   });
 });

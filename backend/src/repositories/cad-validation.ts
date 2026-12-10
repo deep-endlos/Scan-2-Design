@@ -4,7 +4,10 @@ import type {
   VersionValidation,
 } from "@scan-design/shared";
 import { detectRooms } from "@scan-design/shared/geometry";
-import { cadOpeningClearanceIssues } from "@scan-design/shared/scene";
+import {
+  cadCeilingIssues,
+  cadOpeningClearanceIssues,
+} from "@scan-design/shared/scene";
 
 /** Validate the additional editable V3 features at the exact publication version. */
 export function completeCadValidation(
@@ -14,7 +17,10 @@ export function completeCadValidation(
   const draft = version.cadV3?.draft.level;
   if (!draft) return validation;
 
-  const extra: ValidationIssue[] = cadOpeningClearanceIssues(draft);
+  const extra: ValidationIssue[] = [
+    ...cadCeilingIssues(draft),
+    ...cadOpeningClearanceIssues(draft),
+  ];
   if (validation.report.passed) {
     const supported = new Set(
       detectRooms(version.document.levels[0]!).map(({ id }) => id),

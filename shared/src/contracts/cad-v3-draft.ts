@@ -312,6 +312,24 @@ export function matchesCadDesignDefault(
     vertical.topMm === range.topMm
   );
 }
+/**
+ * An accepted default that no longer equals its policy's value at the current
+ * ceiling. Its stored record, confirmation id and earlier versions are kept;
+ * it blocks 3D until the user reconfirms or enters a value. Columns and beams
+ * follow every ceiling change; doors and windows only when their default no
+ * longer fits under the ceiling.
+ */
+export function needsCadReconfirmation(
+  kind: CadDefaultFeatureKind,
+  vertical: CadVerticalEvidence,
+  ceilingHeightMm: number | null,
+) {
+  return (
+    vertical.status === "assumed" &&
+    !matchesCadDesignDefault(kind, vertical, ceilingHeightMm)
+  );
+}
+
 type DependentElement =
   DraftLevel["openings"][number] | DraftLevel["structural"][number];
 
@@ -329,15 +347,17 @@ function representsStructure(element: DraftLevel["structural"][number]) {
 
 /** Readiness dependencies for the existing V1 validation/scene path. */
 export function cadDraftDependencies(draft: CadEditableDraft) {
-  const { openings, structural } = draft.level;
+  const { openings, structural, ceilingHeightMm } = draft.level;
   const active = structural.filter(({ status }) => status !== "dismissed");
+  const stale = ({ kind, vertical }: DependentElement) =>
+    needsCadReconfirmation(kind, vertical, ceilingHeightMm);
   const hasRange = (element: DependentElement) =>
-    levelRange(element.vertical) !== null;
+    levelRange(element.vertical) !== null && !stale(element);
   return {
     openingElevationIds: openings
-      .filter(({ vertical }) => {
-        const range = levelRange(vertical);
-        return !range || range.bottomMm < 0;
+      .filter((opening) => {
+        const range = levelRange(opening.vertical);
+        return !range || range.bottomMm < 0 || stale(opening);
       })
       .map(({ id }) => id),
     structuralElevationIds: active

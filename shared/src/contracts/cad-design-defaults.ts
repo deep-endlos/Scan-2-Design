@@ -51,7 +51,9 @@ export type CadRange = { bottomMm: number; topMm: number };
  * Doors, arches and plain openings share the door height. Columns run from
  * the floor to the ceiling. Beams hang the beam depth below the ceiling, so
  * no beam range exists when the ceiling is not above the beam depth. A null
- * ceiling uses the policy's suggested ceiling height.
+ * ceiling uses the policy's suggested ceiling height. No default is offered
+ * when it would reach above the ceiling, for example a 2100 mm door under a
+ * 2000 mm ceiling: the user must enter that value.
  */
 export function suggestedRange(
   kind: CadDefaultFeatureKind,
@@ -59,6 +61,20 @@ export function suggestedRange(
   policy: CadDesignDefaultsPolicy = CAD_DESIGN_DEFAULTS,
 ): CadRange | undefined {
   const ceiling = ceilingHeightMm ?? policy.ceilingHeightMm;
+  const range = policyRange(kind, ceiling, policy);
+  return range && range.topMm <= ceiling ? range : undefined;
+}
+
+/** Whether a feature kind's default is derived from the ceiling height. */
+export function isCeilingDependentDefault(kind: CadDefaultFeatureKind) {
+  return kind === "column" || kind === "beam";
+}
+
+function policyRange(
+  kind: CadDefaultFeatureKind,
+  ceiling: number,
+  policy: CadDesignDefaultsPolicy,
+): CadRange | undefined {
   switch (kind) {
     case "window":
       return {

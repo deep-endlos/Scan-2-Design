@@ -22,7 +22,10 @@ import { wallGeometry } from "./walls.js";
 import { cadPolygonMeshes, cadSceneDependencies } from "./cad-structure.js";
 
 export { cadSceneDependencies };
-export { cadOpeningClearanceIssues } from "./cad-structure.js";
+export {
+  cadCeilingIssues,
+  cadOpeningClearanceIssues,
+} from "./cad-structure.js";
 
 function toScenePoint({ x, y }: Point, elevationMm: number): ScenePoint {
   return { x, y: elevationMm, z: y };
