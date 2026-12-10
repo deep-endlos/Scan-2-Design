@@ -12,6 +12,7 @@ import {
   createCadArtifactSource,
   type CadSourceView,
 } from "../cad-source";
+import { CadV3Review } from "./CadV3Review";
 
 type Review = Extract<
   JobResultFor<"cad-process">["outcome"],
@@ -26,6 +27,7 @@ export function CadDrawingPanel({
   review,
   reviewId,
   onExtract,
+  onUploadAgain,
   busy,
 }: {
   projectId: string;
@@ -36,6 +38,8 @@ export function CadDrawingPanel({
   review?: Review | undefined;
   reviewId?: string | undefined;
   onExtract: (choices: Choices) => void;
+  /** Confirms and replaces the current source. */
+  onUploadAgain?: (() => void) | undefined;
   busy: boolean;
 }) {
   const [access, setAccess] = useState<CadArtifactAccess>();
@@ -43,6 +47,7 @@ export function CadDrawingPanel({
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
   const container = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const selected = access?.sourceId === sourceId ? access : undefined;
   const source = useMemo(
     () =>
@@ -101,10 +106,28 @@ export function CadDrawingPanel({
       {!selected && !error && (
         <p role="status">Requesting the verified drawing…</p>
       )}
-      <div ref={container} className="cad-drawing-viewport">
+      <div
+        ref={(element) => {
+          container.current = element;
+          setViewport(element);
+        }}
+        className="cad-drawing-viewport"
+      >
         {source && <CadSourceViewer source={source} onViewChange={setView} />}
       </div>
-      {review && (
+      {review?.v3 && (
+        <CadV3Review
+          key={reviewId}
+          review={review}
+          view={view}
+          viewport={viewport}
+          busy={busy}
+          onExtract={onExtract}
+          onFallback={onExtract}
+          onUploadAgain={onUploadAgain}
+        />
+      )}
+      {review && !review.v3 && (
         <CadChoices
           key={reviewId}
           review={review}

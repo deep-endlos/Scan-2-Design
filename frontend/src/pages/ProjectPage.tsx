@@ -348,6 +348,18 @@ function ProjectFlow({
     }
   }
 
+  function uploadAgain() {
+    if (
+      window.confirm(
+        "Replace the current source? Saved versions will stay in project history.",
+      )
+    ) {
+      void act("Resetting the source…", () =>
+        request("resetSource", { params: { id } }),
+      );
+    }
+  }
+
   function retry() {
     if (job?.status !== "failed") return;
     void act("Retrying the job…", () =>
@@ -608,6 +620,11 @@ function ProjectFlow({
                 void act("Requesting CAD extraction…", () =>
                   request("extractCad", { params: { id, sourceId }, body }),
                 )
+              }
+              onUploadAgain={
+                status !== "ready_for_design" && !dirty && !pending
+                  ? uploadAgain
+                  : undefined
               }
             />
           </section>
@@ -986,17 +1003,7 @@ function ProjectFlow({
           <button
             type="button"
             disabled={dirty || !!pending}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "Replace the current source? Saved versions will stay in project history.",
-                )
-              ) {
-                void act("Resetting the source…", () =>
-                  request("resetSource", { params: { id } }),
-                );
-              }
-            }}
+            onClick={uploadAgain}
           >
             Upload again
           </button>
