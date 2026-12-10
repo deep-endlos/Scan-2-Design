@@ -89,6 +89,7 @@ async function saveMutation(page: Page, action: () => Promise<unknown>) {
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith("/cad-draft/versions"),
+    { timeout: 15_000 },
   );
   await action();
   const response = await pending;
@@ -736,13 +737,17 @@ for (const trial of matrix) {
       const opening = level.openings[0];
       if (opening) {
         await select("opening", opening.id);
-        await page.getByLabel("Opening height (mm)").fill("2000");
+        const height = opening.kind === "window" ? 1100 : 2000;
+        await page.getByLabel("Opening height (mm)").fill(String(height));
         const withOpening = await saveMutation(page, () =>
           page.getByRole("button", { name: "Apply dimensions" }).click(),
         );
         expect(
-          withOpening.cadV3?.draft.level.openings[0]?.vertical.status,
-        ).toBe("user_confirmed");
+          withOpening.cadV3?.draft.level.openings[0]?.vertical,
+        ).toMatchObject({
+          status: "user_confirmed",
+          topMm: height + (opening.kind === "window" ? 900 : 0),
+        });
       }
       const structural = level.structural[0];
       if (structural) {

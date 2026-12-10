@@ -619,7 +619,7 @@ mongoTest(
         body: {
           code: "CAD_V3_3D_DEPENDENCIES",
           message:
-            "Resolve the CAD draft's vertical or structural scene dependencies first.",
+            "Accept or enter opening dimensions and review structural elevations before generating 3D.",
           details: {
             openingElevationIds: ["open_a"],
             structuralElevationIds: ["beam_a"],
