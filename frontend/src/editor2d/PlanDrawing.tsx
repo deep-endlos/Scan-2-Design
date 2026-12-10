@@ -12,7 +12,6 @@ import type {
   CadEditableDraft,
   Level,
   Point,
-  StructuralElement,
   Underlay,
 } from "@scan-design/shared";
 import { memo } from "react";
