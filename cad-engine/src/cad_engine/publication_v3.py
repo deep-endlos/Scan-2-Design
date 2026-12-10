@@ -17,6 +17,7 @@ ENGINE_VERSION = __version__ + "-v3.2"
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512
 ISSUE_LIMIT = 2048
+CANDIDATE_REGION_LIMIT = 8
 
 
 def config_sha256(overrides: Overrides) -> str:
@@ -248,13 +249,18 @@ def extract_publication(drawing: IngestedDrawing, request: Request, read_ms: int
     common["unresolved"] = _issues(run, byte_budget=budget, extra=tuple(extra))
     if reasons:
         metadata = drawing_metadata(drawing)
+        inspection = {
+            "modelBoundsWcs": drawing["records"]["modelBoundsWcs"], "layers": metadata.layers,
+            "suggestedUnits": evidence.unit.candidates, "suggestedWallMode": observed_mode,
+            "suggestedRegionWcs": run.suggested_region or region,
+        }
+        # Additive: ranked competing regions so the user can pick one floor plan.
+        candidates = list(run.candidate_regions[:CANDIDATE_REGION_LIMIT])
+        if "AMBIGUOUS_REGION" in reasons and len(candidates) > 1 and candidates[0] == inspection["suggestedRegionWcs"]:
+            inspection["candidateRegionsWcs"] = candidates
         return {
             "status": "review_required", "diagnostics": run.diagnostics, "reasons": reasons,
-            "inspection": {
-                "modelBoundsWcs": drawing["records"]["modelBoundsWcs"], "layers": metadata.layers,
-                "suggestedUnits": evidence.unit.candidates, "suggestedWallMode": observed_mode,
-                "suggestedRegionWcs": run.suggested_region or region,
-            },
+            "inspection": inspection,
             "reviewEvidence": common,
         }
     return _canonical(run, selected, common, request, read_ms)

@@ -85,6 +85,9 @@ class Inspection(TypedDict):
     suggestedUnits: list[InspectionUnit]
     suggestedWallMode: WallMode | None
     suggestedRegionWcs: Bounds | None
+    # Additive, V3 review only: competing floor regions, best first, the first
+    # equal to suggestedRegionWcs.
+    candidateRegionsWcs: NotRequired[list[Bounds]]
     layers: list[LayerInventory]
 
 

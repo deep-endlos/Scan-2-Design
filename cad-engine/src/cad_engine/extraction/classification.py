@@ -316,8 +316,11 @@ def source_bounds(bounds: BoundsTuple, factor: float) -> Bounds | None:
 def select_region(
     features: list[Feature], boundary_features: list[Feature], aperture_axes: list[Axis],
     annotation_anchors: list[XY], dimension_anchors: list[XY], budget: Budget, diagnostics: Diagnostics,
-    *, include_connected_boundaries: bool = False,
+    *, include_connected_boundaries: bool = False, ranked_out: list[BoundsTuple] | None = None,
 ) -> tuple[set[str], BoundsTuple | None, bool]:
+    """Choose one floor region. When ``ranked_out`` is given and regions compete,
+    it receives the selected region's bounds followed by each competing region's
+    bounds in rank order. It is an observation only and never alters the choice."""
     walls = [feature for feature in features if feature.role == "wall"]
     if not walls:
         return set(), None, False
@@ -445,9 +448,15 @@ def select_region(
     elif other_groups:
         excluded = [walls[i].ref for _, group in other_groups for i in group]
         diagnostics.add("IGNORED_DECORATION", excluded, stage="classification", severity="info", count=len(excluded))
-    extent = main
-    if include_connected_boundaries:
-        roots = {root(i) for i in main}
-        extent = [*main, *(i for i in range(len(walls), len(geometries)) if root(i) in roots)]
-    x0, y0, x1, y1 = zip(*(geometries[i].bounds for i in extent))
-    return {walls[i].record_id for i in main}, (min(x0), min(y0), max(x1), max(y1)), bool(competing)
+    def group_bounds(group: list[int]) -> BoundsTuple:
+        extent = group
+        if include_connected_boundaries:
+            roots = {root(i) for i in group}
+            extent = [*group, *(i for i in range(len(walls), len(geometries)) if root(i) in roots)]
+        x0, y0, x1, y1 = zip(*(geometries[i].bounds for i in extent))
+        return min(x0), min(y0), max(x1), max(y1)
+
+    selected = group_bounds(main)
+    if ranked_out is not None and competing:
+        ranked_out.extend([selected, *(group_bounds(group) for group in competing)])
+    return {walls[i].record_id for i in main}, selected, bool(competing)

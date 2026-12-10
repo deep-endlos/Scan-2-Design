@@ -37,6 +37,8 @@ class Qualification:
     topology_complete: bool
     suggested_region: Bounds | None
     stages: dict[str, dict[str, int]]
+    # Competing floor regions, best first, when region selection is ambiguous.
+    candidate_regions: tuple[Bounds, ...] = ()
 
 
 def _view_bounds(evidence: NormalizedEvidence, budget: Budget) -> bool:
@@ -66,6 +68,7 @@ def _view_bounds(evidence: NormalizedEvidence, budget: Budget) -> bool:
 
 def _region(
     evidence: NormalizedEvidence, openings: OpeningHypotheses, budget: Budget, diagnostics: Diagnostics,
+    ranked: list[Bounds] | None = None,
 ) -> tuple[Bounds | None, bool]:
     if evidence.region.bounds_wcs is not None or evidence.transform is None:
         return evidence.region.bounds_wcs, False
@@ -91,15 +94,21 @@ def _region(
             if record["kind"] == "dimension":
                 dimensions.append(row.anchor_mm)
     axes = [axis for opening in openings.candidates for axis in opening.axes]
+    candidates: list[tuple[float, float, float, float]] = []
     _, bounds, competing = select_region(walls, [*walls, *connectors], axes, labels, dimensions, budget, diagnostics,
-                                         include_connected_boundaries=True)
+                                         include_connected_boundaries=True, ranked_out=candidates)
     if not bounds or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
         return None, False
-    x0, y0, x1, y1 = bounds
     margin = 600
-    region = {"min": evidence.transform.to_wcs((x0 - margin, y0 - margin)),
-              "max": evidence.transform.to_wcs((x1 + margin, y1 + margin))}
-    return region, competing or _view_bounds(evidence, budget)
+
+    def wcs(extent: tuple[float, float, float, float]) -> Bounds:
+        x0, y0, x1, y1 = extent
+        return {"min": evidence.transform.to_wcs((x0 - margin, y0 - margin)),
+                "max": evidence.transform.to_wcs((x1 + margin, y1 + margin))}
+
+    if ranked is not None:
+        ranked.extend(wcs(extent) for extent in candidates if extent[2] > extent[0] and extent[3] > extent[1])
+    return wcs(bounds), competing or _view_bounds(evidence, budget)
 
 
 def _model_annotation(row: EvidenceRecord) -> bool:
@@ -167,7 +176,8 @@ def qualify_drawing(
     openings = detect_openings(evidence, budget)
     stage("opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
     start, before = perf_counter(), budget.remaining
-    suggested, competing = _region(evidence, openings, budget, diagnostics)
+    ranked: list[Bounds] = []
+    suggested, competing = _region(evidence, openings, budget, diagnostics, ranked)
     auto_selected = bool(suggested and not competing and evidence.region.status == "unresolved")
     if auto_selected:
         evidence = _scope(evidence, suggested, budget)
@@ -219,7 +229,8 @@ def qualify_drawing(
     issues.extend(issue for issue in associations.issues
                   if issue.code != "CANONICAL_HOST_PENDING" or not hosted.intersection(issue.candidate_ids))
     return Qualification(evidence, walls, openings, associations, structure, tuple(hosts), document,
-                         tuple(review), tuple(issues), diagnostics.result(), complete, suggested, stages)
+                         tuple(review), tuple(issues), diagnostics.result(), complete, suggested, stages,
+                         tuple(ranked) if competing else ())
 
 
 def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
