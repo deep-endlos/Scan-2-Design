@@ -572,6 +572,28 @@ main.shell {
 .notice p + .actions {
   margin-top: 0.45rem;
 }
+/* Where a vertical dimension came from: measured, default or entered. */
+.cad-origin {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid #8fa79a;
+  border-radius: 999px;
+  font-size: 0.82em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cad-origin[data-origin="assumed"] {
+  border-color: #c9a227;
+  background: #fff7dc;
+}
+.cad-origin[data-origin="measured"] {
+  border-color: #6f9b7e;
+  background: #e6f2e9;
+}
+.cad-origin[data-origin="entered"] {
+  border-color: #6c86b0;
+  background: #e8eef8;
+}
 .progress-area {
   display: grid;
   gap: 0.55rem;

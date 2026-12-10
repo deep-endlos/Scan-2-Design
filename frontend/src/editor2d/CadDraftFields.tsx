@@ -6,9 +6,12 @@ import {
 } from "@scan-design/shared";
 import type { PlanSelection } from "./commands";
 import {
-  acceptRange,
+  assumeDefault,
   cadDesignDefaults,
+  enteredRange,
   suggestedRange,
+  verticalOrigin,
+  verticalOriginLabel,
 } from "./cad-dimension-suggestions";
 
 type Level = CadEditableDraft["level"];
@@ -22,67 +25,157 @@ export const unknownCadElevation: CadVerticalEvidence = {
   sourceRefs: [],
 };
 
-export function CadOpeningSuggestions({
+/**
+ * One action accepts every pending suggested dimension (openings, columns and
+ * beams) as assumptions under a single shared confirmation ID.
+ */
+export function CadDimensionSuggestions({
   level,
   onChange,
 }: {
   level: Level;
   onChange: (level: Level) => void;
 }) {
-  const { openings, walls, ceilingHeightMm } = level;
+  const { openings, structural, walls, ceilingHeightMm } = level;
   const pending = useMemo(() => {
     const heights = new Map(
       walls.map((wall) => [wall.id, wall.heightMm ?? ceilingHeightMm]),
     );
-    return openings.flatMap((opening) => {
-      const proposal = suggestedRange(opening, ceilingHeightMm);
-      const height = heights.get(opening.wallId);
+    const features = [
+      ...openings,
+      ...structural.filter(({ status }) => status !== "dismissed"),
+    ];
+    return features.flatMap((feature) => {
+      const proposal = suggestedRange(feature, ceilingHeightMm);
+      const height =
+        "wallId" in feature ? heights.get(feature.wallId) : undefined;
       return proposal
         ? [
             {
-              opening,
+              id: feature.id,
+              sourceRefs: feature.vertical.sourceRefs,
               proposal,
               fits: height == null || proposal.topMm <= height,
             },
           ]
         : [];
     });
-  }, [openings, walls, ceilingHeightMm]);
+  }, [openings, structural, walls, ceilingHeightMm]);
   if (!pending.length) return null;
   const eligible = pending.filter(({ fits }) => fits);
   const defaults = cadDesignDefaults;
+  const hasStructure = structural.some(({ status }) => status !== "dismissed");
   return (
-    <section className="notice" aria-label="Suggested opening dimensions">
+    <section className="notice" aria-label="Suggested dimensions">
       <p>
-        Suggested dimensions · Doors {defaults.doorHeightMm} mm high. Windows{" "}
-        {defaults.windowHeightMm} mm high with a {defaults.windowSillMm} mm
-        sill. These are provisional design values.
+        Heights are not in a 2D drawing, so we suggest standard values: doors{" "}
+        {defaults.doorHeightMm} mm high, windows {defaults.windowHeightMm} mm
+        high on a {defaults.windowSillMm} mm sill
+        {hasStructure
+          ? `, columns floor to ceiling and beams ${defaults.beamDepthMm} mm deep below the ceiling`
+          : ""}
+        . They are saved as suggested defaults, and you can change any of them
+        later.
       </p>
       <button
         type="button"
         disabled={!eligible.length}
         onClick={() => {
+          const confirmationId = crypto.randomUUID();
           const accepted = new Map(
-            eligible.map(({ opening, proposal }) => [
-              opening.id,
-              acceptRange(proposal, opening.vertical.sourceRefs),
+            eligible.map(({ id, proposal, sourceRefs }) => [
+              id,
+              assumeDefault(proposal, sourceRefs, confirmationId),
             ]),
           );
+          const apply = <T extends Opening | Structure>(feature: T): T => {
+            const vertical = accepted.get(feature.id);
+            return vertical ? { ...feature, vertical } : feature;
+          };
           onChange({
             ...level,
-            openings: openings.map((opening) => {
-              const vertical = accepted.get(opening.id);
-              return vertical ? { ...opening, vertical } : opening;
-            }),
+            openings: openings.map(apply),
+            structural: structural.map(apply),
           });
         }}
       >
-        Accept suggested opening dimensions
+        Accept all suggested dimensions
       </button>
       {eligible.length < pending.length && (
         <p>Set an individual height for openings below the standard height.</p>
       )}
     </section>
+  );
+}
+
+/** Columns and beams found in the drawing, confirmed together in one step. */
+export function CadStructuralAlerts({
+  level,
+  onChange,
+  onSelect,
+}: {
+  level: Level;
+  onChange: (level: Level) => void;
+  onSelect: (selection: PlanSelection) => void;
+}) {
+  const suggested = level.structural.filter(
+    ({ status }) => status === "suggested",
+  );
+  if (!suggested.length) return null;
+  const count = (kind: Structure["kind"]) =>
+    suggested.filter((item) => item.kind === kind).length;
+  const describe = (kind: Structure["kind"], name: string) => {
+    const n = count(kind);
+    return n ? `${n} possible ${name}${n === 1 ? "" : "s"}` : undefined;
+  };
+  const found = [describe("column", "column"), describe("beam", "beam")]
+    .filter(Boolean)
+    .join(" and ");
+  return (
+    <section className="notice" aria-label="Structural alerts">
+      <p>
+        We found {found}. Confirm them to include them in the 3D model, or
+        select one to change or dismiss it. These come from the drawing and are
+        not a structural survey.
+      </p>
+      <ul className="issue-list">
+        {suggested.map(({ id, kind }, index) => (
+          <li key={id}>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onSelect({ type: "structural", id })}
+            >
+              {kind === "beam" ? "Beam" : "Column"} {index + 1}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        onClick={() =>
+          onChange({
+            ...level,
+            structural: level.structural.map((item) =>
+              item.status === "suggested"
+                ? { ...item, status: "confirmed" }
+                : item,
+            ),
+          })
+        }
+      >
+        Confirm all structural alerts
+      </button>
+    </section>
+  );
+}
+
+function OriginMarker({ vertical }: { vertical: CadVerticalEvidence }) {
+  const origin = verticalOrigin(vertical);
+  return (
+    <span className="cad-origin" data-origin={origin}>
+      {verticalOriginLabel[origin]}
+    </span>
   );
 }
 
@@ -263,8 +356,12 @@ function CadFeatureFields({
           )
             return vertical;
           if (measured && moved) return unknownCadElevation;
-          return acceptRange(
+          // Keeping the suggested default records an assumption under the
+          // shared policy; typing a different value records the user's value.
+          return enteredRange(
+            opening && kind ? kind : feature.kind,
             { bottomMm, topMm },
+            level.ceilingHeightMm,
             moved ? [] : vertical.sourceRefs,
           );
         }
@@ -277,10 +374,13 @@ function CadFeatureFields({
             : feature.kind[0]!.toUpperCase() + feature.kind.slice(1)}
         </legend>
         <p>
+          <OriginMarker vertical={vertical} />{" "}
           {measured
             ? "Measured in the source drawing."
             : known
-              ? "Accepted dimensions relative to the floor."
+              ? vertical.status === "assumed"
+                ? "A standard value you accepted. Enter a different value if you know the real one."
+                : "Dimensions you entered, relative to the floor."
               : vertical.status === "unknown"
                 ? suggested
                   ? "Source elevations are unknown. Suggested design dimensions are provisional."

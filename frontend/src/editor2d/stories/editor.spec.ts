@@ -155,25 +155,71 @@ test("edits a zero-room CAD draft with unknown vertical evidence and canonical f
   await expect(page.getByTestId("cad-draft")).toContainText(
     '"status":"user_confirmed"',
   );
+  const origin = page.locator(".cad-origin");
+  await expect(origin).toHaveText("Entered by you");
+  const setCeiling = async (value: string) => {
+    await page.getByLabel("Height (mm)", { exact: true }).fill(value);
+    await page
+      .getByRole("button", { name: /height/, exact: false })
+      .filter({ hasText: /^(Confirm|Apply) height$/ })
+      .click();
+  };
+  // A ceiling edit refreshes a proposal that has not been accepted.
+  await picker.selectOption({ label: "Beam 1" });
+  await expect(page.getByText("Source confidence unavailable.")).toBeVisible();
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2400");
+  await setCeiling("2800");
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
   await picker.selectOption({ label: "Window 1" });
   await expect(picker).toHaveValue(JSON.stringify(["opening", "open_window"]));
   await expect(page.getByLabel("Opening height (mm)")).toHaveValue("1200");
   await expect(page.getByLabel("Sill (mm)")).toHaveValue("900");
+  await expect(origin).toHaveText("Not in the drawing");
   await page
-    .getByRole("button", { name: "Accept suggested opening dimensions" })
+    .getByRole("button", { name: "Accept all suggested dimensions" })
     .click();
   await expect(page.getByLabel("Opening height (mm)")).toHaveValue("1200");
+  await expect(origin).toHaveText("Suggested default");
+  const draft = JSON.parse(
+    (await page.getByTestId("cad-draft").textContent()) ?? "{}",
+  ) as { level: { openings: Feature[]; structural: Feature[] } };
+  type Feature = {
+    id: string;
+    vertical: { status: string; policyId?: string; confirmationId?: string };
+  };
+  const features = [...draft.level.openings, ...draft.level.structural];
+  const accepted = features.filter(
+    ({ vertical }) => vertical.status === "assumed",
+  );
+  expect(accepted.length).toBeGreaterThan(1);
+  expect(
+    new Set(accepted.map(({ vertical }) => vertical.confirmationId)).size,
+  ).toBe(1);
+  expect(
+    accepted.every(
+      ({ vertical }) => vertical.policyId === "residential_defaults_v1",
+    ),
+  ).toBe(true);
+  // The individual override stays a typed value.
+  expect(
+    features.find(({ id }) => id === "open_overlap_second")?.vertical.status,
+  ).toBe("user_confirmed");
   await picker.selectOption({ label: "Door 2" });
   await expect(page.getByLabel("Opening height (mm)")).toHaveValue("2050");
+  await expect(origin).toHaveText("Entered by you");
+  // Accepted values are preserved by a later ceiling edit.
   await picker.selectOption({ label: "Beam 1" });
-  await expect(page.getByText("Source confidence unavailable.")).toBeVisible();
-  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2400");
-  await page.getByLabel("Height (mm)", { exact: true }).fill("2800");
-  await page
-    .getByRole("button", { name: /height/, exact: false })
-    .filter({ hasText: /^(Confirm|Apply) height$/ })
-    .click();
   await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
+  await setCeiling("3000");
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
+  await expect(origin).toHaveText("Suggested default");
+  const alerts = page.getByRole("region", { name: "Structural alerts" });
+  if (await alerts.count()) {
+    await alerts
+      .getByRole("button", { name: "Confirm all structural alerts" })
+      .click();
+    await expect(alerts).toHaveCount(0);
+  }
   await expect(page.getByTestId("cad-draft")).toContainText('"rooms":[]');
 });
 

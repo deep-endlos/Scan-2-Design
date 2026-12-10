@@ -36,7 +36,8 @@ import {
 } from "./Inspector";
 import {
   CadDraftFields,
-  CadOpeningSuggestions,
+  CadDimensionSuggestions,
+  CadStructuralAlerts,
   unknownCadElevation,
 } from "./CadDraftFields";
 import { dimensionLabel, distance, positive } from "./coordinates";
@@ -548,10 +549,20 @@ function LevelEditor({
         />
         <aside className="sd2d-inspector" aria-label="Plan properties">
           {cadDraft && onCadChange && (
-            <CadOpeningSuggestions
-              level={cadDraft.level}
-              onChange={changeCad}
-            />
+            <>
+              <CadDimensionSuggestions
+                level={cadDraft.level}
+                onChange={changeCad}
+              />
+              <CadStructuralAlerts
+                level={cadDraft.level}
+                onChange={changeCad}
+                onSelect={(item) => {
+                  changeMode("select");
+                  select(item);
+                }}
+              />
+            </>
           )}
           <EntityPicker
             level={level}
