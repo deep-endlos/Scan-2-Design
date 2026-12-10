@@ -58,6 +58,11 @@ class AuthoredEntity:
     layer: str = "0"
     paper: bool = False
     layout: str | None = None
+    # File-order position among BLOCKS and ENTITIES records, and the containing
+    # block for BLOCKS records. Used only to derive a reference for an entity
+    # that has no authored handle.
+    ordinal: int = -1
+    block: str | None = None
 
 
 @dataclass(slots=True)
@@ -65,6 +70,7 @@ class SourceInventory:
     header: dict[str, str] = field(default_factory=dict)
     entities: dict[str, AuthoredEntity] = field(default_factory=dict)
     unhandled: int = 0
+    unhandled_entities: list[AuthoredEntity] = field(default_factory=list)
     tags: int = 0
     missing_eof: bool = False
     encoding: str = "cp1252"
@@ -89,6 +95,9 @@ def inspect_source(contents: bytes) -> SourceInventory:
     authored_handle: str | None = None
     in_control = 0
     count = 0
+    ordinal = 0
+    block: str | None = None
+    block_header = False
     eof = False
 
     def finish_entity() -> None:
@@ -96,6 +105,7 @@ def inspect_source(contents: bytes) -> SourceInventory:
             return
         if authored_handle is None:
             inventory.unhandled += 1
+            inventory.unhandled_entities.append(authored)
         elif authored_handle in inventory.entities:
             raise EngineError("DXF_PARSE_FAILED")
         else:
@@ -117,6 +127,9 @@ def inspect_source(contents: bytes) -> SourceInventory:
             elif code == 0:
                 finish_entity()
                 authored, authored_handle, in_control = None, None, 0
+                block_header = section == "BLOCKS" and value == "BLOCK"
+                if block_header or value == "ENDBLK":
+                    block = None
                 if value == "SECTION" and not section:
                     next_section = True
                 elif value == "ENDSEC" and section:
@@ -128,7 +141,9 @@ def inspect_source(contents: bytes) -> SourceInventory:
                     count += 1
                     limits.check_limit(count, limits.MAX_SOURCE_RECORDS)
                     if section in {"BLOCKS", "ENTITIES"} and value not in {"BLOCK", "ENDBLK", "SEQEND", "VERTEX"}:
-                        authored = AuthoredEntity(value, section)
+                        authored = AuthoredEntity(value, section, ordinal=ordinal,
+                                                  block=block if section == "BLOCKS" else None)
+                        ordinal += 1
                 elif not seen_sections:
                     raise EngineError("UNSUPPORTED_FORMAT")
                 else:
@@ -141,6 +156,8 @@ def inspect_source(contents: bytes) -> SourceInventory:
                         raise EngineError("DXF_PARSE_FAILED")
                     inventory.header[variable] = value
                     variable = ""
+            elif block_header and code == 2 and block is None:
+                block = value
             elif authored is not None:
                 if code == 102 and value.startswith("{"):
                     in_control += 1

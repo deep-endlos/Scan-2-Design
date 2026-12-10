@@ -19,11 +19,18 @@ class InsertInstance(TypedDict):
     block: str
     row: int
     column: int
+    # Present only when the INSERT has no authored handle. See EntityRef.
+    provenance: NotRequired[Literal["derived"]]
 
 
 class EntityRef(TypedDict):
+    # An authored DXF handle, or for an entity without one a derived token
+    # "~" + 16 hex digits that never matches the authored handle grammar.
     handle: str
     insertPath: list[InsertInstance]
+    provenance: NotRequired[Literal["derived"]]
+    # File-order position of a derived entity among BLOCKS and ENTITIES records.
+    ordinal: NotRequired[int]
 
 
 class ModelSpace(TypedDict):

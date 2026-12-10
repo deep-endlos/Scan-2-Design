@@ -37,6 +37,19 @@ IngestionCode = Literal[
 ]
 IgnoredReason = Literal["decoration", "unsupported", "out_of_plane"]
 DECORATION = {"VIEWPORT", "LEADER", "MLEADER", "MULTILEADER", "POINT", "ATTDEF"}
+DERIVED_REF_PROFILE = "scan-design/cad-derived-ref/1"
+
+
+def derived_handle(digest: str, ordinal: int, entity_type: str) -> str:
+    """Name an entity that has no authored handle, for example in an R12 file.
+
+    The token depends only on the verified source digest, the entity's file
+    order position and its type, so the same bytes always give the same
+    token. The "~" prefix is outside the hexadecimal handle grammar, so a
+    derived token can never be mistaken for an authored handle.
+    """
+    seed = f"{DERIVED_REF_PROFILE}\n{digest}\n{ordinal}\n{entity_type}\n"
+    return "~" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
 ENTITY_ERRORS = (DXFError, ValueError, TypeError, AttributeError, IndexError, KeyError, ArithmeticError, GEOSException)
 
 
@@ -74,6 +87,67 @@ class Reader:
         self.layer_names: dict[str, str] = {}
         self.layer_counts: dict[str, Counter[str]] = {}
         self.types: dict[str, Counter[str]] = {}
+        # ezdxf handle -> source entity, for entities without an authored handle.
+        self.derived: dict[str, AuthoredEntity] = {}
+
+    def derive_unhandled(self) -> None:
+        """Pair entities that lack an authored handle with ezdxf's loaded entities.
+
+        Pairing is per container (model space, paper space or block) in file
+        order and requires the same sequence of entity types. A container
+        whose sequences differ keeps the previous behaviour: its entities are
+        skipped and counted as unsupported. Drawings whose entities all have
+        authored handles are not affected.
+        """
+        if not self.source.unhandled_entities:
+            return
+        authored = self.source.entities
+        pending: dict[tuple[str, str], list[AuthoredEntity]] = {}
+        for raw in self.source.unhandled_entities:
+            key = ("block", (raw.block or "").casefold()) if raw.section == "BLOCKS" else (
+                "paper" if raw.paper else "model", "")
+            pending.setdefault(key, []).append(raw)
+        loaded: dict[tuple[str, str], list[DXFEntity]] = {}
+
+        def collect(key: tuple[str, str], container) -> None:
+            rows = loaded.setdefault(key, [])
+            for entity in container:
+                self.budget.visit()
+                if (entity.dxf.handle or "").upper() in authored:
+                    continue
+                rows.append(entity)
+                # In the file, an INSERT's attributes follow it in the same container.
+                if isinstance(entity, Insert):
+                    rows.extend(item for item in entity.attribs if (item.dxf.handle or "").upper() not in authored)
+
+        for layout in self.doc.layouts:
+            collect(("model", "") if layout.is_modelspace else ("paper", ""), layout)
+        for block in self.doc.blocks:
+            if not block.is_any_layout:
+                collect(("block", block.name.casefold()), block)
+        for key, raws in pending.items():
+            entities = loaded.get(key, [])
+            if [raw.entity_type for raw in raws] != [entity.dxftype() for entity in entities]:
+                continue
+            for raw, entity in zip(raws, entities, strict=True):
+                self.derived[(entity.dxf.handle or "").upper()] = raw
+
+    def resolve(self, handle: str) -> tuple[AuthoredEntity | None, dict]:
+        """Return the source entity and the reference fields for an ezdxf handle."""
+        raw = self.derived.get(handle)
+        if raw is not None:
+            token = derived_handle(self.digest, raw.ordinal, raw.entity_type)
+            return raw, {"handle": token, "provenance": "derived", "ordinal": raw.ordinal}
+        return self.source.entities.get(handle), {"handle": handle}
+
+    @staticmethod
+    def entity_ref(identity: dict, insert_path: list[InsertInstance]) -> EntityRef:
+        # Keep the authored key order: record IDs hash the serialized reference.
+        ref: EntityRef = {"handle": identity["handle"], "insertPath": insert_path}
+        if "provenance" in identity:
+            ref["provenance"] = identity["provenance"]
+            ref["ordinal"] = identity["ordinal"]
+        return ref
 
     def layer(self, name: str) -> str:
         key = bounded_name(name or "0").casefold()
@@ -105,8 +179,9 @@ class Reader:
             transparency=transparency,
         )
         handle = entity.dxf.handle.upper()
+        raw = self.derived.get(handle) or self.source.entities[handle]
         return EntityDetails(
-            owner_handle=self.source.entities[handle].owner, style=effective,
+            owner_handle=raw.owner, style=effective,
             authored_color=color, authored_linetype=linetype, authored_lineweight=weight, authored_true_color=raw_rgb,
             text_style=bounded_name(dxf.style) if isinstance(entity, (MText, Text)) else None,
         )
@@ -156,18 +231,18 @@ class Reader:
     ) -> None:
         self.budget.visit()
         handle = (entity.dxf.handle or "").upper()
-        raw = self.source.entities.get(handle)
+        raw, identity = self.resolve(handle)
         if raw is None or raw.entity_type != entity.dxftype():
             self.report("UNSUPPORTED_ENTITY")
             return
         if not isinstance(entity, DXFGraphic):
-            self.ignore_authored(handle, raw, space, insert_path, parent_layer)
+            self.ignore_authored(identity, raw, space, insert_path, parent_layer)
             return
 
         name = bounded_name(entity.dxf.layer)
         layer = parent_layer if name == "0" and insert_path else self.layer(name)
         common: Record = {
-            "id": "", "entityType": raw.entity_type, "ref": {"handle": handle, "insertPath": insert_path},
+            "id": "", "entityType": raw.entity_type, "ref": self.entity_ref(identity, insert_path),
             "space": space, "authoredLayer": name, "effectiveLayer": layer,
         }
         details = self.detail(entity, layer, parent_style)
@@ -255,7 +330,10 @@ class Reader:
                 self.budget.visit()
                 grid = Vec3(column * entity.dxf.column_spacing, row * entity.dxf.row_spacing)
                 offset = ocs.to_wcs(grid.rotate_deg(entity.dxf.rotation)) if grid else grid
-                instance = {"handle": common["ref"]["handle"], "block": block_name, "row": row, "column": column}
+                instance: InsertInstance = {
+                    "handle": common["ref"]["handle"], "block": block_name, "row": row, "column": column}
+                if common["ref"].get("provenance") == "derived":
+                    instance["provenance"] = "derived"
                 path = [*common["ref"]["insertPath"], instance]
                 transform = matrix * Matrix44.translate(*offset) * parent if offset else matrix * parent
                 matrix_values = tuple(transform)
@@ -272,11 +350,11 @@ class Reader:
         return bounded_name(raw.layer.encode("latin-1").decode(self.source.encoding, errors="replace"))
 
     def ignore_authored(
-        self, handle: str, raw: AuthoredEntity, space: Space, path: list[InsertInstance], parent_layer: str = "0",
+        self, identity: dict, raw: AuthoredEntity, space: Space, path: list[InsertInstance], parent_layer: str = "0",
     ) -> None:
         name = self.authored_layer(raw)
         layer = parent_layer if name == "0" and path else self.layer(name)
-        common: Record = {"id": "", "entityType": raw.entity_type, "ref": {"handle": handle, "insertPath": path},
+        common: Record = {"id": "", "entityType": raw.entity_type, "ref": self.entity_ref(identity, path),
                           "space": space, "authoredLayer": name, "effectiveLayer": layer}
         details = EntityDetails(owner_handle=raw.owner, style=self.metadata.layer_styles.get(layer, EntityStyle()))
         self.ignore(common, details, "unsupported", "UNSUPPORTED_ENTITY")
@@ -305,11 +383,12 @@ class Reader:
             names[layout.name.casefold()] = space
         visited: set[str] = set()
         identity = Matrix44()
+        self.derive_unhandled()
         for layout in self.doc.layouts:
             fallback = names[layout.name.casefold()]
             for entity in layout:
                 handle = (entity.dxf.handle or "").upper()
-                raw = self.source.entities.get(handle)
+                raw = self.derived.get(handle) or self.source.entities.get(handle)
                 if raw is None or raw.entity_type != entity.dxftype() or handle in visited:
                     continue
                 visited.add(handle)
@@ -324,11 +403,12 @@ class Reader:
                 continue
             space = source_space(raw, ownership, names, {"kind": "unknown"})
             self.inventory(self.authored_layer(raw), raw.entity_type, space)
-            self.ignore_authored(handle, raw, space, [])
+            self.ignore_authored({"handle": handle}, raw, space, [])
             lost_roots += 1
 
         unsupported_audit = self.metadata.audit_fixes.get(AuditError.REMOVED_INVALID_GRAPHIC_ENTITY, 0)
-        self.report("UNSUPPORTED_ENTITY", count=self.source.unhandled + int(self.metadata.recovered) + max(0, unsupported_audit - lost_roots))
+        unhandled = self.source.unhandled - len(self.derived)
+        self.report("UNSUPPORTED_ENTITY", count=unhandled + int(self.metadata.recovered) + max(0, unsupported_audit - lost_roots))
         self.metadata.top_level_types = {space: dict(types) for space, types in self.types.items()}
         for layer in sorted(self.layer_names.values(), key=str.casefold):
             counts = self.layer_counts.get(layer, Counter())
