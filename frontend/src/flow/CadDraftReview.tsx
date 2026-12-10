@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { isDerivedSourceRef } from "@scan-design/shared";
 import type { CadEditableDraft, CadStoredEvidence } from "@scan-design/shared";
 import { cadSceneDependencies } from "@scan-design/shared/scene";
 import { errorMessage, request } from "../api/client";
@@ -119,6 +120,16 @@ export function CadDraftReview({
     () => trace && indexEvidence(trace, draft.level),
     [trace, draft.level],
   );
+  // Legacy and R12 drawings may have no entity handles. Their source links
+  // use derived references, which locate an entity only approximately.
+  const approximate = useMemo(
+    () =>
+      !!trace &&
+      trace.elements.some(({ sourceRefs }) =>
+        sourceRefs.some(isDerivedSourceRef),
+      ),
+    [trace],
+  );
   const kinds = new Map(
     [...draft.level.openings, ...draft.level.structural].map(({ id, kind }) => [
       id,
@@ -127,6 +138,12 @@ export function CadDraftReview({
   );
   return (
     <>
+      {approximate && (
+        <p className="notice" role="note">
+          This drawing has no entity handles, so links to the source drawing are
+          approximate.
+        </p>
+      )}
       {dimensions.some(({ ids }) => ids.length > 0) && (
         <details className="notice" open>
           <summary>Vertical dimensions and structural review</summary>
