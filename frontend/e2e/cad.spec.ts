@@ -344,12 +344,23 @@ test.describe("CAD V3 runtime", () => {
     );
     const allOpenings = await saveMutation(page, () =>
       page
-        .getByRole("button", { name: "Accept suggested opening dimensions" })
+        .getByRole("button", { name: "Accept all suggested dimensions" })
         .click(),
     );
+    const batch = new Set<string>();
+    for (const { vertical } of [
+      ...allOpenings.cadV3!.draft.level.openings,
+      ...allOpenings.cadV3!.draft.level.structural,
+    ]) {
+      expect(vertical).toMatchObject({
+        status: "assumed",
+        policyId: "residential_defaults_v1",
+      });
+      if (vertical.status === "assumed") batch.add(vertical.confirmationId);
+    }
+    expect(batch.size).toBe(1);
     for (const opening of allOpenings.cadV3!.draft.level.openings) {
       expect(opening.vertical).toMatchObject({
-        status: "user_confirmed",
         bottomMm: opening.kind === "window" ? 900 : 0,
         topMm: 2100,
       });
@@ -463,6 +474,100 @@ test.describe("CAD V3 runtime", () => {
     expect(await (await page.request.get(tracePath)).json()).toEqual(trace);
   });
 
+  test("@cad-v3 house reaches Design Studio by confirming suggestions", async ({
+    page,
+  }, info) => {
+    test.setTimeout(150_000);
+    const path = await createProject(page, "V3 house minimal path");
+    const input = await upload(page, path, "house");
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    const initial = await floorplan(page, path);
+    const ref = initial.cadV3!.traceRef;
+    expect(ref.sourceSha256).toBe(input.sha256);
+    // Decisions the owner's flow asks for: one height, accept suggestions,
+    // confirm the structural alerts. Each is one click and one saved version.
+    const decisions: string[] = [];
+    const decide = async (name: string, action: () => Promise<unknown>) => {
+      decisions.push(name);
+      return saveMutation(page, action);
+    };
+    await decide("Confirm ceiling height", () =>
+      page.getByRole("button", { name: "Confirm height" }).click(),
+    );
+    const accepted = await decide("Accept all suggested dimensions", () =>
+      page
+        .getByRole("button", { name: "Accept all suggested dimensions" })
+        .click(),
+    );
+    const features = [
+      ...accepted.cadV3!.draft.level.openings,
+      ...accepted.cadV3!.draft.level.structural,
+    ];
+    expect(features).toHaveLength(15);
+    expect(
+      features.every(
+        ({ vertical }) =>
+          vertical.status === "assumed" &&
+          vertical.policyId === "residential_defaults_v1",
+      ),
+    ).toBe(true);
+    expect(
+      new Set(
+        features.map(({ vertical }) =>
+          vertical.status === "assumed" ? vertical.confirmationId : "",
+        ),
+      ).size,
+    ).toBe(1);
+    const confirmed = await decide("Confirm all structural alerts", () =>
+      page
+        .getByRole("region", { name: "Structural alerts" })
+        .getByRole("button", { name: "Confirm all structural alerts" })
+        .click(),
+    );
+    expect(
+      confirmed.cadV3!.draft.level.structural.map(({ status }) => status),
+    ).toEqual(["confirmed", "confirmed", "confirmed"]);
+    const picker = page.getByLabel("Plan element");
+    let roomTyping = 0;
+    for (const { id } of confirmed.cadV3!.draft.level.rooms) {
+      await picker.selectOption(JSON.stringify(["room", id]));
+      await saveMutation(page, () =>
+        page.getByLabel("Room type").selectOption("living"),
+      );
+      roomTyping += 2;
+    }
+    const flow = [
+      "Run layout validation",
+      "Generate 3D model",
+      "Run final validation",
+      "Continue to Design Studio",
+    ];
+    for (const name of flow) await page.getByRole("button", { name }).click();
+    await expect(
+      page.getByRole("heading", { name: "Design Studio" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("3D model", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => (await project(page, path)).status)
+      .toBe("ready_for_design");
+    const final = (await floorplan(page, path)).cadV3!;
+    expect(final.traceRef).toEqual(ref);
+    await writeFile(
+      info.outputPath("house-actions.json"),
+      JSON.stringify({
+        decisions,
+        decisionCount: decisions.length,
+        previousDecisionBaseline: 5,
+        roomTypingInputs: roomTyping,
+        flowClicks: flow.length,
+        totalAfterUpload: decisions.length + roomTyping + flow.length,
+        versions: final ? (await floorplan(page, path)).version : undefined,
+      }),
+    );
+  });
+
   test("@cad-v3 rectangle reaches Babylon and Design Studio after explicit confirmation", async ({
     page,
   }, info) => {
@@ -540,18 +645,21 @@ test.describe("CAD V3 runtime", () => {
       Buffer.from(unitless),
     );
     await expect(
-      page.getByRole("heading", { name: "CAD V3 extraction review" }),
+      page.getByRole("heading", {
+        name: "Which unit was this drawing made in?",
+      }),
     ).toBeVisible();
-    await expect(page.getByText("Confirm the drawing units.")).toBeVisible();
+    await expect(page.getByText(/AMBIGUOUS_UNITS/)).toHaveCount(0);
     expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
-    await page
-      .getByRole("button", { name: "Retry CAD V3 with choices" })
-      .click();
+    await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("alert")).toContainText(
-      "Provide the drawing choices",
+      "Choose the unit the drawing was made in.",
     );
-    await page.getByLabel("Drawing units").selectOption("mm");
-    await page.getByRole("button", { name: "Try CAD V2 fallback" }).click();
+    await page.getByLabel(/what unit this drawing uses/).selectOption("mm");
+    await page.getByText("More options").click();
+    await page
+      .getByRole("button", { name: "Try the previous importer" })
+      .click();
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -629,6 +737,10 @@ type MatrixTrial = {
   sha256: string;
   expected: "extracted" | "review_required";
   overrides?: CadExtractionOverrides;
+  /** Pick the suggested floor plan in the region step, then continue. */
+  via?: "region";
+  /** Expected plain-language heading of a terminal review. */
+  heading?: string;
 };
 
 const matrixFile = process.env.SD_CAD_V3_MATRIX;
@@ -662,6 +774,28 @@ for (const trial of matrix) {
       return { job, outcome: job.result.outcome };
     }
     let { job, outcome } = await terminal();
+    let actionsToEditor = 0;
+    if (trial.via === "region") {
+      expect(outcome.status).toBe("review_required");
+      await expect(
+        page.getByRole("heading", { name: "Choose the floor plan" }),
+      ).toBeVisible();
+      await expect(page.getByText(/AMBIGUOUS_REGION/)).toHaveCount(0);
+      const first = page.getByRole("button", {
+        name: "Floor plan 1 (suggested)",
+      });
+      const extract = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith("/cad-extract"),
+      );
+      await first.click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      actionsToEditor = 2;
+      const accepted = await extract;
+      expect(accepted.status()).toBe(202);
+      ({ job, outcome } = await terminal((await accepted.json()).jobId));
+    }
     if (overrides) {
       expect(outcome.status).toBe("review_required");
       const response = await page.request.post(
@@ -683,6 +817,7 @@ for (const trial of matrix) {
       queueMs: Date.parse(job.startedAt!) - Date.parse(job.createdAt),
       workerMs: Date.parse(job.finishedAt) - Date.parse(job.startedAt!),
       outcome: outcome.status,
+      actionsToEditor,
     };
     let record: object;
     if (outcome.status === "extracted") {
@@ -709,6 +844,16 @@ for (const trial of matrix) {
           )
         ).json(),
       );
+      if (
+        trace.trace.elements.some(({ sourceRefs }) =>
+          sourceRefs.some((source) => "provenance" in source),
+        )
+      )
+        await expect(
+          page.getByText(
+            "This drawing has no entity handles, so links to the source drawing are approximate.",
+          ),
+        ).toHaveCount(1);
       record = {
         ...detail,
         uploadToLayoutMs,
@@ -820,12 +965,25 @@ for (const trial of matrix) {
         },
       };
     } else {
+      const questions = page.getByRole("form", { name: "Drawing questions" });
+      await expect(questions).toBeVisible();
+      if (trial.heading)
+        await expect(
+          questions.getByRole("heading", { name: trial.heading }),
+        ).toBeVisible();
       await expect(
-        page.getByRole("heading", { name: "CAD V3 extraction review" }),
-      ).toBeVisible();
+        questions.getByText(/AMBIGUOUS_|INCOMPLETE_TOPOLOGY|MISSING_DIMENSION/),
+      ).toHaveCount(0);
       expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
       expect(outcome.v3).toBeDefined();
-      record = { ...detail, reasons: outcome.reasons };
+      record = {
+        ...detail,
+        reasons: outcome.reasons,
+        heading: await questions.getByRole("heading").first().textContent(),
+        uploadAnother: await questions
+          .getByRole("button", { name: "Upload another file" })
+          .count(),
+      };
     }
     await writeFile(info.outputPath("result.json"), JSON.stringify(record));
     await expect(drawing(page)).toBeVisible({ timeout: 30_000 });
