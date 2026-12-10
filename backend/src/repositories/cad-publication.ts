@@ -6,10 +6,12 @@ import {
   cadStoredEvidenceSchema,
   cadV3ExtractReviewSchema,
   cadV3ExtractSuccessSchema,
+  matchesCadDesignDefault,
   projectCadDraft,
 } from "@scan-design/shared";
 import { cadSceneDependencies } from "@scan-design/shared/scene";
 import type {
+  CadAssumedVertical,
   CadEditableDraft,
   CadPublishedDraft,
   CadVerticalEvidence,
@@ -138,18 +140,28 @@ function validVerticalEdit(
   previous: CadVerticalEvidence | undefined,
   unchangedGeometry: boolean,
   original: CadVerticalEvidence | undefined,
+  isPolicyDefault: (assumed: CadAssumedVertical) => boolean,
 ) {
   if (vertical.status === "measured")
     return (
       (unchangedGeometry && isDeepStrictEqual(vertical, previous)) ||
       isDeepStrictEqual(vertical, original)
     );
+  // A saved confirmation or accepted default carries forward only unchanged.
   if (
-    vertical.status === "user_confirmed" &&
-    previous?.status === "user_confirmed" &&
+    (vertical.status === "user_confirmed" || vertical.status === "assumed") &&
+    previous?.status === vertical.status &&
     vertical.confirmationId === previous.confirmationId
   )
     return unchangedGeometry && isDeepStrictEqual(vertical, previous);
+  // A newly accepted default must be exactly its named policy's value for the
+  // feature kind and current ceiling, and never replaces measured evidence.
+  if (
+    vertical.status === "assumed" &&
+    (!isPolicyDefault(vertical) ||
+      (unchangedGeometry && previous?.status === "measured"))
+  )
+    return false;
   return (
     !vertical.sourceRefs.length ||
     (unchangedGeometry &&
@@ -171,6 +183,7 @@ export function prepareCadDraftEdit(
 
   const previousOpenings = indexOpenings(previous);
   const originalOpenings = indexOpenings(origin.level);
+  const ceiling = level.ceilingHeightMm;
   for (const [id, feature] of indexOpenings(level)) {
     const old = previousOpenings.get(id);
     const authored = originalOpenings.get(id);
@@ -182,6 +195,8 @@ export function prepareCadDraftEdit(
         isDeepStrictEqual(feature.geometry, authored?.geometry)
           ? authored?.vertical
           : undefined,
+        (assumed) =>
+          matchesCadDesignDefault(feature.geometry.kind, assumed, ceiling),
       )
     )
       throw protectedEvidence(id, "opening.vertical");
@@ -209,6 +224,7 @@ export function prepareCadDraftEdit(
         old?.vertical,
         unchanged,
         authored?.vertical,
+        (assumed) => matchesCadDesignDefault(structure.kind, assumed, ceiling),
       )
     )
       throw protectedEvidence(structure.id, "structural.vertical");
