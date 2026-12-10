@@ -80,11 +80,7 @@ export function enteredRange(
 }
 
 export type VerticalOrigin =
-  | "measured"
-  | "assumed"
-  | "entered"
-  | "other_datum"
-  | "unknown";
+  "measured" | "assumed" | "entered" | "other_datum" | "unknown";
 
 export function verticalOrigin(vertical: CadVerticalEvidence): VerticalOrigin {
   if (vertical.status === "unknown") return "unknown";
