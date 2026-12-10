@@ -531,7 +531,9 @@ test.describe("CAD V3 runtime", () => {
     ).toEqual(["confirmed", "confirmed", "confirmed"]);
     const picker = page.getByLabel("Plan element");
     let roomTyping = 0;
-    for (const { id } of confirmed.cadV3!.draft.level.rooms) {
+    for (const { id, type } of confirmed.cadV3!.draft.level.rooms) {
+      // Only untyped rooms need a decision; a suggested type already counts.
+      if (type) continue;
       await picker.selectOption(JSON.stringify(["room", id]));
       await saveMutation(page, () =>
         page.getByLabel("Room type").selectOption("living"),
@@ -560,6 +562,10 @@ test.describe("CAD V3 runtime", () => {
         decisions,
         decisionCount: decisions.length,
         previousDecisionBaseline: 5,
+        rooms: confirmed.cadV3!.draft.level.rooms.length,
+        roomsAlreadyTyped: confirmed.cadV3!.draft.level.rooms.filter(
+          ({ type }) => type !== null,
+        ).length,
         roomTypingInputs: roomTyping,
         flowClicks: flow.length,
         totalAfterUpload: decisions.length + roomTyping + flow.length,
