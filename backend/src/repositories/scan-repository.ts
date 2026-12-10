@@ -760,7 +760,29 @@ export class ScanRepository
             "CAD_V3_INVALID_DRAFT",
             "This version has no CAD V3 draft.",
           );
-        const draft = prepareCadDraftEdit(current.cadV3, input.draft);
+        const originId = current.cadV3.traceRef.floorplanVersionId;
+        const origin =
+          originId === current.id
+            ? current
+            : await db.get("floorplan_versions", {
+                _id: originId,
+                projectId: project.id,
+                sourceId: input.sourceId,
+              });
+        if (
+          !origin?.cadV3 ||
+          !isDeepStrictEqual(origin.cadV3.traceRef, current.cadV3.traceRef)
+        )
+          throw new ApiError(
+            500,
+            "CAD_V3_LINEAGE_MISMATCH",
+            "The original CAD draft could not be resolved.",
+          );
+        const draft = prepareCadDraftEdit(
+          current.cadV3,
+          input.draft,
+          origin.cadV3.draft,
+        );
         const value = await insertVersion(
           db,
           record,

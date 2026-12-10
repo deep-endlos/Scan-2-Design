@@ -174,43 +174,67 @@ export const cadEditableDraftSchema = z
   })
   .superRefine((draft, ctx) => {
     const level = draft.level;
-    const addIssue = (message: string) =>
-      ctx.addIssue({ code: "custom", path: ["level"], message });
+    const addReferenceIssue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({
+        code: "custom",
+        path: ["level", ...path],
+        message,
+        params: { rule: "references" },
+      });
     const nodes = new Map(level.nodes.map((node) => [node.id, node]));
     const wallIds = new Map<string, number>();
     const ids = new Set([level.id]);
-    for (const { id } of [
-      ...level.nodes,
-      ...level.walls,
-      ...level.openings,
-      ...level.rooms,
-      ...level.structural,
-    ]) {
-      if (ids.has(id)) addIssue("Duplicate draft element ID.");
-      ids.add(id);
+    for (const group of [
+      "nodes",
+      "walls",
+      "openings",
+      "rooms",
+      "structural",
+    ] as const) {
+      for (const [index, { id }] of level[group].entries()) {
+        if (ids.has(id))
+          addReferenceIssue(
+            [group, index, "id"],
+            "Duplicate draft element ID.",
+          );
+        ids.add(id);
+      }
     }
-    for (const wall of level.walls) {
+    for (const [index, wall] of level.walls.entries()) {
       const a = nodes.get(wall.startNodeId);
       const b = nodes.get(wall.endNodeId);
       const length = a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
       if (!length || length > CAD_DRAFT_MAX_EXTENT_MM)
-        addIssue("Wall requires valid, distinct, bounded endpoints.");
+        addReferenceIssue(
+          ["walls", index, "endNodeId"],
+          "Wall requires valid, distinct, bounded endpoints.",
+        );
       wallIds.set(wall.id, length);
     }
-    for (const opening of level.openings) {
+    for (const [index, opening] of level.openings.entries()) {
       const length = wallIds.get(opening.wallId) ?? 0;
       if (opening.offsetMm + opening.widthMm > length + 0.000001)
-        addIssue("Opening must fit its draft host wall.");
+        addReferenceIssue(
+          ["openings", index, "wallId"],
+          "Opening must fit its draft host wall.",
+        );
     }
-    for (const room of level.rooms) {
+    for (const [index, room] of level.rooms.entries()) {
       if (room.boundaryWallIds.some((id) => !wallIds.has(id)))
-        addIssue("Room references an absent draft wall.");
+        addReferenceIssue(
+          ["rooms", index, "boundaryWallIds"],
+          "Room references an absent draft wall.",
+        );
     }
     if (
       new TextEncoder().encode(JSON.stringify(draft)).length >
       CAD_DRAFT_MAX_BYTES
     )
-      addIssue("Draft exceeds its byte budget.");
+      ctx.addIssue({
+        code: "custom",
+        path: ["level"],
+        message: "Draft exceeds its byte budget.",
+      });
   });
 
 export type CadEditableDraft = z.infer<typeof cadEditableDraftSchema>;

@@ -95,12 +95,18 @@ export function CadDraftReview({
     {
       ids: dependencies.openingElevationIds,
       type: "opening",
-      message: "Confirm bottom and top for opening",
+      message: "Review opening height",
     },
     {
-      ids: dependencies.structuralElevationIds,
+      ids: draft.level.structural
+        .filter(
+          ({ id, status }) =>
+            status === "suggested" ||
+            dependencies.structuralElevationIds.includes(id),
+        )
+        .map(({ id }) => id),
       type: "structural",
-      message: "Confirm bottom and top for structure",
+      message: "Review structural suggestion",
     },
     {
       ids: dependencies.structuralProjectionIds,

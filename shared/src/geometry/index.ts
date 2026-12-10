@@ -1,5 +1,9 @@
 export { detectRooms } from "./rooms.js";
-export { structuralElevation, suggestStructural } from "./structural.js";
+export {
+  structuralElevation,
+  structureOutline,
+  suggestStructural,
+} from "./structural.js";
 export {
   VALIDATION_DEFAULTS,
   validateFloorplan,

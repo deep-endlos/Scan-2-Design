@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   API_BASE_PATH,
   apiRoutes,
-  cadEditableDraftSchema,
   idSchema,
   inferSourceKind,
   parseFloorplanDocument,
@@ -19,6 +18,7 @@ import type {
 } from "@scan-design/shared";
 import type { JobRecord } from "../repositories/database.js";
 import type { ScanRepository } from "../repositories/scan-repository.js";
+import { parseCadDraftForSave } from "../repositories/cad-publication.js";
 import type { ProjectEvents } from "../queues/events.js";
 import { uploadKey, verifyUpload } from "../storage/upload.js";
 import type { UploadStorage } from "../storage/upload.js";
@@ -586,17 +586,11 @@ export function createApp(deps: ApiDependencies) {
       apiRoutes.saveCadDraft.body.extend({ draft: z.unknown() }),
       req.body,
     );
-    const draft = cadEditableDraftSchema.safeParse(body.draft);
-    if (!draft.success)
-      throw new ApiError(
-        422,
-        "CAD_V3_INVALID_DRAFT",
-        "The CAD V3 draft failed geometry checks.",
-      );
+    const draft = parseCadDraftForSave(body.draft);
     const result = await repository.saveCadDraft({
       ...scope,
       baseVersion: body.baseVersion,
-      draft: draft.data,
+      draft,
       ...(body.changeNote ? { changeNote: body.changeNote } : {}),
     });
     if (result.outcome === "stale")
@@ -753,6 +747,13 @@ export function createApp(deps: ApiDependencies) {
       return;
     }
     if (error instanceof ApiError) {
+      if (error.body.code === "CAD_V3_INVALID_DRAFT")
+        log({
+          event: "cad.draft_rejected",
+          requestId: res.getHeader("X-Request-Id"),
+          projectId: res.locals.projectId,
+          details: error.body.details,
+        });
       res.status(error.status).json({ error: error.body });
       return;
     }

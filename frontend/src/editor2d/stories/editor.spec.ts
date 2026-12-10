@@ -148,21 +148,32 @@ test("edits a zero-room CAD draft with unknown vertical evidence and canonical f
   await expect(picker).toHaveValue(
     JSON.stringify(["opening", "open_overlap_second"]),
   );
-  await expect(
-    page.getByText("Vertical dimensions are unknown."),
-  ).toBeVisible();
-  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("");
-  await page.getByLabel("Bottom (mm)").fill("0");
-  await page.getByLabel("Top (mm)").fill("2100");
+  await expect(page.getByText(/Source elevations are unknown/)).toBeVisible();
+  await expect(page.getByLabel("Opening height (mm)")).toHaveValue("2100");
+  await page.getByLabel("Opening height (mm)").fill("2050");
   await page.getByRole("button", { name: "Apply dimensions" }).click();
   await expect(page.getByTestId("cad-draft")).toContainText(
     '"status":"user_confirmed"',
   );
   await picker.selectOption({ label: "Window 1" });
   await expect(picker).toHaveValue(JSON.stringify(["opening", "open_window"]));
-  await expect(page.getByLabel("Top (mm)")).toHaveValue("");
+  await expect(page.getByLabel("Opening height (mm)")).toHaveValue("1200");
+  await expect(page.getByLabel("Sill (mm)")).toHaveValue("900");
+  await page
+    .getByRole("button", { name: "Accept suggested opening dimensions" })
+    .click();
+  await expect(page.getByLabel("Opening height (mm)")).toHaveValue("1200");
+  await picker.selectOption({ label: "Door 2" });
+  await expect(page.getByLabel("Opening height (mm)")).toHaveValue("2050");
   await picker.selectOption({ label: "Beam 1" });
   await expect(page.getByText("Source confidence unavailable.")).toBeVisible();
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2400");
+  await page.getByLabel("Height (mm)", { exact: true }).fill("2800");
+  await page
+    .getByRole("button", { name: /height/, exact: false })
+    .filter({ hasText: /^(Confirm|Apply) height$/ })
+    .click();
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
   await expect(page.getByTestId("cad-draft")).toContainText('"rooms":[]');
 });
 

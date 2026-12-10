@@ -773,8 +773,7 @@ function ProjectFlow({
                   key={`${id}:${save.base?.sourceId}`}
                   document={editorDocument}
                   onChange={save.edit}
-                  {...(save.acknowledgedDraft &&
-                  "levels" in save.acknowledgedDraft
+                  {...(save.acknowledgedDraft
                     ? { acknowledgedDraft: save.acknowledgedDraft }
                     : {})}
                   geometry={isCad ? cadGeometry : geometry}
@@ -812,6 +811,15 @@ function ProjectFlow({
       )}
       {editorVisible && saved && status !== "ready_for_design" && (
         <div className="actions">
+          {saved.cadV3 && (
+            <button
+              type="button"
+              disabled={busy || save.phase !== "saved"}
+              onClick={() => void save.save(saved.cadV3!.draft)}
+            >
+              Save CAD draft
+            </button>
+          )}
           {saved.cad && !saved.cad.dimensionsConfirmed && (
             <div className="notice">
               <p>

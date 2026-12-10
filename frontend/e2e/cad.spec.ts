@@ -13,9 +13,12 @@ import {
   jobSchema,
   projectDetailsSchema,
   type CadExtractionOverrides,
+  type SceneModel,
+  type SceneSurface,
 } from "@scan-design/shared";
 import { fitPlan, planToScreen } from "../src/editor2d/coordinates";
 import { levelBounds } from "../src/editor2d/PlanDrawing";
+import { buildCadSceneModel } from "@scan-design/shared/scene";
 
 const files = {
   rectangle: [
@@ -79,6 +82,60 @@ async function floorplan(page: Page, path: string) {
   const response = await page.request.get(path + "/floorplan");
   expect(response.status()).toBe(200);
   return floorplanVersionSchema.parse(await response.json());
+}
+
+async function saveMutation(page: Page, action: () => Promise<unknown>) {
+  const pending = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/cad-draft/versions"),
+  );
+  await action();
+  const response = await pending;
+  const body = await response.json();
+  expect(response.status(), JSON.stringify(body.error ?? {})).toBe(201);
+  return floorplanVersionSchema.parse(body);
+}
+
+function paintedWallAt(
+  scene: SceneModel,
+  wallId: string,
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  station: number,
+  height: number,
+) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const along = (p: SceneSurface["outer"][number]) =>
+    ((p.x - a.x) * (b.x - a.x) + (p.z - a.y) * (b.y - a.y)) / length;
+  return scene.meshes.some((mesh) => {
+    if (
+      mesh.geometry !== "surface" ||
+      mesh.metadata.kind !== "wall" ||
+      mesh.metadata.id !== wallId ||
+      !["A", "B"].includes(mesh.metadata.side ?? "")
+    )
+      return false;
+    const vertices = mesh.outer.concat(...(mesh.holes ?? []));
+    for (let i = 0; i < mesh.triangles.length; i += 3) {
+      const triangle = mesh.triangles
+        .slice(i, i + 3)
+        .map((index) => vertices[index]!);
+      const signs = triangle.map((p, k) => {
+        const q = triangle[(k + 1) % 3]!;
+        return (
+          (along(q) - along(p)) * (height - p.y) -
+          (q.y - p.y) * (station - along(p))
+        );
+      });
+      if (
+        signs.every((sign) => sign > 1e-6) ||
+        signs.every((sign) => sign < -1e-6)
+      )
+        return true;
+    }
+    return false;
+  });
 }
 
 async function upload(page: Page, path: string, fixture: keyof typeof files) {
@@ -149,9 +206,10 @@ test.describe("CAD V3 runtime", () => {
     "Needs the isolated V3 API and worker.",
   );
 
-  test("@cad-v3 house opens the registered 2D layout with explicit unknown vertical evidence", async ({
+  test("@cad-v3 house accepts dimensions, checks beam clearance and reaches Design Studio", async ({
     page,
   }, info) => {
+    test.setTimeout(150_000);
     const path = await createProject(page, "V3 house");
     const input = await upload(page, path, "house");
     await expect(
@@ -210,7 +268,7 @@ test.describe("CAD V3 runtime", () => {
       await picker.selectOption(JSON.stringify([kind, id]));
       await expect(picker).toHaveValue(JSON.stringify([kind, id]));
       await expect(
-        page.getByText("Vertical dimensions are unknown."),
+        page.getByText(/Source elevations are unknown/),
       ).toBeVisible();
     }
     await expect(picker.locator("option", { hasText: /^Door 5$/ })).toHaveCount(
@@ -278,6 +336,129 @@ test.describe("CAD V3 runtime", () => {
       edited.draft.level.rooms.find(({ id }) => id === level.rooms[0]!.id)
         ?.type,
     ).toBe("other");
+    expect(await (await page.request.get(tracePath)).json()).toEqual(trace);
+
+    await saveMutation(page, () =>
+      page.getByRole("button", { name: "Confirm height" }).click(),
+    );
+    const allOpenings = await saveMutation(page, () =>
+      page
+        .getByRole("button", { name: "Accept suggested opening dimensions" })
+        .click(),
+    );
+    for (const opening of allOpenings.cadV3!.draft.level.openings) {
+      expect(opening.vertical).toMatchObject({
+        status: "user_confirmed",
+        bottomMm: opening.kind === "window" ? 900 : 0,
+        topMm: 2100,
+      });
+    }
+    expect(
+      allOpenings.cadV3!.draft.level.structural.filter(
+        ({ kind }) => kind === "column",
+      ),
+    ).toHaveLength(2);
+    for (const { id } of level.structural.filter(
+      ({ kind }) => kind === "column",
+    )) {
+      await picker.selectOption(JSON.stringify(["structural", id]));
+      await expect(page.getByLabel("Bottom (mm)")).toHaveValue("0");
+      await expect(page.getByLabel("Top (mm)")).toHaveValue("2700");
+      await saveMutation(page, () =>
+        page.getByRole("button", { name: "Confirm structure" }).click(),
+      );
+    }
+    await picker.selectOption(JSON.stringify(["structural", beam.id]));
+    await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2400");
+    await expect(page.getByLabel("Top (mm)")).toHaveValue("2700");
+    await page.getByLabel("Bottom (mm)").fill("2000");
+    await saveMutation(page, () =>
+      page.getByRole("button", { name: "Confirm structure" }).click(),
+    );
+    await page.getByRole("button", { name: "Run layout validation" }).click();
+    await expect(
+      page.getByText(/beam crosses this opening/).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Generate 3D model" }),
+    ).toHaveCount(0);
+    await page.getByLabel("Bottom (mm)").fill("2400");
+    await saveMutation(page, () =>
+      page.getByRole("button", { name: "Apply dimensions" }).click(),
+    );
+    for (const { id, type } of (await floorplan(page, path)).cadV3!.draft.level
+      .rooms) {
+      if (type !== null) continue;
+      await picker.selectOption(JSON.stringify(["room", id]));
+      await saveMutation(page, () =>
+        page.getByLabel("Room type").selectOption("living"),
+      );
+    }
+    await page.reload();
+    const ready = (await floorplan(page, path)).cadV3!;
+    expect(ready.traceRef).toEqual(ref);
+    expect(ready.draft.level.openings.map(({ id }) => id)).toEqual(
+      level.openings.map(({ id }) => id),
+    );
+    const scene = buildCadSceneModel(ready.draft);
+    for (const opening of ready.draft.level.openings) {
+      expect(
+        scene.meshes.some(
+          ({ metadata }) =>
+            metadata.id === opening.id && metadata.kind === "opening",
+        ),
+      ).toBe(true);
+      const wall = level.walls.find(({ id }) => id === opening.wallId)!;
+      const a = level.nodes.find(({ id }) => id === wall.startNodeId)!;
+      const b = level.nodes.find(({ id }) => id === wall.endNodeId)!;
+      const station = opening.offsetMm + 0.41 * opening.widthMm;
+      expect(
+        paintedWallAt(
+          scene,
+          wall.id,
+          a,
+          b,
+          station,
+          opening.kind === "window" ? 1450 : 950,
+        ),
+      ).toBe(false);
+      expect(paintedWallAt(scene, wall.id, a, b, station, 2260)).toBe(true);
+    }
+    for (const structure of level.structural) {
+      const points = scene.meshes.flatMap((mesh) =>
+        mesh.metadata.id === structure.id && mesh.geometry === "surface"
+          ? mesh.outer
+          : [],
+      );
+      expect(Math.min(...points.map(({ y }) => y))).toBe(
+        structure.kind === "beam" ? 2400 : 0,
+      );
+      expect(Math.max(...points.map(({ y }) => y))).toBe(2700);
+    }
+    await page.getByRole("button", { name: "Run layout validation" }).click();
+    await page.getByRole("button", { name: "Generate 3D model" }).click();
+    const canvas = page.getByLabel("3D model", { exact: true });
+    await expect(canvas).toBeVisible();
+    await expect
+      .poll(() =>
+        canvas.evaluate((element) => {
+          const surface = element as HTMLCanvasElement;
+          return !!(
+            surface.getContext("webgl2") ?? surface.getContext("webgl")
+          );
+        }),
+      )
+      .toBe(true);
+    await canvas.screenshot({ path: info.outputPath("house-babylon.png") });
+    await page.getByRole("button", { name: "Run final validation" }).click();
+    await page
+      .getByRole("button", { name: "Continue to Design Studio" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Design Studio" }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(canvas).toBeVisible();
     expect(await (await page.request.get(tracePath)).json()).toEqual(trace);
   });
 
@@ -539,6 +720,99 @@ for (const trial of matrix) {
         roomTopologyWarnings: trace.trace.unresolved
           .filter(({ code }) => /TOPOLOGY|TERMINATES/.test(code))
           .map(({ code }) => code),
+      };
+      const picker = page.getByLabel("Plan element");
+      const select = (group: string, id: string) =>
+        picker.selectOption(JSON.stringify([group, id]));
+      const unchanged = await saveMutation(page, () =>
+        page.getByRole("button", { name: "Save CAD draft" }).click(),
+      );
+      expect(unchanged.cadV3?.draft).toEqual(cadV3!.draft);
+      await page.getByLabel("Height (mm)", { exact: true }).fill("2800");
+      const withCeiling = await saveMutation(page, () =>
+        page.getByRole("button", { name: "Confirm height" }).click(),
+      );
+      expect(withCeiling.cadV3?.draft.level.ceilingHeightMm).toBe(2800);
+      const opening = level.openings[0];
+      if (opening) {
+        await select("opening", opening.id);
+        await page.getByLabel("Opening height (mm)").fill("2000");
+        const withOpening = await saveMutation(page, () =>
+          page.getByRole("button", { name: "Apply dimensions" }).click(),
+        );
+        expect(
+          withOpening.cadV3?.draft.level.openings[0]?.vertical.status,
+        ).toBe("user_confirmed");
+      }
+      const structural = level.structural[0];
+      if (structural) {
+        await select("structural", structural.id);
+        const withStructure = await saveMutation(page, () =>
+          page.getByRole("button", { name: "Confirm structure" }).click(),
+        );
+        expect(withStructure.cadV3?.draft.level.structural[0]).toMatchObject({
+          status: "confirmed",
+          vertical: { topMm: 2800 },
+        });
+      }
+      const room = level.rooms[0];
+      if (room) {
+        await select("room", room.id);
+        const type = room.type === "other" ? "living" : "other";
+        const withRoom = await saveMutation(page, () =>
+          page.getByLabel("Room type").selectOption(type),
+        );
+        expect(withRoom.cadV3?.draft.level.rooms[0]?.type).toBe(type);
+      }
+      const wall = level.walls[0]!;
+      const thickness = wall.thicknessMm + 5;
+      await select("wall", wall.id);
+      await page.getByLabel("Thickness (mm)").fill(String(thickness));
+      const withWall = await saveMutation(page, () =>
+        page
+          .getByRole("group", { name: "Wall", exact: true })
+          .getByRole("button", { name: "Apply", exact: true })
+          .click(),
+      );
+      expect(withWall.cadV3?.draft.level.walls[0]?.thicknessMm).toBe(thickness);
+      const undo = await saveMutation(page, () =>
+        page.getByRole("button", { name: "Undo", exact: true }).click(),
+      );
+      expect(undo.cadV3?.draft.level.walls[0]?.thicknessMm).toBe(
+        wall.thicknessMm,
+      );
+      const redo = await saveMutation(page, () =>
+        page.getByRole("button", { name: "Redo", exact: true }).click(),
+      );
+      expect(redo.cadV3?.draft.level.walls[0]?.thicknessMm).toBe(thickness);
+      await page.reload();
+      await expect(editor).toBeVisible();
+      const saved = (await floorplan(page, path)).cadV3!;
+      expect(saved).toEqual(redo.cadV3);
+      expect(saved.traceRef).toEqual(ref);
+      for (const group of ["nodes", "walls", "openings", "structural"] as const)
+        expect(saved.draft.level[group].map(({ id }) => id)).toEqual(
+          level[group].map(({ id }) => id),
+        );
+      const immutableTrace = await page.request.get(
+        path +
+          "/sources/" +
+          ref.sourceId +
+          "/cad-draft/versions/" +
+          ref.floorplanVersionId +
+          "/trace",
+      );
+      expect(await immutableTrace.json()).toEqual(trace);
+      record = {
+        ...record,
+        saveReload: {
+          start: unchanged.version - 1,
+          final: redo.version,
+          wall: wall.id,
+          opening: opening?.id,
+          structural: structural?.id,
+          room: room?.id,
+        },
       };
     } else {
       await expect(

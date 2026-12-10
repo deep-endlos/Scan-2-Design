@@ -1,3 +1,4 @@
+import type { CadEditableDraft } from "../contracts/cad-v3-draft.js";
 import type {
   Level,
   Point,
@@ -265,4 +266,38 @@ export function suggestStructural(
     result.set(suggestion.id, suggestion);
   }
   return [...result.values()].sort((a, b) => compareId(a.id, b.id));
+}
+
+export function structureOutline({
+  geometry,
+}:
+  | StructuralElement
+  | CadEditableDraft["level"]["structural"][number]): Point[] {
+  if (geometry.shape === "polygon") return geometry.outline;
+  if (geometry.shape === "rect") {
+    const angle = (geometry.rotationDeg * Math.PI) / 180;
+    const halfW = geometry.widthMm / 2;
+    const halfD = geometry.depthMm / 2;
+    return (
+      [
+        [-halfW, -halfD],
+        [halfW, -halfD],
+        [halfW, halfD],
+        [-halfW, halfD],
+      ] as const
+    ).map(([x, y]) => ({
+      x: geometry.center.x + x * Math.cos(angle) - y * Math.sin(angle),
+      y: geometry.center.y + x * Math.sin(angle) + y * Math.cos(angle),
+    }));
+  }
+  const { a, b, widthMm } = geometry;
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const dx = (-Math.sin(angle) * widthMm) / 2;
+  const dy = (Math.cos(angle) * widthMm) / 2;
+  return [
+    { x: a.x + dx, y: a.y + dy },
+    { x: b.x + dx, y: b.y + dy },
+    { x: b.x - dx, y: b.y - dy },
+    { x: a.x - dx, y: a.y - dy },
+  ];
 }

@@ -5,12 +5,113 @@ import {
 } from "../contracts/cad-v3-draft.js";
 import type { Point } from "../contracts/floorplan.js";
 import type { SceneMesh } from "../contracts/scene.js";
-import { signedArea, simplifyRing } from "../geometry/math.js";
-import { difference, union, type Pair } from "./clipping.js";
+import type { ValidationIssue } from "../contracts/validation.js";
+import {
+  along,
+  bounds,
+  left,
+  signedArea,
+  simplifyRing,
+  unit,
+} from "../geometry/math.js";
+import { structureOutline } from "../geometry/structural.js";
+import { difference, intersect, union, type Pair } from "./clipping.js";
 import { triangulateSurface } from "./surfaces.js";
 
 type Geometry = CadEditableDraft["level"]["structural"][number]["geometry"];
 type PolygonGeometry = Extract<Geometry, { shape: "polygon" }>;
+type Vertical = CadEditableDraft["level"]["openings"][number]["vertical"];
+const validRange = (
+  value: Vertical,
+): value is Exclude<Vertical, { status: "unknown" }> & {
+  datum: typeof CAD_V3_LEVEL_DATUM;
+} => value.status !== "unknown" && value.datum === CAD_V3_LEVEL_DATUM;
+const clearanceToleranceMm = 1e-5;
+const clearanceComparisonLimit = 200_000;
+
+/** Check effective ranges only. Source with unknown elevation cannot establish clearance. */
+export function cadOpeningClearanceIssues(
+  level: CadEditableDraft["level"],
+): ValidationIssue[] {
+  const nodes = new Map(level.nodes.map((node) => [node.id, node]));
+  const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
+  const items = level.structural.flatMap((item) => {
+    if (item.status === "dismissed" || !validRange(item.vertical)) return [];
+    const outline = structureOutline(item);
+    const holes = item.geometry.shape === "polygon" ? item.geometry.holes : [];
+    return [
+      {
+        item,
+        vertical: item.vertical,
+        rings: [
+          closedRing(outline),
+          ...holes.map((hole) => closedRing(hole, true)),
+        ],
+        box: bounds(outline),
+      },
+    ];
+  });
+  const issues: ValidationIssue[] = [];
+  let comparisons = 0;
+  for (const opening of level.openings) {
+    if (!validRange(opening.vertical)) continue;
+    const wall = walls.get(opening.wallId)!;
+    const a = nodes.get(wall.startNodeId)!;
+    const b = nodes.get(wall.endNodeId)!;
+    const direction = unit(a, b);
+    const across = left(direction);
+    const start = along(a, direction, opening.offsetMm);
+    const end = along(start, direction, opening.widthMm);
+    const half = wall.thicknessMm / 2;
+    const outline = [
+      along(start, across, -half),
+      along(end, across, -half),
+      along(end, across, half),
+      along(start, across, half),
+    ];
+    const box = bounds(outline);
+    for (const { item, vertical, rings, box: candidate } of items) {
+      if (++comparisons > clearanceComparisonLimit)
+        return [
+          ...issues,
+          {
+            code: "STRUCTURAL_CLEARANCE_LIMIT",
+            severity: "error",
+            message:
+              "The plan has too many opening and structure pairs to check clearance.",
+          },
+        ];
+      if (
+        candidate.maxX <= box.minX ||
+        candidate.minX >= box.maxX ||
+        candidate.maxY <= box.minY ||
+        candidate.minY >= box.maxY ||
+        Math.min(opening.vertical.topMm, vertical.topMm) -
+          Math.max(opening.vertical.bottomMm, vertical.bottomMm) <=
+          clearanceToleranceMm
+      )
+        continue;
+      if (!intersect([closedRing(outline)], rings).length) continue;
+      issues.push({
+        code: "OPENING_STRUCTURE_CLASH",
+        severity: "error",
+        message:
+          item.kind === "beam"
+            ? "The beam crosses this opening's clear space. Review the beam elevation or the opening height."
+            : "A column crosses this opening's clear space. Review the opening and structural suggestion.",
+        ref: { type: "opening", id: opening.id },
+      });
+      break;
+    }
+  }
+  return issues;
+}
+
+function closedRing(points: Point[], hole = false): Pair[] {
+  const ordered =
+    signedArea(points) > 0 !== hole ? points : points.toReversed();
+  return [...ordered, ordered[0]!].map(({ x, y }) => [x, y]);
+}
 
 function supportedRings({
   outline,

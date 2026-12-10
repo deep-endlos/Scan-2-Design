@@ -4,6 +4,7 @@ import type {
   VersionValidation,
 } from "@scan-design/shared";
 import { detectRooms } from "@scan-design/shared/geometry";
+import { cadOpeningClearanceIssues } from "@scan-design/shared/scene";
 
 /** Validate the additional editable V3 features at the exact publication version. */
 export function completeCadValidation(
@@ -13,7 +14,7 @@ export function completeCadValidation(
   const draft = version.cadV3?.draft.level;
   if (!draft) return validation;
 
-  const extra: ValidationIssue[] = [];
+  const extra: ValidationIssue[] = cadOpeningClearanceIssues(draft);
   if (validation.report.passed) {
     const supported = new Set(
       detectRooms(version.document.levels[0]!).map(({ id }) => id),
@@ -35,21 +36,19 @@ export function completeCadValidation(
         });
     }
   }
-  if (validation.stage === "final") {
-    const reported = new Set(
-      validation.report.issues
-        .filter(({ code }) => code === "STRUCTURAL_UNRESOLVED")
-        .map(({ ref }) => ref?.id),
-    );
-    for (const { id, status } of draft.structural) {
-      if (status === "suggested" && !reported.has(id))
-        extra.push({
-          code: "STRUCTURAL_UNRESOLVED",
-          severity: "error",
-          message: "Confirm or dismiss the structural suggestion.",
-          ref: { type: "structural", id },
-        });
-    }
+  const reported = new Set(
+    validation.report.issues
+      .filter(({ code }) => code === "STRUCTURAL_UNRESOLVED")
+      .map(({ ref }) => ref?.id),
+  );
+  for (const { id, status } of draft.structural) {
+    if (status === "suggested" && !reported.has(id))
+      extra.push({
+        code: "STRUCTURAL_UNRESOLVED",
+        severity: "error",
+        message: "Confirm or dismiss the structural suggestion.",
+        ref: { type: "structural", id },
+      });
   }
   return extra.length
     ? {

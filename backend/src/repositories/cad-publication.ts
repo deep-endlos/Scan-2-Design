@@ -92,11 +92,44 @@ export function buildCadEvidence(
   return evidence;
 }
 
-function invalidDraft() {
+export function parseCadDraftForSave(input: unknown, derived = false) {
+  const parsed = cadEditableDraftSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const category = derived
+    ? "derived_geometry"
+    : parsed.error.issues.some(
+          (issue) =>
+            issue.code === "custom" && issue.params?.rule === "references",
+        )
+      ? "references"
+      : "schema";
+  const issues = parsed.error.issues
+    .slice(0, 12)
+    .map(({ code, path, message }) => ({
+      path: path.map(String),
+      rule: code,
+      message: code === "custom" ? message : "Check the value in this field.",
+    }));
+  throw new ApiError(
+    422,
+    "CAD_V3_INVALID_DRAFT",
+    `${
+      category === "derived_geometry"
+        ? "The edited walls could not produce a valid room boundary."
+        : category === "references"
+          ? "Check the wall or opening references in the edited plan."
+          : "Check the edited plan for invalid fields."
+    } ${issues[0]?.path.join(".") ?? ""}`.trim(),
+    { category, issues },
+  );
+}
+
+function protectedEvidence(featureId: string, field: string) {
   return new ApiError(
     422,
     "CAD_V3_INVALID_DRAFT",
-    "The CAD V3 edit failed draft or evidence checks.",
+    "This edit conflicts with saved CAD evidence. Use the editor to adjust the feature or confirm its dimensions.",
+    { category: "protected_evidence", featureId, field },
   );
 }
 
@@ -104,9 +137,13 @@ function validVerticalEdit(
   vertical: CadVerticalEvidence,
   previous: CadVerticalEvidence | undefined,
   unchangedGeometry: boolean,
+  original: CadVerticalEvidence | undefined,
 ) {
   if (vertical.status === "measured")
-    return unchangedGeometry && isDeepStrictEqual(vertical, previous);
+    return (
+      (unchangedGeometry && isDeepStrictEqual(vertical, previous)) ||
+      isDeepStrictEqual(vertical, original)
+    );
   if (
     vertical.status === "user_confirmed" &&
     previous?.status === "user_confirmed" &&
@@ -116,65 +153,71 @@ function validVerticalEdit(
   return (
     !vertical.sourceRefs.length ||
     (unchangedGeometry &&
-      isDeepStrictEqual(vertical.sourceRefs, previous?.sourceRefs))
+      isDeepStrictEqual(vertical.sourceRefs, previous?.sourceRefs)) ||
+    isDeepStrictEqual(vertical.sourceRefs, original?.sourceRefs)
   );
 }
 
 export function prepareCadDraftEdit(
   current: CadPublishedDraft,
   input: SaveCadDraftInput["draft"],
+  origin: CadEditableDraft = current.draft,
 ): CadEditableDraft {
-  const parsed = cadEditableDraftSchema.safeParse(input);
-  if (!parsed.success) throw invalidDraft();
-  const draft = parsed.data;
+  const draft = parseCadDraftForSave(input);
   const previous = current.draft.level;
   const level = draft.level;
-  if (level.id !== previous.id) throw invalidDraft();
+  if (level.id !== previous.id)
+    throw protectedEvidence(previous.id, "level.id");
 
-  const previousOpenings = new Map(
-    previous.openings.map((opening) => [opening.id, opening]),
-  );
+  const previousOpenings = indexOpenings(previous);
+  const originalOpenings = indexOpenings(origin.level);
+  for (const [id, feature] of indexOpenings(level)) {
+    const old = previousOpenings.get(id);
+    const authored = originalOpenings.get(id);
+    if (
+      !validVerticalEdit(
+        feature.vertical,
+        old?.vertical,
+        isDeepStrictEqual(feature.geometry, old?.geometry),
+        isDeepStrictEqual(feature.geometry, authored?.geometry)
+          ? authored?.vertical
+          : undefined,
+      )
+    )
+      throw protectedEvidence(id, "opening.vertical");
+  }
   const previousStructures = new Map(
     previous.structural.map((structure) => [structure.id, structure]),
   );
-  const previousNodes = new Map(previous.nodes.map((node) => [node.id, node]));
-  const nodes = new Map(level.nodes.map((node) => [node.id, node]));
-  const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
-  const previousWalls = new Map(previous.walls.map((wall) => [wall.id, wall]));
-  for (const { vertical, ...opening } of level.openings) {
-    const old = previousOpenings.get(opening.id);
-    const wall = walls.get(opening.wallId);
-    const oldWall = previousWalls.get(opening.wallId);
-    const unchanged =
-      !!old &&
-      old.kind === opening.kind &&
-      old.wallId === opening.wallId &&
-      old.offsetMm === opening.offsetMm &&
-      old.widthMm === opening.widthMm &&
-      !!wall &&
-      !!oldWall &&
-      isDeepStrictEqual(
-        nodes.get(wall.startNodeId),
-        previousNodes.get(oldWall.startNodeId),
-      ) &&
-      isDeepStrictEqual(
-        nodes.get(wall.endNodeId),
-        previousNodes.get(oldWall.endNodeId),
-      );
-    if (!validVerticalEdit(vertical, old?.vertical, unchanged))
-      throw invalidDraft();
-  }
+  const originalStructures = new Map(
+    origin.level.structural.map((structure) => [structure.id, structure]),
+  );
   for (const structure of level.structural) {
     const old = previousStructures.get(structure.id);
     const unchanged =
       old?.kind === structure.kind &&
       isDeepStrictEqual(old.geometry, structure.geometry);
+    const original = originalStructures.get(structure.id);
+    const authored =
+      original?.kind === structure.kind &&
+      isDeepStrictEqual(original.geometry, structure.geometry)
+        ? original
+        : undefined;
     if (
-      !validVerticalEdit(structure.vertical, old?.vertical, unchanged) ||
-      (structure.confidence !== undefined &&
-        (!unchanged || structure.confidence !== old?.confidence))
+      !validVerticalEdit(
+        structure.vertical,
+        old?.vertical,
+        unchanged,
+        authored?.vertical,
+      )
     )
-      throw invalidDraft();
+      throw protectedEvidence(structure.id, "structural.vertical");
+    if (
+      structure.confidence !== undefined &&
+      !(unchanged && structure.confidence === old?.confidence) &&
+      structure.confidence !== authored?.confidence
+    )
+      throw protectedEvidence(structure.id, "structural.confidence");
   }
   const planar = projectCadDraft(draft).levels[0]!;
   const sameWalls =
@@ -187,14 +230,45 @@ export function prepareCadDraftEdit(
       : detectRooms({ ...planar, rooms: previous.rooms })
   ).map((room) => {
     const edit = edits.get(room.id);
-    return edit ? { ...room, type: edit.type, label: edit.label } : room;
+    // The shared geometry engine omits optional holes on a simple polygon.
+    // The V3 draft uses an explicit empty ring list.
+    return {
+      ...room,
+      holes: room.holes ?? [],
+      ...(edit ? { type: edit.type, label: edit.label } : {}),
+    };
   });
-  const derived = cadEditableDraftSchema.safeParse({
-    ...draft,
-    level: { ...level, rooms },
-  });
-  if (!derived.success) throw invalidDraft();
-  return derived.data;
+  return parseCadDraftForSave(
+    {
+      ...draft,
+      level: { ...level, rooms },
+    },
+    true,
+  );
+}
+
+function indexOpenings(level: CadEditableDraft["level"]) {
+  const nodes = new Map(level.nodes.map((node) => [node.id, node]));
+  const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
+  return new Map(
+    level.openings.map(({ id, vertical, kind, wallId, offsetMm, widthMm }) => {
+      const wall = walls.get(wallId)!;
+      return [
+        id,
+        {
+          vertical,
+          geometry: {
+            kind,
+            wallId,
+            offsetMm,
+            widthMm,
+            start: nodes.get(wall.startNodeId),
+            end: nodes.get(wall.endNodeId),
+          },
+        },
+      ];
+    }),
+  );
 }
 
 export function assertCad3DDependencies(version: FloorplanVersion) {
@@ -204,7 +278,7 @@ export function assertCad3DDependencies(version: FloorplanVersion) {
     throw new ApiError(
       409,
       "CAD_V3_3D_DEPENDENCIES",
-      "Resolve the CAD draft's vertical or structural scene dependencies first.",
+      "Accept or enter opening dimensions and review structural elevations before generating 3D.",
       dependencies,
     );
 }

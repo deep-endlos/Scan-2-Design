@@ -19,6 +19,7 @@ import {
   cadSceneDependencies,
 } from "@scan-design/shared/scene";
 import { createApp } from "../../dist/api/app.js";
+import { prepareCadDraftEdit } from "../../dist/repositories/cad-publication.js";
 
 const artifact = {
   sourceKind: "dxf",
@@ -98,6 +99,64 @@ const draft = {
     rooms: [],
   },
 };
+
+test("incomplete CAD drafts save unchanged and can derive a simple room after a wall edit", () => {
+  const open = structuredClone(draft);
+  const first = open.level.walls[0];
+  open.level.nodes.push(
+    { id: "node_c", x: 14000, y: 13000 },
+    { id: "node_d", x: 10000, y: 13000 },
+  );
+  for (const [id, a, b] of [
+    ["wall_b", "node_b", "node_c"],
+    ["wall_c", "node_c", "node_d"],
+  ])
+    open.level.walls.push({ ...first, id, startNodeId: a, endNodeId: b });
+  assert.deepEqual(prepareCadDraftEdit({ draft: open }, open), open);
+  const closed = structuredClone(open);
+  closed.level.walls.push({
+    ...first,
+    id: "wall_d",
+    startNodeId: "node_d",
+    endNodeId: "node_a",
+  });
+  const saved = prepareCadDraftEdit({ draft: open }, closed);
+  assert.equal(saved.level.rooms.length, 1);
+  assert.deepEqual(saved.level.rooms[0].holes, []);
+  const wider = structuredClone(saved);
+  wider.level.walls[0].thicknessMm += 5;
+  assert.deepEqual(
+    prepareCadDraftEdit({ draft: saved }, wider).level.rooms[0].holes,
+    [],
+  );
+});
+
+test("CAD draft errors distinguish schema, references and protected evidence", () => {
+  const invalid = structuredClone(draft);
+  invalid.level.nodes[0].x = Number.POSITIVE_INFINITY;
+  assert.throws(
+    () => prepareCadDraftEdit({ draft }, invalid),
+    (error) =>
+      error.body.details.category === "schema" &&
+      error.body.details.issues[0].path.join(".") === "level.nodes.0.x",
+  );
+  const wrongHost = structuredClone(draft);
+  wrongHost.level.openings[0].wallId = "missing_wall";
+  assert.throws(
+    () => prepareCadDraftEdit({ draft }, wrongHost),
+    (error) =>
+      error.body.details.category === "references" &&
+      error.body.details.issues[0].path.join(".") === "level.openings.0.wallId",
+  );
+  const forged = structuredClone(draft);
+  forged.level.openings[0].vertical = measured;
+  assert.throws(
+    () => prepareCadDraftEdit({ draft }, forged),
+    (error) =>
+      error.body.details.category === "protected_evidence" &&
+      error.body.details.featureId === forged.level.openings[0].id,
+  );
+});
 const bounds = { min: { x: 9000, y: 9000 }, max: { x: 15000, y: 11000 } };
 
 test("native CAD scene preserves a polygon with a hole and explicit vertical evidence", () => {

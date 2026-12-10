@@ -61,68 +61,74 @@ export function useAutosave(
     }
   }, [version, state.phase, update]);
 
-  const save = useCallback(async () => {
-    const started = current.current;
-    const { base, draft } = started;
-    if (
-      !draft ||
-      !base ||
-      (started.phase !== "unsaved" && started.phase !== "failed")
-    )
-      return;
-    update({ ...started, phase: "saving", error: undefined });
-    try {
-      const canonical =
-        "frame" in draft
-          ? await request("saveCadDraft", {
-              params: { id: projectId, sourceId: base.sourceId },
-              body: { baseVersion: base.version, draft },
-            })
-          : await request("createFloorplanVersion", {
-              params: { id: projectId },
-              body: { baseVersion: base.version, document: draft },
-            });
-      if (!mounted.current) return;
-      const newer = current.current.draft;
-      if (newer !== draft)
-        update({ phase: "unsaved", base: canonical, draft: newer });
-      else
-        update({ phase: "saved", base: canonical, acknowledgedDraft: draft });
-      void refresh();
-    } catch (error) {
-      if (!mounted.current) return;
-      const value = current.current;
-      if (error instanceof RequestError && error.status === 409) {
-        update({ ...value, phase: "conflict", error: undefined });
+  const save = useCallback(
+    async (unchanged?: Editable) => {
+      const started = current.current;
+      const { base } = started;
+      const draft = started.draft ?? unchanged;
+      if (
+        !draft ||
+        !base ||
+        (started.phase !== "unsaved" &&
+          started.phase !== "failed" &&
+          !(started.phase === "saved" && unchanged))
+      )
+        return;
+      update({ ...started, draft, phase: "saving", error: undefined });
+      try {
+        const canonical =
+          "frame" in draft
+            ? await request("saveCadDraft", {
+                params: { id: projectId, sourceId: base.sourceId },
+                body: { baseVersion: base.version, draft },
+              })
+            : await request("createFloorplanVersion", {
+                params: { id: projectId },
+                body: { baseVersion: base.version, document: draft },
+              });
+        if (!mounted.current) return;
+        const newer = current.current.draft;
+        if (newer !== draft)
+          update({ phase: "unsaved", base: canonical, draft: newer });
+        else
+          update({ phase: "saved", base: canonical, acknowledgedDraft: draft });
         void refresh();
-        try {
-          const latest = await request("getFloorplan", {
-            params: { id: projectId },
-          });
-          const now = current.current;
-          if (
-            now.phase === "conflict" &&
-            (!now.latest || latest.version > now.latest.version)
-          ) {
-            update({ ...now, latest });
+      } catch (error) {
+        if (!mounted.current) return;
+        const value = current.current;
+        if (error instanceof RequestError && error.status === 409) {
+          update({ ...value, phase: "conflict", error: undefined });
+          void refresh();
+          try {
+            const latest = await request("getFloorplan", {
+              params: { id: projectId },
+            });
+            const now = current.current;
+            if (
+              now.phase === "conflict" &&
+              (!now.latest || latest.version > now.latest.version)
+            ) {
+              update({ ...now, latest });
+            }
+          } catch (error) {
+            const now = current.current;
+            if (now.phase !== "conflict") return;
+            if (
+              error instanceof RequestError &&
+              error.body.code === "FLOORPLAN_NOT_FOUND"
+            ) {
+              update({ ...now, latest: null });
+            } else {
+              update({ ...now, error: errorMessage(error) });
+            }
           }
-        } catch (error) {
-          const now = current.current;
-          if (now.phase !== "conflict") return;
-          if (
-            error instanceof RequestError &&
-            error.body.code === "FLOORPLAN_NOT_FOUND"
-          ) {
-            update({ ...now, latest: null });
-          } else {
-            update({ ...now, error: errorMessage(error) });
-          }
+        } else {
+          update({ ...value, phase: "failed", error: errorMessage(error) });
         }
-      } else {
-        update({ ...value, phase: "failed", error: errorMessage(error) });
       }
-    }
-  }, [projectId, refresh, update]);
+    },
+    [projectId, refresh, update],
+  );
 
   useEffect(() => {
     if (paused || state.phase !== "unsaved") return;

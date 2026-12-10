@@ -34,16 +34,22 @@ import {
   SelectionInspector,
   StructuralAlerts,
 } from "./Inspector";
-import { CadDraftFields, unknownCadElevation } from "./CadDraftFields";
+import {
+  CadDraftFields,
+  CadOpeningSuggestions,
+  unknownCadElevation,
+} from "./CadDraftFields";
 import { dimensionLabel, distance, positive } from "./coordinates";
 import { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas";
 import "./editor.css";
+
+type EditorSnapshot = FloorplanDocument | CadEditableDraft;
 
 export interface PlanEditorProps {
   document: FloorplanDocument;
   onChange: (document: FloorplanDocument) => void;
   /** Pass the exact draft emitted to onChange when replacing it with its accepted server response. */
-  acknowledgedDraft?: FloorplanDocument;
+  acknowledgedDraft?: EditorSnapshot;
   geometry: EditorGeometry;
   levelId?: string;
   underlayUrl?: string;
@@ -101,18 +107,19 @@ function LevelEditor({
   const [error, setError] = useState<string>();
   const [openingDraft, setOpeningDraft] = useState<Opening | null>(null);
   const [preview, setPreview] = useState<Opening | null>(null);
+  const editable = cadDraft ?? document;
   const [history, setHistory] = useState<{
-    undo: FloorplanDocument[];
-    redo: FloorplanDocument[];
+    undo: EditorSnapshot[];
+    redo: EditorSnapshot[];
   }>({ undo: [], redo: [] });
-  const expectedDocument = useRef(document);
+  const expectedDocument = useRef(editable);
 
   useEffect(() => {
     const expected = expectedDocument.current;
-    if (document === expected) return;
+    if (editable === expected) return;
     if (acknowledgedDraft !== expected) {
       // An equivalent echo must keep the emitted object's identity for the eventual acknowledgement.
-      if (JSON.stringify(document) === JSON.stringify(expected)) return;
+      if (JSON.stringify(editable) === JSON.stringify(expected)) return;
       setHistory({ undo: [], redo: [] });
       setOpeningDraft(null);
       setPreview(null);
@@ -120,8 +127,8 @@ function LevelEditor({
       setPointer(undefined);
       setError(undefined);
     }
-    expectedDocument.current = document;
-  }, [document, acknowledgedDraft]);
+    expectedDocument.current = editable;
+  }, [editable, acknowledgedDraft]);
 
   const selected =
     controlledSelection === undefined ? localSelection : controlledSelection;
@@ -152,6 +159,39 @@ function LevelEditor({
       onSelect?.(item);
     },
     [onSelect, openingDraft, selected?.id, selected?.type],
+  );
+
+  const sendCad = useCallback(
+    (next: CadEditableDraft) => {
+      if (!onCadChange) return false;
+      const parsed = cadEditableDraftSchema.safeParse(next);
+      if (!parsed.success) {
+        setError(
+          parsed.error.issues[0]?.message ?? "Check the edited CAD geometry.",
+        );
+        return false;
+      }
+      expectedDocument.current = parsed.data;
+      onCadChange(parsed.data);
+      return true;
+    },
+    [onCadChange],
+  );
+
+  const remember = useCallback(
+    () =>
+      setHistory(({ undo }) => ({
+        undo: [...undo.slice(1 - historyLimit), editable],
+        redo: [],
+      })),
+    [editable],
+  );
+
+  const changeCad = useCallback(
+    (level: CadEditableDraft["level"]) => {
+      if (cadDraft && sendCad({ ...cadDraft, level })) remember();
+    },
+    [cadDraft, remember, sendCad],
   );
 
   const emit = useCallback(
@@ -191,21 +231,13 @@ function LevelEditor({
             openings,
           },
         };
-        const parsed = cadEditableDraftSchema.safeParse(draft);
-        if (!parsed.success) {
-          setError(
-            "Keep at least one wall and make sure openings still fit their hosts.",
-          );
-          return false;
-        }
-        onCadChange(parsed.data);
-      } else {
-        onChange(next);
+        return sendCad(draft);
       }
+      onChange(next);
       expectedDocument.current = next;
       return true;
     },
-    [cadDraft, onCadChange, onChange],
+    [cadDraft, onCadChange, onChange, sendCad],
   );
 
   const dispatch = useCallback(
@@ -215,14 +247,11 @@ function LevelEditor({
       if (result.error) return false;
       if (result.document !== document) {
         if (!emit(result.document)) return false;
-        setHistory(({ undo }) => ({
-          undo: [...undo.slice(1 - historyLimit), document],
-          redo: [],
-        }));
+        remember();
       }
       return true;
     },
-    [document, emit, geometry, levelId],
+    [document, emit, geometry, levelId, remember],
   );
 
   const moveNode = useCallback(
@@ -236,17 +265,17 @@ function LevelEditor({
     const stack = history[direction];
     const next = stack.at(-1);
     if (!next) return;
+    if (!("frame" in next ? sendCad(next) : emit(next))) return;
     setHistory(
       direction === "undo"
-        ? { undo: stack.slice(0, -1), redo: [...history.redo, document] }
-        : { undo: [...history.undo, document], redo: stack.slice(0, -1) },
+        ? { undo: stack.slice(0, -1), redo: [...history.redo, editable] }
+        : { undo: [...history.undo, editable], redo: stack.slice(0, -1) },
     );
     setOpeningDraft(null);
     setPreview(null);
     setStart(null);
     setPointer(undefined);
     setError(undefined);
-    emit(next);
   }
 
   function changeMode(next: EditorMode) {
@@ -278,14 +307,11 @@ function LevelEditor({
     selection?.type === "wall";
   function remove() {
     if (cadDraft && onCadChange && selection?.type === "opening") {
-      onCadChange({
-        ...cadDraft,
-        level: {
-          ...cadDraft.level,
-          openings: cadDraft.level.openings.filter(
-            ({ id }) => id !== selection.id,
-          ),
-        },
+      changeCad({
+        ...cadDraft.level,
+        openings: cadDraft.level.openings.filter(
+          ({ id }) => id !== selection.id,
+        ),
       });
       select(null);
       return;
@@ -334,21 +360,18 @@ function LevelEditor({
         line && openingPlacement(line.length, wall.id, cadDraft.level.openings);
       if (!placement) return noSpace();
       setError(undefined);
-      onCadChange({
-        ...cadDraft,
-        level: {
-          ...cadDraft.level,
-          openings: [
-            ...cadDraft.level.openings,
-            {
-              id,
-              kind: "door",
-              wallId,
-              ...placement,
-              vertical: unknownCadElevation,
-            },
-          ],
-        },
+      changeCad({
+        ...cadDraft.level,
+        openings: [
+          ...cadDraft.level.openings,
+          {
+            id,
+            kind: "door",
+            wallId,
+            ...placement,
+            vertical: unknownCadElevation,
+          },
+        ],
       });
       select({ type: "opening", id });
       return;
@@ -524,6 +547,12 @@ function LevelEditor({
           onCadCameraChange={onCadCameraChange}
         />
         <aside className="sd2d-inspector" aria-label="Plan properties">
+          {cadDraft && onCadChange && (
+            <CadOpeningSuggestions
+              level={cadDraft.level}
+              onChange={changeCad}
+            />
+          )}
           <EntityPicker
             level={level}
             cadLevel={cadDraft?.level}
@@ -579,7 +608,7 @@ function LevelEditor({
             <CadDraftFields
               level={cadDraft.level}
               selection={selection}
-              onChange={(level) => onCadChange({ ...cadDraft, level })}
+              onChange={changeCad}
             />
           ) : (
             <StructuralAlerts

@@ -61,6 +61,10 @@ export function union(polygons: Polygon[]): Polygon[] {
   return clip(ClipType.Union, polygons);
 }
 
+export function intersect(polygon: Polygon, mask: Polygon): Polygon[] {
+  return clip(ClipType.Intersection, [polygon], [mask]);
+}
+
 export function difference(polygon: Polygon, masks: Polygon[]): Polygon[] {
   return masks.length ? clip(ClipType.Difference, [polygon], masks) : [polygon];
 }
