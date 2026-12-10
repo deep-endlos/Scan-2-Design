@@ -12,7 +12,9 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-ENGINE_VERSION = __version__ + "-v3.2"
+# v3.3: entities without handles publish derived source references
+# (scan-design/cad-derived-ref/1). Earlier identities: v3.2.
+ENGINE_VERSION = __version__ + "-v3.3"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512

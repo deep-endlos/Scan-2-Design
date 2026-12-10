@@ -1,7 +1,18 @@
 import { createHash } from "node:crypto";
 import type { CadExtractionOverrides } from "@scan-design/shared";
 
-export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.2";
+/**
+ * Identity of the CAD V3 producer this worker accepts for new extractions.
+ * v3.3 derives source references for entities without handles.
+ */
+export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.3";
+
+/**
+ * Earlier producer identities whose stored drafts and traces remain readable.
+ * Stored records keep their own engineVersion and configSha256; they are never
+ * rewritten or re-validated against the current identity.
+ */
+export const CAD_V3_HISTORICAL_ENGINE_VERSIONS = ["0.1.0-v3.2"] as const;
 
 /** Matches publication_v3.config_sha256, independently of JSON key order. */
 export function cadV3ConfigSha256(overrides: CadExtractionOverrides) {
