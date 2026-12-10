@@ -12,26 +12,61 @@ import {
   wallSchema,
 } from "./floorplan.js";
 import type { FloorplanDocument, Level } from "./floorplan.js";
-import { cadEntityRefSchema } from "./cad.js";
+import {
+  cadDesignDefaultsPolicy,
+  suggestedRange,
+  type CadDefaultFeatureKind,
+} from "./cad-design-defaults.js";
+import {
+  CAD_DERIVED_HANDLE_PATTERN,
+  cadDerivedInsertStepSchema,
+  cadEntityRefSchema,
+} from "./cad.js";
 
 export const CAD_DRAFT_MAX_BYTES = 2 * 1024 * 1024;
 export const CAD_DRAFT_MAX_COORDINATE_MM = 1_000_000_000;
 export const CAD_DRAFT_MAX_EXTENT_MM = 10_000_000;
 export const CAD_V3_LEVEL_DATUM = "level_floor";
 export const cadV3IdSchema = z.string().min(1).max(128);
-export const cadV3SourceRefSchema = cadEntityRefSchema.extend({
-  handle: z.string().regex(/^[1-9a-f][a-f0-9]{0,15}$/iu),
-  insertPath: z
-    .array(
-      z.strictObject({
-        handle: z.string().regex(/^[1-9a-f][a-f0-9]{0,15}$/iu),
-        block: z.string().min(1).max(1024),
-        row: z.int().nonnegative(),
-        column: z.int().nonnegative(),
-      }),
-    )
-    .max(32),
+const authoredHandle = z.string().regex(/^[1-9a-f][a-f0-9]{0,15}$/iu);
+const block = z.string().min(1).max(1024);
+const authoredInsertStep = z.strictObject({
+  handle: authoredHandle,
+  block,
+  row: z.int().nonnegative(),
+  column: z.int().nonnegative(),
 });
+// An INSERT without an authored handle (legacy and R12 files) carries a
+// derived token. Authored steps keep their original strict shape.
+const insertPath = z
+  .array(
+    z.union([authoredInsertStep, cadDerivedInsertStepSchema.extend({ block })]),
+  )
+  .max(32);
+const authoredSourceRef = cadEntityRefSchema.options[0].extend({
+  handle: authoredHandle,
+  insertPath,
+});
+/**
+ * Additive reference for an entity without an authored handle. The token is
+ * derived from the verified source SHA-256, the entity's file-order ordinal
+ * and its type, and never matches the authored handle grammar.
+ */
+const derivedSourceRef = cadEntityRefSchema.options[1].extend({
+  handle: z.string().regex(CAD_DERIVED_HANDLE_PATTERN),
+  insertPath,
+});
+export const cadV3SourceRefSchema = z.union([
+  authoredSourceRef,
+  derivedSourceRef,
+]);
+export type CadV3SourceRef = z.infer<typeof cadV3SourceRefSchema>;
+export function isDerivedSourceRef(ref: CadV3SourceRef) {
+  return (
+    ("provenance" in ref && ref.provenance === "derived") ||
+    ref.insertPath.some((step) => "provenance" in step)
+  );
+}
 const sourceRefs = z.array(cadV3SourceRefSchema).max(512);
 const datum = {
   datum: cadV3IdSchema,
@@ -55,6 +90,20 @@ export const cadVerticalEvidenceSchema = z
     }),
     z.strictObject({
       status: z.literal("user_confirmed"),
+      ...datum,
+      confirmationId: cadV3IdSchema,
+      sourceRefs,
+    }),
+    /**
+     * Additive: the user accepted a suggested design default. The range must
+     * equal the named policy's value for the feature kind and current
+     * ceiling, which the server checks. It satisfies 3D readiness like a
+     * confirmed value but is never a measurement. confirmationId is shared
+     * by every feature accepted in one batch.
+     */
+    z.strictObject({
+      status: z.literal("assumed"),
+      policyId: cadV3IdSchema,
       ...datum,
       confirmationId: cadV3IdSchema,
       sourceRefs,
@@ -239,7 +288,30 @@ export const cadEditableDraftSchema = z
 
 export type CadEditableDraft = z.infer<typeof cadEditableDraftSchema>;
 export type CadVerticalEvidence = z.infer<typeof cadVerticalEvidenceSchema>;
+export type CadAssumedVertical = Extract<
+  CadVerticalEvidence,
+  { status: "assumed" }
+>;
 type DraftLevel = CadEditableDraft["level"];
+
+/**
+ * Whether an assumed range is exactly the named policy's default for the
+ * feature kind at the given ceiling. Unknown policies never match.
+ */
+export function matchesCadDesignDefault(
+  kind: CadDefaultFeatureKind,
+  vertical: CadAssumedVertical,
+  ceilingHeightMm: number | null,
+) {
+  const policy = cadDesignDefaultsPolicy(vertical.policyId);
+  const range = policy && suggestedRange(kind, ceilingHeightMm, policy);
+  return (
+    !!range &&
+    vertical.datum === CAD_V3_LEVEL_DATUM &&
+    vertical.bottomMm === range.bottomMm &&
+    vertical.topMm === range.topMm
+  );
+}
 type DependentElement =
   DraftLevel["openings"][number] | DraftLevel["structural"][number];
 

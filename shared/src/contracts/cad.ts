@@ -16,19 +16,39 @@ const space = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("unknown") }),
 ]);
 
-export const cadEntityRefSchema = z.strictObject({
+/**
+ * A derived token names an entity or INSERT without an authored DXF handle
+ * (legacy and R12 files). It is "~" plus 16 hex digits of
+ * sha256(profile, source SHA-256, file-order ordinal, entity type), so it can
+ * never be mistaken for an authored handle.
+ */
+export const CAD_DERIVED_HANDLE_PATTERN = /^~[0-9a-f]{16}$/u;
+const derivedHandle = z.string().regex(CAD_DERIVED_HANDLE_PATTERN);
+const insertStep = z.strictObject({
   handle: name,
-  insertPath: z
-    .array(
-      z.strictObject({
-        handle: name,
-        block: name,
-        row: z.int().nonnegative(),
-        column: z.int().nonnegative(),
-      }),
-    )
-    .max(32),
+  block: name,
+  row: z.int().nonnegative(),
+  column: z.int().nonnegative(),
 });
+export const cadDerivedInsertStepSchema = insertStep.extend({
+  handle: derivedHandle,
+  provenance: z.literal("derived"),
+});
+const insertPath = z
+  .array(z.union([insertStep, cadDerivedInsertStepSchema]))
+  .max(32);
+
+// Existing authored references keep their strict shape. The derived variant
+// is additive.
+export const cadEntityRefSchema = z.union([
+  z.strictObject({ handle: name, insertPath }),
+  z.strictObject({
+    handle: derivedHandle,
+    provenance: z.literal("derived"),
+    ordinal: z.int().nonnegative(),
+    insertPath,
+  }),
+]);
 
 export const cadDiagnosticSchema = z.strictObject({
   code: z.enum([

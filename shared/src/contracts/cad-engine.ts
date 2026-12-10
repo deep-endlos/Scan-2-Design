@@ -122,6 +122,12 @@ export const cadInspectionSchema = z.strictObject({
     .max(5),
   suggestedWallMode: wallMode.nullable(),
   suggestedRegionWcs: region.nullable(),
+  /**
+   * Additive: competing single-floor regions, best first, when the engine
+   * finds more than one drawing on the sheet. The first entry equals
+   * suggestedRegionWcs. Absent from older engine responses.
+   */
+  candidateRegionsWcs: z.array(region).max(8).optional(),
   layers: z
     .array(
       z.strictObject({

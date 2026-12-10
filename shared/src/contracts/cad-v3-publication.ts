@@ -270,6 +270,7 @@ export const cadV3ExtractSuccessSchema = z
       );
       if (
         feature.vertical.status === "user_confirmed" ||
+        feature.vertical.status === "assumed" ||
         feature.vertical.sourceRefs.some(
           (ref) => !refs.has(JSON.stringify(ref)),
         )

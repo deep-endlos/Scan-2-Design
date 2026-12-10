@@ -1,5 +1,6 @@
 export * from "./api.js";
 export * from "./cad.js";
+export * from "./cad-design-defaults.js";
 export * from "./cad-engine.js";
 export * from "./cad-v3-draft.js";
 export * from "./cad-v3-publication.js";
