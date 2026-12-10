@@ -1,6 +1,7 @@
 import {
   CAD_DESIGN_DEFAULTS,
   CAD_V3_LEVEL_DATUM,
+  needsCadReconfirmation,
   suggestedRange as policyRange,
   type CadEditableDraft,
   type CadRange,
@@ -23,12 +24,19 @@ export function suggestedRange(
   return policyRange(feature.kind, ceilingHeightMm);
 }
 
-/** The policy default for a feature kind, whatever its current evidence. */
-export function policyDefault(
-  kind: Feature["kind"],
+/**
+ * An accepted default that the current ceiling made stale, with the policy's
+ * new value as a proposal. No proposal exists when no default fits under the
+ * ceiling; the user then enters the value. Measured and entered values are
+ * never proposals.
+ */
+export function reconfirmation(
+  feature: Feature,
   ceilingHeightMm: number | null,
-) {
-  return policyRange(kind, ceilingHeightMm);
+): { proposal: CadRange | undefined } | undefined {
+  if (!needsCadReconfirmation(feature.kind, feature.vertical, ceilingHeightMm))
+    return;
+  return { proposal: policyRange(feature.kind, ceilingHeightMm) };
 }
 
 /**
@@ -50,7 +58,7 @@ export function assumeDefault(
   };
 }
 
-/** A value the user entered that differs from the suggested default. */
+/** A value the user entered, whatever it equals. */
 export function confirmRange(
   range: CadRange,
   sourceRefs: CadVerticalEvidence["sourceRefs"],
@@ -64,34 +72,42 @@ export function confirmRange(
   };
 }
 
-/** Record a range entered or kept in the editor with its honest origin. */
+/**
+ * Record a range the user submitted for one feature. It is always the user's
+ * value, even when it equals the policy default: only the bulk acceptance of
+ * suggestions records an assumption.
+ */
 export function enteredRange(
-  kind: Feature["kind"],
   range: CadRange,
-  ceilingHeightMm: number | null,
   sourceRefs: CadVerticalEvidence["sourceRefs"],
 ) {
-  const fallback = policyDefault(kind, ceilingHeightMm);
-  return fallback &&
-    fallback.bottomMm === range.bottomMm &&
-    fallback.topMm === range.topMm
-    ? assumeDefault(range, sourceRefs)
-    : confirmRange(range, sourceRefs);
+  return confirmRange(range, sourceRefs);
 }
 
 export type VerticalOrigin =
-  "measured" | "assumed" | "entered" | "other_datum" | "unknown";
+  | "measured"
+  | "assumed"
+  | "assumed_stale"
+  | "entered"
+  | "other_datum"
+  | "unknown";
 
-export function verticalOrigin(vertical: CadVerticalEvidence): VerticalOrigin {
+export function verticalOrigin(
+  feature: Feature,
+  ceilingHeightMm: number | null,
+): VerticalOrigin {
+  const { vertical } = feature;
   if (vertical.status === "unknown") return "unknown";
   if (vertical.datum !== CAD_V3_LEVEL_DATUM) return "other_datum";
   if (vertical.status === "measured") return "measured";
-  return vertical.status === "assumed" ? "assumed" : "entered";
+  if (vertical.status !== "assumed") return "entered";
+  return reconfirmation(feature, ceilingHeightMm) ? "assumed_stale" : "assumed";
 }
 
 export const verticalOriginLabel: Record<VerticalOrigin, string> = {
   measured: "Measured from drawing",
   assumed: "Suggested default",
+  assumed_stale: "Suggested default, needs reconfirming",
   entered: "Entered by you",
   other_datum: "Measured from another datum",
   unknown: "Not in the drawing",

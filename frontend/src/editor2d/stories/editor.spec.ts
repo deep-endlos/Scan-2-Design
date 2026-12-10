@@ -150,12 +150,16 @@ test("edits a zero-room CAD draft with unknown vertical evidence and canonical f
   );
   await expect(page.getByText(/Source elevations are unknown/)).toBeVisible();
   await expect(page.getByLabel("Opening height (mm)")).toHaveValue("2100");
-  await page.getByLabel("Opening height (mm)").fill("2050");
+  // A typed value stays the user's even when it equals the default.
+  await page.getByLabel("Opening height (mm)").fill("2100");
   await page.getByRole("button", { name: "Apply dimensions" }).click();
   await expect(page.getByTestId("cad-draft")).toContainText(
     '"status":"user_confirmed"',
   );
   const origin = page.locator(".cad-origin");
+  await expect(origin).toHaveText("Entered by you");
+  await page.getByLabel("Opening height (mm)").fill("2050");
+  await page.getByRole("button", { name: "Apply dimensions" }).click();
   await expect(origin).toHaveText("Entered by you");
   const setCeiling = async (value: string) => {
     await page.getByLabel("Height (mm)", { exact: true }).fill(value);
@@ -207,12 +211,43 @@ test("edits a zero-room CAD draft with unknown vertical evidence and canonical f
   await picker.selectOption({ label: "Door 2" });
   await expect(page.getByLabel("Opening height (mm)")).toHaveValue("2050");
   await expect(origin).toHaveText("Entered by you");
-  // Accepted values are preserved by a later ceiling edit.
+  // A later ceiling edit keeps the accepted beam but asks to reconfirm it.
   await picker.selectOption({ label: "Beam 1" });
   await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
   await setCeiling("3000");
   await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2500");
+  await expect(origin).toHaveText("Suggested default, needs reconfirming");
+  const suggestions = page.getByRole("region", {
+    name: "Suggested dimensions",
+  });
+  await expect(suggestions).toContainText("The ceiling height changed.");
+  await suggestions
+    .getByRole("button", { name: "Reconfirm suggested dimensions" })
+    .click();
+  await expect(page.getByLabel("Bottom (mm)")).toHaveValue("2700");
   await expect(origin).toHaveText("Suggested default");
+  await expect(suggestions).toHaveCount(0);
+  const after = JSON.parse(
+    (await page.getByTestId("cad-draft").textContent()) ?? "{}",
+  ) as { level: { openings: Feature[]; structural: Feature[] } };
+  const byId = new Map(
+    [...after.level.openings, ...after.level.structural].map((feature) => [
+      feature.id,
+      feature.vertical,
+    ]),
+  );
+  const firstBatch = accepted[0]!.vertical.confirmationId;
+  const reconfirmed = [...byId.values()].filter(
+    (vertical) =>
+      vertical.status === "assumed" && vertical.confirmationId !== firstBatch,
+  );
+  // One new batch for the ceiling-dependent defaults only.
+  expect(reconfirmed.length).toBeGreaterThan(0);
+  expect(new Set(reconfirmed.map((v) => v.confirmationId)).size).toBe(1);
+  expect(byId.get("open_window")).toEqual(
+    features.find(({ id }) => id === "open_window")!.vertical,
+  );
+  expect(byId.get("open_overlap_second")?.status).toBe("user_confirmed");
   const alerts = page.getByRole("region", { name: "Structural alerts" });
   if (await alerts.count()) {
     await alerts

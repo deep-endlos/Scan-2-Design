@@ -9,6 +9,7 @@ import {
   assumeDefault,
   cadDesignDefaults,
   enteredRange,
+  reconfirmation,
   suggestedRange,
   verticalOrigin,
   verticalOriginLabel,
@@ -27,7 +28,9 @@ export const unknownCadElevation: CadVerticalEvidence = {
 
 /**
  * One action accepts every pending suggested dimension (openings, columns and
- * beams) as assumptions under a single shared confirmation ID.
+ * beams) as assumptions under a single shared confirmation ID. The same action
+ * reconfirms accepted defaults that a ceiling change made stale, at the
+ * policy's value for the new ceiling.
  */
 export function CadDimensionSuggestions({
   level,
@@ -46,37 +49,55 @@ export function CadDimensionSuggestions({
       ...structural.filter(({ status }) => status !== "dismissed"),
     ];
     return features.flatMap((feature) => {
-      const proposal = suggestedRange(feature, ceilingHeightMm);
+      const fresh = suggestedRange(feature, ceilingHeightMm);
+      const stale = fresh
+        ? undefined
+        : reconfirmation(feature, ceilingHeightMm);
+      const proposal = fresh ?? stale?.proposal;
+      if (!fresh && !stale) return [];
       const height =
         "wallId" in feature ? heights.get(feature.wallId) : undefined;
-      return proposal
-        ? [
-            {
-              id: feature.id,
-              sourceRefs: feature.vertical.sourceRefs,
-              proposal,
-              fits: height == null || proposal.topMm <= height,
-            },
-          ]
-        : [];
+      return [
+        {
+          id: feature.id,
+          sourceRefs: feature.vertical.sourceRefs,
+          proposal,
+          reconfirm: !!stale,
+          fits: !!proposal && (height == null || proposal.topMm <= height),
+        },
+      ];
     });
   }, [openings, structural, walls, ceilingHeightMm]);
   if (!pending.length) return null;
-  const eligible = pending.filter(({ fits }) => fits);
+  const eligible = pending.flatMap(({ fits, proposal, ...item }) =>
+    fits && proposal ? [{ ...item, proposal }] : [],
+  );
+  const stale = pending.filter(({ reconfirm }) => reconfirm);
+  const fresh = pending.length - stale.length;
   const defaults = cadDesignDefaults;
   const hasStructure = structural.some(({ status }) => status !== "dismissed");
   return (
     <section className="notice" aria-label="Suggested dimensions">
-      <p>
-        Heights are not in a 2D drawing, so we suggest standard values: doors{" "}
-        {defaults.doorHeightMm} mm high, windows {defaults.windowHeightMm} mm
-        high on a {defaults.windowSillMm} mm sill
-        {hasStructure
-          ? `, columns floor to ceiling and beams ${defaults.beamDepthMm} mm deep below the ceiling`
-          : ""}
-        . They are saved as suggested defaults, and you can change any of them
-        later.
-      </p>
+      {fresh > 0 && (
+        <p>
+          Heights are not in a 2D drawing, so we suggest standard values: doors{" "}
+          {defaults.doorHeightMm} mm high, windows {defaults.windowHeightMm} mm
+          high on a {defaults.windowSillMm} mm sill
+          {hasStructure
+            ? `, columns floor to ceiling and beams ${defaults.beamDepthMm} mm deep below the ceiling`
+            : ""}
+          . They are saved as suggested defaults, and you can change any of them
+          later.
+        </p>
+      )}
+      {stale.length > 0 && (
+        <p>
+          The ceiling height changed. {stale.length}{" "}
+          {stale.length === 1 ? "suggested height" : "suggested heights"} you
+          accepted for the previous ceiling need reconfirming before 3D. Values
+          you entered or that were measured stay as they are.
+        </p>
+      )}
       <button
         type="button"
         disabled={!eligible.length}
@@ -99,10 +120,15 @@ export function CadDimensionSuggestions({
           });
         }}
       >
-        Accept all suggested dimensions
+        {fresh > 0
+          ? "Accept all suggested dimensions"
+          : "Reconfirm suggested dimensions"}
       </button>
       {eligible.length < pending.length && (
-        <p>Set an individual height for openings below the standard height.</p>
+        <p>
+          No standard height fits some openings under this ceiling. Enter their
+          heights individually.
+        </p>
       )}
     </section>
   );
@@ -170,8 +196,14 @@ export function CadStructuralAlerts({
   );
 }
 
-function OriginMarker({ vertical }: { vertical: CadVerticalEvidence }) {
-  const origin = verticalOrigin(vertical);
+function OriginMarker({
+  feature,
+  ceilingHeightMm,
+}: {
+  feature: Opening | Structure;
+  ceilingHeightMm: number | null;
+}) {
+  const origin = verticalOrigin(feature, ceilingHeightMm);
   return (
     <span className="cad-origin" data-origin={origin}>
       {verticalOriginLabel[origin]}
@@ -356,12 +388,10 @@ function CadFeatureFields({
           )
             return vertical;
           if (measured && moved) return unknownCadElevation;
-          // Keeping the suggested default records an assumption under the
-          // shared policy; typing a different value records the user's value.
+          // A value submitted for one feature is the user's own, even when
+          // it equals the policy default.
           return enteredRange(
-            opening && kind ? kind : feature.kind,
             { bottomMm, topMm },
-            level.ceilingHeightMm,
             moved ? [] : vertical.sourceRefs,
           );
         }
@@ -374,12 +404,17 @@ function CadFeatureFields({
             : feature.kind[0]!.toUpperCase() + feature.kind.slice(1)}
         </legend>
         <p>
-          <OriginMarker vertical={vertical} />{" "}
+          <OriginMarker
+            feature={feature}
+            ceilingHeightMm={level.ceilingHeightMm}
+          />{" "}
           {measured
             ? "Measured in the source drawing."
             : known
               ? vertical.status === "assumed"
-                ? "A standard value you accepted. Enter a different value if you know the real one."
+                ? reconfirmation(feature, level.ceilingHeightMm)
+                  ? "A standard value you accepted for the previous ceiling. Reconfirm the suggested dimensions, or enter the real value."
+                  : "A standard value you accepted. Enter a different value if you know the real one."
                 : "Dimensions you entered, relative to the floor."
               : vertical.status === "unknown"
                 ? suggested

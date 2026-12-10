@@ -18,7 +18,10 @@ import {
 } from "@scan-design/shared";
 import { fitPlan, planToScreen } from "../src/editor2d/coordinates";
 import { levelBounds } from "../src/editor2d/PlanDrawing";
-import { buildCadSceneModel } from "@scan-design/shared/scene";
+import {
+  buildCadSceneModel,
+  cadSceneDependencies,
+} from "@scan-design/shared/scene";
 
 const files = {
   rectangle: [
@@ -570,6 +573,98 @@ test.describe("CAD V3 runtime", () => {
         flowClicks: flow.length,
         totalAfterUpload: decisions.length + roomTyping + flow.length,
         versions: final ? (await floorplan(page, path)).version : undefined,
+      }),
+    );
+  });
+
+  test("@cad-v3 ceiling change asks once to reconfirm ceiling-dependent defaults", async ({
+    page,
+  }, info) => {
+    test.setTimeout(120_000);
+    const path = await createProject(page, "V3 house ceiling change");
+    await upload(page, path, "house");
+    await expect(
+      page.getByRole("heading", { name: "Review the 2D layout" }),
+    ).toBeVisible();
+    const setCeiling = (value: string) =>
+      saveMutation(page, async () => {
+        await page.getByLabel("Height (mm)", { exact: true }).fill(value);
+        await page
+          .getByRole("button", { name: /^(Confirm|Apply) height$/ })
+          .click();
+      });
+    await setCeiling("2700");
+    const accepted = (
+      await saveMutation(page, () =>
+        page
+          .getByRole("button", { name: "Accept all suggested dimensions" })
+          .click(),
+      )
+    ).cadV3!.draft.level;
+    const first = new Map(
+      [...accepted.openings, ...accepted.structural].map(({ id, vertical }) => [
+        id,
+        vertical,
+      ]),
+    );
+    // Raising the ceiling keeps every stored value and blocks 3D until the
+    // ceiling-dependent defaults are reconfirmed.
+    const raised = (await setCeiling("2800")).cadV3!.draft;
+    for (const feature of [
+      ...raised.level.openings,
+      ...raised.level.structural,
+    ])
+      expect(feature.vertical).toEqual(first.get(feature.id));
+    const blocked = cadSceneDependencies(raised);
+    expect(blocked.openingElevationIds).toEqual([]);
+    expect(blocked.structuralElevationIds.sort()).toEqual(
+      raised.level.structural.map(({ id }) => id).sort(),
+    );
+    const suggestions = page.getByRole("region", {
+      name: "Suggested dimensions",
+    });
+    await expect(suggestions).toContainText("The ceiling height changed.");
+    const reconfirmed = (
+      await saveMutation(page, () =>
+        suggestions
+          .getByRole("button", { name: "Reconfirm suggested dimensions" })
+          .click(),
+      )
+    ).cadV3!.draft;
+    expect(Object.values(cadSceneDependencies(reconfirmed)).flat()).toEqual([]);
+    const batches = new Set<string>();
+    for (const structure of reconfirmed.level.structural) {
+      expect(structure.vertical).toMatchObject({
+        status: "assumed",
+        bottomMm: structure.kind === "beam" ? 2500 : 0,
+        topMm: 2800,
+      });
+      if (structure.vertical.status === "assumed")
+        batches.add(structure.vertical.confirmationId);
+    }
+    expect(batches.size).toBe(1);
+    const firstBatch = accepted.structural[0]!.vertical;
+    expect(firstBatch.status).toBe("assumed");
+    if (firstBatch.status === "assumed")
+      expect(batches.has(firstBatch.confirmationId)).toBe(false);
+    // Door and window defaults still fit, so they are untouched.
+    for (const opening of reconfirmed.level.openings)
+      expect(opening.vertical).toEqual(first.get(opening.id));
+    // A 2000 mm ceiling leaves no default that fits doors and windows.
+    const lowered = (await setCeiling("2000")).cadV3!.draft;
+    const pending = cadSceneDependencies(lowered);
+    expect(pending.openingElevationIds.sort()).toEqual(
+      lowered.level.openings.map(({ id }) => id).sort(),
+    );
+    await expect(suggestions).toContainText(
+      "No standard height fits some openings under this ceiling.",
+    );
+    await writeFile(
+      info.outputPath("ceiling-change.json"),
+      JSON.stringify({
+        raisedDependencies: blocked,
+        reconfirmActions: 1,
+        loweredOpeningDependencies: pending.openingElevationIds.length,
       }),
     );
   });
