@@ -19,7 +19,9 @@ type Reason = Review["reasons"][number];
 /** Plain-language headings. Internal review codes never reach the user. */
 const headings: Record<Reason, string> = {
   AMBIGUOUS_REGION: "Choose the floor plan",
-  AMBIGUOUS_ROLE: "This doesn't look like a floor plan",
+  // The engine could not tell which lines are walls. It does not identify
+  // the kind of drawing, so the copy must not claim it is not a floor plan.
+  AMBIGUOUS_ROLE: "We couldn't tell what this drawing shows",
   AMBIGUOUS_UNITS: "Which unit was this drawing made in?",
   AMBIGUOUS_WALL_MODE: "How are the walls drawn?",
   INCOMPLETE_TOPOLOGY: "We couldn't find the walls",
@@ -86,7 +88,7 @@ export function CadV3Review({
     reasons.includes("INCOMPLETE_TOPOLOGY");
   const needsUnit = reasons.includes("AMBIGUOUS_UNITS");
   const needsMode = reasons.includes("AMBIGUOUS_WALL_MODE");
-  const notAPlan = reasons.includes("AMBIGUOUS_ROLE");
+  const unrecognised = reasons.includes("AMBIGUOUS_ROLE");
   const candidates = useMemo(() => {
     const ranked = review.inspection.candidateRegionsWcs ?? [];
     const suggested = review.inspection.suggestedRegionWcs;
@@ -131,7 +133,7 @@ export function CadV3Review({
       return setError("Choose the unit the drawing was made in.");
     if (JSON.stringify(data) === JSON.stringify(previous))
       return setError(
-        notAPlan
+        unrecognised
           ? "Choose which layers hold the walls, or upload another file."
           : "Choose a different area or option, then continue.",
       );
@@ -149,15 +151,16 @@ export function CadV3Review({
       }}
     >
       <h3>{headings[primary]}</h3>
-      {notAPlan && (
+      {unrecognised && (
         <>
           <p>
-            This looks like a structural or other drawing, not a floor plan. We
-            could not find walls to build a layout from.
+            We could not tell which lines are walls, so we cannot build a layout
+            from this drawing automatically. It may still be a floor plan.
           </p>
           <p>
-            Upload a floor plan of the home instead. If this is a floor plan,
-            you can tell us which layers hold the walls.
+            If it is a floor plan, choose which layers hold the walls, doors and
+            windows. If it is another kind of drawing, such as a structural or
+            services layout, upload the architectural floor plan instead.
           </p>
         </>
       )}
@@ -263,7 +266,7 @@ export function CadV3Review({
             )}
         </section>
       )}
-      {(showLayers || notAPlan) && (
+      {(showLayers || unrecognised) && (
         <details
           open={showLayers}
           onToggle={(event) =>
@@ -281,7 +284,7 @@ export function CadV3Review({
       )}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        {!notAPlan || showLayers ? (
+        {!unrecognised || showLayers ? (
           <button className="primary" type="submit" disabled={busy}>
             Continue
           </button>
@@ -289,7 +292,7 @@ export function CadV3Review({
         {onUploadAgain && (
           <button
             type="button"
-            className={notAPlan && !showLayers ? "primary" : undefined}
+            className={unrecognised && !showLayers ? "primary" : undefined}
             disabled={busy}
             onClick={onUploadAgain}
           >
@@ -332,7 +335,7 @@ export function CadV3Review({
             </label>
           )}
         </div>
-        {!notAPlan && !showLayers && (
+        {!unrecognised && !showLayers && (
           <button type="button" onClick={() => setShowLayers(true)}>
             Choose the layers myself
           </button>
