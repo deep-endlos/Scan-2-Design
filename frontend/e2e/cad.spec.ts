@@ -650,21 +650,31 @@ test.describe("CAD V3 runtime", () => {
     // Door and window defaults still fit, so they are untouched.
     for (const opening of reconfirmed.level.openings)
       expect(opening.vertical).toEqual(first.get(opening.id));
-    // A 2000 mm ceiling leaves no default that fits doors and windows.
-    const lowered = (await setCeiling("2000")).cadV3!.draft;
+    // The editor refuses a ceiling below an opening top, so door and window
+    // defaults cannot be invalidated from the UI.
+    await page.getByLabel("Height (mm)", { exact: true }).fill("2000");
+    await page
+      .getByRole("button", { name: /^(Confirm|Apply) height$/ })
+      .click();
+    await expect(
+      page.getByText("The ceiling would be below the top of an opening."),
+    ).toBeVisible();
+    expect((await floorplan(page, path)).cadV3!.draft).toEqual(reconfirmed);
+    // Lowering to 2400 mm re-proposes only the ceiling-dependent defaults.
+    const lowered = (await setCeiling("2400")).cadV3!.draft;
     const pending = cadSceneDependencies(lowered);
-    expect(pending.openingElevationIds.sort()).toEqual(
-      lowered.level.openings.map(({ id }) => id).sort(),
+    expect(pending.openingElevationIds).toEqual([]);
+    expect(pending.structuralElevationIds.sort()).toEqual(
+      lowered.level.structural.map(({ id }) => id).sort(),
     );
-    await expect(suggestions).toContainText(
-      "No standard height fits some openings under this ceiling.",
-    );
+    for (const opening of lowered.level.openings)
+      expect(opening.vertical).toEqual(first.get(opening.id));
     await writeFile(
       info.outputPath("ceiling-change.json"),
       JSON.stringify({
         raisedDependencies: blocked,
         reconfirmActions: 1,
-        loweredOpeningDependencies: pending.openingElevationIds.length,
+        loweredDependencies: pending,
       }),
     );
   });
