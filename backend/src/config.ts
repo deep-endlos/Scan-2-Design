@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -49,6 +50,12 @@ const configSchema = z.object({
     .transform((value) => value === "true"),
   CAD_PYTHON: z.string().min(1).default("/opt/sd-cad/bin/python"),
   CAD_SCRATCH: z.string().min(1).default("/tmp"),
+  // Optional ONNX plan detector whose hints corroborate CAD V3 evidence. Unset: no detection.
+  CAD_VISION_MODEL: z
+    .string()
+    .refine(isAbsolute, "CAD_VISION_MODEL must be an absolute path.")
+    .optional(),
+  CAD_VISION_THREADS: positiveInt.max(8).default(2),
   CORS_ORIGIN: z
     .string()
     .transform((value) => value.split(",").map((origin) => origin.trim()))

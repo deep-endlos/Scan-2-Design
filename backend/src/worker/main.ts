@@ -60,6 +60,14 @@ async function run() {
             python: config.CAD_PYTHON,
             scratch: config.CAD_SCRATCH,
             v3: config.CAD_V3_ENABLED,
+            ...(config.CAD_V3_ENABLED && config.CAD_VISION_MODEL
+              ? {
+                  vision: {
+                    model: config.CAD_VISION_MODEL,
+                    threads: config.CAD_VISION_THREADS,
+                  },
+                }
+              : {}),
           }
         : undefined;
     if (cad) await checkCadRuntime(cad);

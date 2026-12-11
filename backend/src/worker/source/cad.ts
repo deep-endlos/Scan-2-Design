@@ -31,6 +31,32 @@ import { CAD_V3_ENGINE_VERSION, cadV3ConfigSha256 } from "./cad-v3-config.js";
 
 const LIMITER = "/usr/bin/prlimit";
 const DEADLINE_MS = 30_000;
+interface Limits {
+  prlimit: string[];
+  deadlineMs: number;
+}
+const ENGINE_LIMITS: Limits = {
+  prlimit: [
+    "--as=1610612736",
+    "--cpu=20:21",
+    "--fsize=9437184",
+    "--nofile=64",
+    "--core=0",
+  ],
+  deadlineMs: DEADLINE_MS,
+};
+// One 1920 px detector tile needs about 11 s of CPU and 1.3 GB; a page is at most four tiles.
+const VISION_LIMITS: Limits = {
+  prlimit: [
+    "--as=3221225472",
+    "--cpu=300:301",
+    "--fsize=9437184",
+    "--nofile=64",
+    "--core=0",
+  ],
+  deadlineMs: 180_000,
+};
+const HINTS_MAX_BYTES = 4 * 1024 * 1024;
 const GRACE_MS = 750;
 const ENGINE_ERRORS = {
   INVALID_REQUEST: "INVALID_REQUEST",
@@ -47,10 +73,12 @@ export interface CadRuntime {
   python: string;
   scratch: string;
   v3?: boolean;
+  // Optional ONNX plan detector. Its hints corroborate CAD V3 evidence; they never add geometry.
+  vision?: { model: string; threads: number };
 }
 
 export type CadTiming = (
-  stage: "subprocess_spawn" | "inspect" | "extract",
+  stage: "subprocess_spawn" | "inspect" | "extract" | "detect",
   elapsedMs: number,
 ) => void;
 
@@ -63,10 +91,13 @@ export async function checkCadRuntime(runtime: CadRuntime) {
     throw new Error(
       "CAD requires Linux and absolute interpreter and scratch paths.",
     );
+  if (runtime.vision && !isAbsolute(runtime.vision.model))
+    throw new Error("The CAD vision model requires an absolute path.");
   await Promise.all([
     access(LIMITER),
     access(runtime.python),
     access(runtime.scratch),
+    ...(runtime.vision ? [access(runtime.vision.model)] : []),
   ]);
   if (!runtime.v3) return;
   const directory = await mkdtemp(join(runtime.scratch, "sd-cad-check-"));
@@ -112,6 +143,7 @@ function execute(
   args: string[],
   signal: AbortSignal,
   timing?: CadTiming,
+  limits: Limits = ENGINE_LIMITS,
 ) {
   signal.throwIfAborted();
   return new Promise<number>((resolve, reject) => {
@@ -119,11 +151,7 @@ function execute(
     const child = spawn(
       LIMITER,
       [
-        "--as=1610612736",
-        "--cpu=20:21",
-        "--fsize=9437184",
-        "--nofile=64",
-        "--core=0",
+        ...limits.prlimit,
         "--",
         runtime.python,
         "-I",
@@ -178,7 +206,7 @@ function execute(
         terminate(
           new SourceProcessingError("JOB_TIMEOUT", "CAD processing timed out."),
         ),
-      DEADLINE_MS,
+      limits.deadlineMs,
     );
     child.stdout.on("data", () =>
       terminate(
@@ -252,6 +280,7 @@ async function invoke(
   signal: AbortSignal,
   mode: "v2" | "repair" | "v3" = "v2",
   timing?: CadTiming,
+  hintsPath?: string,
 ) {
   const body = JSON.stringify(cadEngineRequestSchema.parse(request));
   if (Buffer.byteLength(body) > CAD_ENGINE_REQUEST_MAX_BYTES)
@@ -276,7 +305,7 @@ async function invoke(
         "--output",
         outputPath,
         ...(mode === "v3"
-          ? ["--v3"]
+          ? ["--v3", ...(hintsPath ? ["--hints", hintsPath] : [])]
           : mode === "repair"
             ? ["--editable-draft"]
             : []),
@@ -377,6 +406,77 @@ async function invoke(
     throw new SourceProcessingError("JOB_FAILED", "Expected a CAD V2 result.");
   }
   return response.data;
+}
+
+/**
+ * Run the optional plan detector for an extraction request. Detection only assists, so any
+ * failure other than cancellation yields no hints and extraction proceeds unchanged.
+ * Returns the path of hints made for this exact artifact, or undefined.
+ */
+export async function detectHints(
+  runtime: CadRuntime,
+  directory: string,
+  inputPath: string,
+  request: CadEngineRequest,
+  signal: AbortSignal,
+  timing?: CadTiming,
+): Promise<string | undefined> {
+  const vision = runtime.vision;
+  if (!vision || request.operation !== "extract") return undefined;
+  const requestPath = join(directory, "detect.request.json");
+  const outputPath = join(directory, "detect.result.json");
+  const started = performance.now();
+  try {
+    await writeFile(
+      requestPath,
+      JSON.stringify(cadEngineRequestSchema.parse(request)),
+      { mode: 0o600, flag: "wx" },
+    );
+    const code = await execute(
+      runtime,
+      directory,
+      [
+        "detect",
+        inputPath,
+        "--request",
+        requestPath,
+        "--output",
+        outputPath,
+        "--model",
+        vision.model,
+        "--threads",
+        String(vision.threads),
+      ],
+      signal,
+      undefined,
+      VISION_LIMITS,
+    );
+    signal.throwIfAborted();
+    const stat = await lstat(outputPath);
+    if (
+      code !== 0 ||
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size > HINTS_MAX_BYTES
+    )
+      return undefined;
+    const value = JSON.parse(await readFile(outputPath, "utf8")) as unknown;
+    const ok =
+      typeof value === "object" &&
+      value !== null &&
+      "operation" in value &&
+      value.operation === "detect" &&
+      "status" in value &&
+      value.status === "ok" &&
+      "sourceSha256" in value &&
+      value.sourceSha256 === request.context.artifact.sha256;
+    return ok ? outputPath : undefined;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return undefined;
+  } finally {
+    timing?.("detect", Math.round(performance.now() - started));
+  }
 }
 
 type NativeArtifact = Extract<CadArtifactIdentity, { sourceKind: "dxf" }>;
@@ -501,20 +601,30 @@ export async function processCad(
           "SOURCE_NOT_READY",
           "CAD V3 requires the opted-in worker and a verified original DXF.",
         );
+      const request: CadEngineRequest = {
+        schemaVersion: 1,
+        operation: "extract",
+        context,
+        overrides: overrides ?? {},
+      };
+      const hints = await detectHints(
+        runtime,
+        dirname(path),
+        path,
+        request,
+        signal,
+        timing,
+      );
       await progress(45);
       const publication = await invoke(
         runtime,
         dirname(path),
         path,
-        {
-          schemaVersion: 1,
-          operation: "extract",
-          context,
-          overrides: overrides ?? {},
-        },
+        request,
         signal,
         "v3",
         timing,
+        hints,
       );
       signal.throwIfAborted();
       if (!("trace" in publication || "reviewEvidence" in publication))

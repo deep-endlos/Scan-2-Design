@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import atan2, cos, degrees, dist, hypot, radians, sin
 
-from shapely import Point, Polygon
+from shapely import MultiPoint, Point, Polygon
 
 from ..ingest.architecture import LINE_TYPES, named_roles
 from ..ingest.metadata import insert_key
@@ -14,6 +14,7 @@ from .wall_opening_contract import (
     Frame, GeometryIssue, OpeningHypotheses, OpeningHypothesis, OpeningKind, Support,
     frame_for, merge_support, metric_axis, opening_hypothesis_id, support_for, validate_opening_hypotheses,
 )
+from .vision import NO_HINTS, Hints
 
 _PROMOTABLE_REASONS = frozenset({"no_role_evidence", "uncorroborated_geometry"})
 _EMPTY_SUPPORT = Support((), ())
@@ -256,10 +257,14 @@ class _Swing:
     axes: tuple[Axis, Axis]
     support: Support
     closed_axis: Axis | None
+    # A detector-corroborated swing offers both radials as terminal spans, because a wall
+    # face can pass for a leaf; association keeps one only when exactly one of them fits.
+    either_terminal: bool = False
 
 
 def _swing(
     row: EvidenceRecord, evidence: NormalizedEvidence, strokes: list[_Stroke], index: SpatialIndex, budget: Budget,
+    hints: Hints = NO_HINTS,
 ) -> tuple[_Swing | None, str | None]:
     radials = (_radials(row, evidence) if row.source["entityType"] == "ARC"
                else _segmented_radials(row, strokes, index, budget))
@@ -289,13 +294,17 @@ def _swing(
     # required for a swing on an unnamed layer. Plumbing and furniture motifs
     # can contain arcs with the same sweep and radius as a door.
     named = _named(row, "door") or any(_named(leaf, "door") for leaf in leaves)
-    if (leaves and (named or context or frame)) or (named and frame):
+    # A confident detector door box around the whole swing and its hinge stands in
+    # for the drafting corroboration. The arc itself remains the only support.
+    seen = bool(hints) and hints.covering("door", MultiPoint([hinge, *row.paths_mm[0].points_mm])) is not None
+    if (leaves and (named or context or frame)) or (named and frame) or seen:
         # A terminal continuation requires a distinct closed radial, backed by
         # a drawn leaf on the perpendicular radial. Either radial alone is ambiguous.
         closed = None
         if len(leaf_axes) == 1 and abs(dot(axes[0].direction, axes[1].direction)) <= sin(radians(15)):
             closed = next(axis for axis in axes if axis not in leaf_axes)
-        return _Swing(row, hinge, axes, support_for(row, *leaves, *frame, *context), closed), None
+        either = seen and abs(dot(axes[0].direction, axes[1].direction)) <= sin(radians(15))
+        return _Swing(row, hinge, axes, support_for(row, *leaves, *frame, *context), closed, either), None
     return None, "MISSING_SWING_CORROBORATION"
 
 
@@ -336,7 +345,8 @@ def _swing_candidates(frame: Frame, swings: list[_Swing], budget: Budget) -> lis
         for (i, j), (axis, closed) in sorted(unique_pairs.items())
     ]
     result.extend(_candidate(frame, "door", swing.axes, swing.support,
-                             terminal_axes=(swing.closed_axis,) if swing.closed_axis else ())
+                             terminal_axes=swing.axes if swing.either_terminal
+                             else (swing.closed_axis,) if swing.closed_axis else ())
                   for i, swing in enumerate(swings)
                   if i not in paired)
     return result
@@ -501,7 +511,7 @@ def _fuse_coincident(frame: Frame, candidates: list[OpeningHypothesis], budget: 
     ))
 
 
-def detect_openings(evidence: NormalizedEvidence, budget: Budget) -> OpeningHypotheses:
+def detect_openings(evidence: NormalizedEvidence, budget: Budget, hints: Hints = NO_HINTS) -> OpeningHypotheses:
     """Produce independent V3 door and window hypotheses in local millimetres."""
     frame = frame_for(evidence)
     issues = _frame_issues(evidence)
@@ -524,7 +534,7 @@ def detect_openings(evidence: NormalizedEvidence, budget: Budget) -> OpeningHypo
             )
             if (entity_type != "ARC" and not segmented) or row.semantic.role not in (None, "door"):
                 continue
-            swing, problem = _swing(row, evidence, strokes, index, budget)
+            swing, problem = _swing(row, evidence, strokes, index, budget, hints)
             if segmented and swing is None:
                 # Keep other line-based interpretations available. If none
                 # fits, the named polyline gets an incomplete-assembly issue.

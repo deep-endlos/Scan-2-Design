@@ -9,6 +9,7 @@ import ezdxf
 from cad_engine.extraction.geometry_fallback import keep_glazing_clear
 from cad_engine.extraction.model import Axis, Budget
 from cad_engine.extraction.topology_v3 import Host, HostedOpening
+from cad_engine.extraction.vision import VisionHint
 from cad_engine.extraction.wall_opening_contract import Support
 from cad_engine.ingest import read_dxf
 from cad_engine.publication_v3 import extract_publication
@@ -20,7 +21,7 @@ def rectangle(model, x0, y0, x1, y1, layer="0"):
 
 
 class GeometryFallbackTests(unittest.TestCase):
-    def publish(self, *, copies=1, door_count=3, overrides=None, labels=()):
+    def publish(self, *, copies=1, door_count=3, overrides=None, labels=(), hints=()):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "recognition.dxf"
             drawing = ezdxf.new("R2010", units=4)
@@ -43,7 +44,7 @@ class GeometryFallbackTests(unittest.TestCase):
             request = request_for(file, "AC1024", "extract")
             if overrides:
                 request["overrides"] = overrides
-            return extract_publication(read_dxf(file, request), request, 0)
+            return extract_publication(read_dxf(file, request), request, 0, hints=hints)
 
     def test_layer_zero_plan_publishes_only_the_building_with_geometry_lineage(self):
         output = self.publish()
@@ -72,6 +73,16 @@ class GeometryFallbackTests(unittest.TestCase):
         output = self.publish(door_count=1, labels=("BEDROOM",))
         self.assertEqual(output["status"], "review_required")
         self.assertIn("AMBIGUOUS_ROLE", output["reasons"])
+
+    def test_confident_detector_doors_stand_in_for_swings_in_the_plan_test(self):
+        boxes = [VisionHint("door", 0.9, (x, 300.0, x + 800.0, 1100.0)) for x in (700.0, 2800.0, 5000.0)]
+        output = self.publish(door_count=0, hints=tuple(boxes))
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["trace"]["strategy"], "geometry")
+        # Weak boxes, or boxes that only repeat drawn swings, add nothing.
+        weak = tuple(VisionHint("door", 0.7, hint.bounds_wcs) for hint in boxes)
+        self.assertEqual(self.publish(door_count=0, hints=weak)["status"], "review_required")
+        self.assertEqual(self.publish(door_count=2, hints=tuple(boxes[:2]))["status"], "review_required")
 
     def test_rejected_assisted_draft_returns_to_review(self):
         output = self.publish(overrides={"manualLayerReview": True})

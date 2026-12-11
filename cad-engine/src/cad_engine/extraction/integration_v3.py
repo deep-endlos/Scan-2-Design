@@ -21,6 +21,7 @@ from .recognition import Recognizer
 from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
 from .topology_v3 import Host, materialize_hosts
+from .vision import Hints, VisionHint
 from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence
 from .walls import reconstruct_walls
 
@@ -157,11 +158,15 @@ def _graph_valid(hosts: list[Host], budget: Budget) -> bool:
 
 def qualify_drawing(
     drawing: IngestedDrawing, request: Request, budget: Budget | None = None,
+    hints: tuple[VisionHint, ...] = (),
 ) -> Qualification:
-    """Keep source refs and unresolved evidence alongside the canonical preview."""
+    """Keep source refs and unresolved evidence alongside the canonical preview.
+
+    Optional detector hints corroborate authored geometry; they never add any (see vision.py).
+    """
     if budget is None:
         budget = Budget()
-    baseline = _qualify(drawing, request, budget)
+    baseline = _qualify(drawing, request, budget, hints=hints)
     choices = request.get("overrides", {})
     transform = baseline.evidence.transform
     if transform is None or "layerRoles" in choices or choices.get("manualLayerReview"):
@@ -178,10 +183,10 @@ def qualify_drawing(
             # supplied region bypasses the baseline's original role decision.
             unscoped = _qualify(drawing, {**request, "overrides": {
                 key: value for key, value in choices.items() if key != "regionWcs"
-            }}, budget)
+            }}, budget, hints=hints)
             if "AMBIGUOUS_ROLE" not in unscoped.review:
                 return baseline
-        recognizer = Recognizer(drawing["records"]["entities"], transform.mm_per_drawing_unit, budget)
+        recognizer = Recognizer(drawing["records"]["entities"], transform.mm_per_drawing_unit, budget, hints)
         plan = GeometryPlan(recognizer, recognizer.run())
     except EngineError as error:
         if error.code != "LIMIT_EXCEEDED":
@@ -197,7 +202,7 @@ def qualify_drawing(
         return replace(baseline, document=None, review=("AMBIGUOUS_REGION",), suggested_region=plan.regions[0],
                        candidate_regions=plan.regions, strategy="geometry")
     try:
-        fallback = _qualify(drawing, request, budget, plan=plan)
+        fallback = _qualify(drawing, request, budget, plan=plan, hints=hints)
     except EngineError as error:
         if error.code != "LIMIT_EXCEEDED":
             raise
@@ -209,6 +214,7 @@ def qualify_drawing(
 
 def _qualify(
     drawing: IngestedDrawing, request: Request, budget: Budget, *, plan: GeometryPlan | None = None,
+    hints: tuple[VisionHint, ...] = (),
 ) -> Qualification:
     overrides = request.get("overrides", {})
     diagnostics = Diagnostics(drawing["diagnostics"])
@@ -226,8 +232,9 @@ def _qualify(
 
     evidence = normalize_drawing(drawing, overrides, observe=observe, refine_role=plan.refine if plan else None,
                                  recognized_region=plan.regions[0] if plan else None)
+    local_hints = Hints(hints, evidence.transform)
     start, before = perf_counter(), budget.remaining
-    openings = detect_openings(evidence, budget)
+    openings = detect_openings(evidence, budget, local_hints)
     stage("opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
     start, before = perf_counter(), budget.remaining
     ranked: list[Bounds] = []
@@ -239,7 +246,7 @@ def _qualify(
     stage("region_selection", start, before, len(evidence.records), int(selected))
     if auto_selected:
         start, before = perf_counter(), budget.remaining
-        openings = detect_openings(evidence, budget)
+        openings = detect_openings(evidence, budget, local_hints)
         stage("scoped_opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
     start, before = perf_counter(), budget.remaining
     structure = extract_structural_evidence(evidence, budget)

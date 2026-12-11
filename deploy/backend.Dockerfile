@@ -27,11 +27,15 @@ USER node
 CMD ["node", "dist/index.js"]
 
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS cad-python
-COPY cad-engine/pyproject.toml cad-engine/README.md cad-engine/requirements-engine.txt cad-engine/requirements-build.txt /build/cad-engine/
+# true adds the optional plan-detector runtime (ONNX Runtime, about 80 MB); the model is mounted.
+ARG CAD_VISION=false
+COPY cad-engine/pyproject.toml cad-engine/README.md cad-engine/requirements-engine.txt cad-engine/requirements-build.txt cad-engine/requirements-vision.txt /build/cad-engine/
 COPY cad-engine/src/ /build/cad-engine/src/
-RUN python -m venv /opt/sd-cad \
+RUN test "$CAD_VISION" = true || test "$CAD_VISION" = false \
+    && python -m venv /opt/sd-cad \
     && /opt/sd-cad/bin/python -m pip install --no-cache-dir --require-hashes --only-binary=:all: \
         -r /build/cad-engine/requirements-engine.txt -r /build/cad-engine/requirements-build.txt \
+        $(test "$CAD_VISION" = true && echo -r /build/cad-engine/requirements-vision.txt) \
     && /opt/sd-cad/bin/python -m pip install --no-cache-dir --no-deps --no-build-isolation '/build/cad-engine[engine]' \
     && /opt/sd-cad/bin/python -m pip check
 

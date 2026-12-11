@@ -17,14 +17,18 @@ from .walls import Run, collinear, midpoint
 
 if TYPE_CHECKING:
     from ..ingest.normalization import NormalizedEvidence
+    from .vision import Hints
     from .wall_opening_contract import OpeningAssociations, OpeningHypotheses, WallEvidence
 
 
-def detect_openings(evidence: "NormalizedEvidence", budget: Budget) -> "OpeningHypotheses":
+def detect_openings(
+    evidence: "NormalizedEvidence", budget: Budget, hints: "Hints | None" = None,
+) -> "OpeningHypotheses":
     """Implement the V3 OpeningDetector protocol."""
     from ._opening_evidence import detect_openings as detect
+    from .vision import NO_HINTS
 
-    return detect(evidence, budget)
+    return detect(evidence, budget, hints or NO_HINTS)
 
 
 @dataclass(frozen=True, slots=True)

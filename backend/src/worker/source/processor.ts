@@ -52,6 +52,7 @@ export interface SourceLog {
     | "subprocess_spawn"
     | "inspect"
     | "extract"
+    | "detect"
     | "persistence"
     | "worker_total";
   elapsedMs?: number;

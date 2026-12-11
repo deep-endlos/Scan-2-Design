@@ -12,6 +12,8 @@ dependencies = []
 
 [project.optional-dependencies]
 engine = ["ezdxf==1.4.5", "Shapely==2.1.2"]
+# Optional plan detector for `python -m cad_engine detect`; pinned with hashes in requirements-vision.txt.
+vision = ["onnxruntime==1.32.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,15 @@
+# Optional plan detector for CAD V3 (cad-engine/src/cad_engine/vision).
+#   docker compose -f compose.yaml -f compose.vision.yaml up -d --build
+# CAD_VISION_MODEL_DIR is a host folder holding floorplan-dfine-str.onnx. The model is not in
+# version control; see docs/architecture/cad-v3/CAD_VISION_HINTS.md for provenance and the
+# license gate that must pass before this is enabled outside local evaluation.
+services:
+  worker:
+    build:
+      args:
+        CAD_VISION: "true"
+    environment:
+      CAD_VISION_MODEL: /models/floorplan-dfine-str.onnx
+      CAD_VISION_THREADS: ${CAD_VISION_THREADS:-2}
+    volumes:
+      - ${CAD_VISION_MODEL_DIR:?set CAD_VISION_MODEL_DIR}:/models:ro

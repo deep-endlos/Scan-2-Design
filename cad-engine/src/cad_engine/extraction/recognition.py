@@ -12,6 +12,7 @@ from cad_engine.extraction.rooms import semantic_label
 from cad_engine.ingest.architecture import named_roles
 from cad_engine.ingest.normalization import paths_wcs
 from .model import Budget
+from .vision import MIN_SCORE
 
 NON_BUILDING_NAMES = {
     "SITE", "PLOT", "PARCEL", "ROAD", "ROADS", "KERB", "CURB", "PAVEMENT", "LANDSCAPE",
@@ -89,10 +90,16 @@ def _merge(intervals):
 
 
 class Recognizer:
-    def __init__(self, entities: list[dict], factor: float, budget: Budget):
+    def __init__(self, entities: list[dict], factor: float, budget: Budget, hints: tuple = ()):
         self.entities = entities
         self.f = factor
         self.budget = budget
+        # Confident detector door boxes (absolute millimetres). Like drawn door swings they are
+        # building context and count toward the plan-view test; they never become geometry.
+        self.hint_door_boxes = [box(x0 * factor, y0 * factor, x1 * factor, y1 * factor)
+                                for hint in hints if hint.kind == "door" and hint.score >= MIN_SCORE["door"]
+                                for x0, y0, x1, y1 in (hint.bounds_wcs,)]
+        self.hint_doors = [door.centroid for door in self.hint_door_boxes]
         self.role: dict[int, str | None] = {}
         self.klass: dict[int, str] = {}
         self.why: dict[int, str] = {}
@@ -506,7 +513,7 @@ class Recognizer:
         self.diag["boundaryRings"] = len(rings)
 
     def require_building_context(self):
-        """Keep the components corroborated by openings or an enclosed room label."""
+        """Keep the components corroborated by openings (drawn or detected) or an enclosed room label."""
         hinges = [Point(e["arcCenterWcs"]["x"] * self.f, e["arcCenterWcs"]["y"] * self.f)
                   for i, e in enumerate(self.entities)
                   if i not in self.excluded and e.get("arcCenterWcs") and self._door_arc(i)]
@@ -518,7 +525,8 @@ class Recognizer:
             shape = unary_union([p.strip.buffer(0.75 * p.width) for p in component])
             within = witnesses.query(shape.buffer(200), predicate="intersects")
             enclosed = witnesses.query(shape.convex_hull, predicate="intersects")
-            if any(i < len(hinges) for i in within) or any(i >= len(hinges) for i in enclosed):
+            if (any(i < len(hinges) for i in within) or any(i >= len(hinges) for i in enclosed)
+                    or any(shape.intersects(door) for door in self.hint_door_boxes)):
                 kept.append(component)
             else:
                 for pair in component:
@@ -730,7 +738,8 @@ class Recognizer:
             top = sorted(dirs.values(), reverse=True)
             area = box(*geom.bounds).buffer(300)
             view = {"bounds": list(geom.bounds), "wallM": round(sum(c[1] for i in members for c in [comps[i]]) / 1000, 1),
-                    "labels": sum(area.covers(Point(p)) for p in labels), "doors": sum(area.covers(d) for d in doors),
+                    "labels": sum(area.covers(Point(p)) for p in labels),
+                    "doors": max(sum(area.covers(d) for d in doors), sum(area.covers(d) for d in self.hint_doors)),
                     "twoDirections": len(top) > 1 and top[1] >= 0.15 * sum(top), "groundFloorTitle": False}
             # As qualified in the experiment (CAD_SEMANTIC_COMPLETION_REPORT.md P3): room labels, or
             # labels with door swings, mark a plan; door swings alone do so without any label.

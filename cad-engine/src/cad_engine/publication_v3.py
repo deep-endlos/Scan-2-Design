@@ -12,8 +12,9 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-# v3.4 adds the bounded assisted extraction cascade and terminal-gap safeguards.
-ENGINE_VERSION = __version__ + "-v3.4"
+# v3.5 keeps unflagged and touching hatch footprints, restores room labels as plan-view evidence
+# and accepts optional plan-detector hints (see extraction/vision.py).
+ENGINE_VERSION = __version__ + "-v3.5"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512
@@ -201,10 +202,12 @@ def _canonical(run: Qualification, selected: dict, common: dict, request: Reques
     }
 
 
-def extract_publication(drawing: IngestedDrawing, request: Request, read_ms: int) -> dict:
+def extract_publication(
+    drawing: IngestedDrawing, request: Request, read_ms: int, *, hints: tuple = (), vision: dict | None = None,
+) -> dict:
     if request["context"]["artifact"]["sourceKind"] != "dxf":
         raise EngineError("UNSUPPORTED_FORMAT")
-    run = qualify_drawing(drawing, request)
+    run = qualify_drawing(drawing, request, hints=hints)
     choices = request.get("overrides", {})
     evidence = run.evidence
     region = evidence.region.bounds_wcs
@@ -257,6 +260,9 @@ def extract_publication(drawing: IngestedDrawing, request: Request, read_ms: int
     common = {"schemaVersion": 1, "sourceSha256": evidence.source.sha256,
               "configSha256": config_sha256(choices), "overrides": choices, "selected": selected,
               "strategy": run.strategy}
+    if vision:
+        # Detector hints change which evidence corroborates; record the exact model.
+        common["vision"] = vision
     # Reserve space for per-code totals after detailed review rows are capped.
     budget = 208 * 1024 - len(json.dumps(common, ensure_ascii=False).encode("utf-8")) if reasons else 1024 * 1024
     common["unresolved"] = _issues(run, byte_budget=budget, extra=tuple(extra))

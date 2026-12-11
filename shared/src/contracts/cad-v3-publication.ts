@@ -121,6 +121,13 @@ const engineConfig = {
   configSha256: sha256,
   overrides: cadExtractionOverridesSchema,
   strategy: cadExtractionStrategySchema.optional(),
+  // Present when plan-detector hints corroborated evidence: the exact model used.
+  vision: z
+    .strictObject({
+      modelSha256: sha256,
+      hintCount: z.number().int().positive().max(100_000),
+    })
+    .optional(),
 };
 export const cadExtractionTraceV1Schema = z.strictObject({
   schemaVersion: z.literal(1),

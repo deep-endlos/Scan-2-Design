@@ -31,3 +31,14 @@ Step 1 is conditionally accepted. The design defaults are provisional and await 
 - **Courtyard house.** Its region ambiguity comes from an overlapping plan and section view, not from competing plan groups. It therefore has no ranked alternatives, and only the suggested region is offered.
 - **Unrecognised drawings.** `AMBIGUOUS_ROLE` means the engine could not tell which lines are walls. The engine does not classify the kind of drawing, so nothing is labelled structural or "not a floor plan". The review says "We couldn't tell what this drawing shows" and that the file may still be a floor plan. It offers "Choose the layers myself" first, and "Upload another file" for other drawings such as structural or services layouts. A positive structural classification would be recognition work and is out of scope.
 - **Ceiling validation.** `STRUCTURE_ABOVE_CEILING` (additive issue code, error) reports any active column or beam whose effective range rises above the ceiling, whatever its origin. Openings above their wall or ceiling stay under the existing `OPENING_ABOVE_WALL`. Beam and opening clash detection is the existing `OPENING_STRUCTURE_CLASH`: a beam whose bottom only touches the opening head is not a clash.
+
+## CAD V3 plan-detector hints (experimental)
+
+Recorded 2026-12-11. User-directed: integrate a learned detector to improve recognition, fine-tune it on a dataset the user will collect, and offer manual tracing for drawings too complex for automatic conversion. Section 3.3 lists AI/ML extraction as out of scope for 3A; this work is an opt-in CAD V3 experiment and needs coordinator review. [Design note](../architecture/cad-v3/CAD_VISION_HINTS.md)
+
+- **Corroboration only.** Detector boxes never create geometry. They stand in for one missing piece of drafting evidence: door context for the building and plan-view tests, and the leaf of an unnamed door swing. Published elements still cite only authored entities.
+- **Off by default.** It runs only when `CAD_VISION_MODEL` is set, the image is built with `CAD_VISION=true`, and V3 is enabled. Without it the output is unchanged apart from the v3.5 engine fixes.
+- **License gate open.** The weights were trained partly on AI-Hub 71465, whose terms are unreviewed. Do not enable this for users until that review passes or the weights are retrained from the COCO-only checkpoint.
+- **Plan-view rule restored.** The integrated recognizer had dropped the experiment's room-label clauses (2 labels, or 1 label and 2 swings), contrary to its own docstring and the qualified experiment configuration. v3.5 restores them.
+- **Engine identity.** `CAD_V3_ENGINE_VERSION` moves from `0.1.0-v3.4` to `0.1.0-v3.5`, because the hatch-footprint fix and the restored rule change output. v3.4 joins the historical identities.
+- **Validation exposure.** Validation drawing c143fc was used to develop the detector bridge at the user's request. It should be reclassified out of validation.
