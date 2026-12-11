@@ -20,7 +20,7 @@ def rectangle(model, x0, y0, x1, y1, layer="0"):
 
 
 class GeometryFallbackTests(unittest.TestCase):
-    def publish(self, *, copies=1, door_count=3, overrides=None):
+    def publish(self, *, copies=1, door_count=3, overrides=None, labels=()):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "recognition.dxf"
             drawing = ezdxf.new("R2010", units=4)
@@ -37,6 +37,8 @@ class GeometryFallbackTests(unittest.TestCase):
                 rectangle(model, x - 1800, -1800, x + 8800, 6800, "PLOT-BOUNDARY")
                 rectangle(model, x + 600, 1500, x + 1700, 2000, "FURNITURE")
                 rectangle(model, x + 750, 1650, x + 1550, 1850, "FURNITURE")
+                for k, label in enumerate(labels):
+                    model.add_text(label, dxfattribs={"insert": (x + 2500 + 1500 * k, 3000), "height": 200})
             drawing.saveas(file)
             request = request_for(file, "AC1024", "extract")
             if overrides:
@@ -60,6 +62,16 @@ class GeometryFallbackTests(unittest.TestCase):
         self.assertEqual(output["status"], "review_required")
         self.assertIn("AMBIGUOUS_ROLE", output["reasons"])
         self.assertEqual(output["reviewEvidence"]["strategy"], "step1")
+
+    def test_room_labels_mark_a_plan_without_three_swings(self):
+        for doors, labels in ((0, ("BEDROOM", "KITCHEN")), (2, ("BEDROOM",))):
+            with self.subTest(doors=doors, labels=labels):
+                output = self.publish(door_count=doors, labels=labels)
+                self.assertEqual(output["status"], "ok")
+                self.assertEqual(output["trace"]["strategy"], "geometry")
+        output = self.publish(door_count=1, labels=("BEDROOM",))
+        self.assertEqual(output["status"], "review_required")
+        self.assertIn("AMBIGUOUS_ROLE", output["reasons"])
 
     def test_rejected_assisted_draft_returns_to_review(self):
         output = self.publish(overrides={"manualLayerReview": True})

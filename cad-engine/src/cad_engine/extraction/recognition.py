@@ -732,7 +732,11 @@ class Recognizer:
             view = {"bounds": list(geom.bounds), "wallM": round(sum(c[1] for i in members for c in [comps[i]]) / 1000, 1),
                     "labels": sum(area.covers(Point(p)) for p in labels), "doors": sum(area.covers(d) for d in doors),
                     "twoDirections": len(top) > 1 and top[1] >= 0.15 * sum(top), "groundFloorTitle": False}
-            view["plan"] = view["twoDirections"] and view["wallM"] >= 8 and view["doors"] >= LABEL_FREE_DOORS
+            # As qualified in the experiment (CAD_SEMANTIC_COMPLETION_REPORT.md P3): room labels, or
+            # labels with door swings, mark a plan; door swings alone do so without any label.
+            view["plan"] = (view["twoDirections"] and view["wallM"] >= 8
+                            and (view["labels"] >= 2 or (view["labels"] >= 1 and view["doors"] >= 2)
+                                 or view["doors"] >= LABEL_FREE_DOORS))
             view["score"] = round(3 * view["labels"] + view["doors"] + view["wallM"] / 5, 2)
             views.append(view)
         for text, p in self.texts:
