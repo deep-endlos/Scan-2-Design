@@ -39,7 +39,13 @@ The assisted draft rejection test returned to layer review and verified that the
 
 ## Workspace and local services
 
-`git worktree list` contains only `scan-to-design` on `integration/scan-to-design-unified`. The experiment branch and historical references are retained. Local worktree assets, benchmark results and verification outputs are under `C:/Users/marke/Workspace/S2D/handoff/final-cad-integration-recovery`. Windows still holds the empty `sd-cad-experiment` directory open. Git has removed its worktree registration.
+The physical S2D listing was checked with hidden entries included. Eight obsolete directories were removed from S2D. The six former worktree shells contained only empty folders and npm directory junctions. The junctions were removed individually with their targets preserved. The independent review and Step 1 local evidence were relocated under `handoff/final-cad-integration-recovery/physical-workspace-archive`. SHA-256 verification matched all 380 independent review files and all 145 Step 1 local files. The previously archived benchmark results remain in the same recovery area. The inspected directories contained no nested repositories. Relevant implementation history is reachable from the unified branch, and the experiment branch and working-copy stash remain available.
+
+The verified top-level listing contains `scan-to-design`, `cad-dataset-intake`, `cad-dataset-private`, `cad-v3-datasets`, `handoff`, `cad-v3-datasets.zip`, and the empty `sd-cad-experiment` directory. Only `scan-to-design` is registered as a Git worktree. Stale worktree metadata was pruned.
+
+Windows is holding the last empty directory through the VS Code window titled **FINAL_CAD_INTEGRATION_REPORT.md - sd-cad-experiment - Visual Studio Code**. Confirmed open working-directory handles belong to VS Code PIDs 7224, 7728, 13488 and 17748, the Codex Node child PID 16088, and the integrated PowerShell PID 18224. To release them without affecting Scan To Design, save and close that VS Code window and its integrated terminal, then reopen `scan-to-design` directly. The empty directory can then be removed nonrecursively from a separate shell. The physical cleanup remains pending until the directory is gone.
+
+The Compose configuration and running stack were left untouched during this cleanup. The latest probe found a listener at `127.0.0.1:8080`, but both HTTP probes timed out and Docker Desktop returned HTTP 500 to the read-only container status query. The table records the last verified healthy deployment.
 
 | Container in `sd-cad-local` | Final state |
 | --- | --- |
