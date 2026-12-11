@@ -11,7 +11,7 @@ Scan To Design is a local prototype for turning a home or office floor plan into
 - Edit walls, openings, room labels, ceiling height, and structural suggestions. Validate and save immutable floorplan versions.
 - Review generated geometry in 2D and Babylon.js 3D, with guarded project transitions and resumable progress.
 
-**Limitations:** extraction can require manual correction, especially for complex wall topology and openings. Raster extraction is not automatic. Binary DXF is rejected. DWG upload and production ingestion are disabled; local conversion is a development qualification path and is not a supported product capability. First-person walkthrough navigation and Design Studio are future work.
+**Limitations:** extraction can require manual correction, especially for complex wall topology and openings. Raster extraction is not automatic. Binary DXF is rejected. DWG upload and production ingestion are disabled; local conversion is a development qualification path and is not a supported product capability. Design Studio displays the validated model. First-person walkthrough navigation is deferred.
 
 ## Architecture and stack
 
@@ -67,7 +67,7 @@ docker compose ps --all
 curl.exe -f http://127.0.0.1:8080/health/ready
 ```
 
-Open [http://127.0.0.1:8080/scan-design](http://127.0.0.1:8080/scan-design). The gateway serves the application, REST API, and event stream. Internal MongoDB, Redis, and RustFS ports are not published. `storage-init` verifies or creates the object bucket. Use the same environment and Compose project name to resume the stack. `docker compose down` retains named data volumes; `docker compose down --volumes` deletes them.
+Open [http://localhost:8080/scan-design](http://localhost:8080/scan-design). The gateway serves the application, REST API, and event stream. Internal MongoDB, Redis, and RustFS ports are not published. `storage-init` verifies or creates the object bucket. Use the same environment and Compose project name to resume the stack. `docker compose down` retains named data volumes; `docker compose down --volumes` deletes them.
 
 Local Compose uses CAD V3 by default. Verified ASCII DXF uploads use the Step 1 path first. Drawings with ambiguous roles or insufficient wall coverage can open an assisted draft for review and correction. The CAD V2 compatibility route is available from drawing review. Direct DWG uploads remain gated by the [LibreDWG qualification](deploy/cad/DWG_QUALIFICATION.md).
 

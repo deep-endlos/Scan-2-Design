@@ -1106,7 +1106,13 @@ for (const trial of matrix) {
         });
         let model = false;
         let studio = false;
-        if ((await validate.isVisible()) && (await validate.isEnabled())) {
+        const draftToValidate = (await floorplan(page, path)).cadV3!.draft;
+        if (
+          Object.values(cadSceneDependencies(draftToValidate)).every(
+            (ids) => !ids.length,
+          )
+        ) {
+          await expect(validate).toBeEnabled();
           await validate.click();
           await expect(
             page.getByRole("heading", { name: "Layout validation" }),

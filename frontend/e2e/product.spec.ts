@@ -368,6 +368,11 @@ test("PNG signed underlay renews, then calibration and a manually traced room re
     page.getByLabel("Calibration image").locator("canvas"),
   ).toHaveCount(1);
   const signedPath = new URL(source.underlay!.url).pathname;
+  const renewalTimeout = Math.max(
+    35_000,
+    Date.parse(source.underlay!.expiresAt) - Date.now() + 10_000,
+  );
+  test.setTimeout(Math.max(test.info().timeout, renewalTimeout + 60_000));
   const renewal = page.waitForResponse(
     (response) => {
       const url = new URL(response.url());
@@ -377,7 +382,7 @@ test("PNG signed underlay renews, then calibration and a manually traced room re
         response.ok()
       );
     },
-    { timeout: 35_000 },
+    { timeout: renewalTimeout },
   );
   const renewed = await renewal;
   expect(renewed.url()).not.toBe(source.underlay?.url);
@@ -550,7 +555,6 @@ test(
     checkHealth();
   },
 );
-
 
 test("cancels a pending PUT, recovers retryable worker failure without SSE, and resets the source", async ({
   page,
