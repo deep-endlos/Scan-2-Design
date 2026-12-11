@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { isDerivedSourceRef } from "@scan-design/shared";
-import type { CadEditableDraft, CadStoredEvidence } from "@scan-design/shared";
+import type {
+  CadEditableDraft,
+  CadStoredEvidence,
+  Point,
+} from "@scan-design/shared";
 import { cadSceneDependencies } from "@scan-design/shared/scene";
 import { errorMessage, request } from "../api/client";
 import type { PlanSelection } from "../editor2d";
@@ -65,12 +69,16 @@ export function CadDraftReview({
   originVersionId,
   draft,
   onSelect,
+  onLocate,
+  onReject,
 }: {
   projectId: string;
   sourceId: string;
   originVersionId: string;
   draft: CadEditableDraft;
   onSelect: (selection: PlanSelection) => void;
+  onLocate: (point: Point) => void;
+  onReject?: (() => void) | undefined;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<
@@ -138,6 +146,20 @@ export function CadDraftReview({
   );
   return (
     <>
+      {trace &&
+        (trace.strategy === "geometry" || trace.strategy === "confirmed") && (
+          <div className="notice">
+            <p role="status">
+              Assisted CAD draft. Compare the recognized walls and openings with
+              the source drawing before generating 3D.
+            </p>
+            {onReject && (
+              <button type="button" onClick={onReject}>
+                Choose the layers myself
+              </button>
+            )}
+          </div>
+        )}
       {approximate && (
         <p className="notice" role="note">
           This drawing has no entity handles, so links to the source drawing are
@@ -196,13 +218,26 @@ export function CadDraftReview({
                 uniqueMatch(evidence.bySource, refs);
               return (
                 <li key={`${finding.code}:${index}`}>
-                  {finding.code.toLowerCase().replaceAll("_", " ")}
+                  {finding.code === "UNRESOLVED_WINDOW_SPAN"
+                    ? "Unresolved window span"
+                    : finding.code === "REVIEW_NON_BUILDING_GEOMETRY" ||
+                        finding.code === "REVIEW_CASEWORK_OR_FURNITURE"
+                      ? "Optional review of excluded geometry"
+                      : finding.code.toLowerCase().replaceAll("_", " ")}
                   {refs.size > 0 && (
                     <> · DXF {Array.from(refs).slice(0, 4).join(", ")}</>
                   )}
                   {item && (
                     <button type="button" onClick={() => onSelect(item)}>
                       Select plan element
+                    </button>
+                  )}
+                  {finding.pointMm && (
+                    <button
+                      type="button"
+                      onClick={() => onLocate(finding.pointMm!)}
+                    >
+                      Locate on plan
                     </button>
                   )}
                 </li>

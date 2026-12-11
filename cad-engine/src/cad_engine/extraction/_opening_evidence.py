@@ -40,7 +40,9 @@ def _transformed_swing(row: EvidenceRecord) -> bool:
 
 
 def _named(row: EvidenceRecord, kind: str) -> bool:
-    return row.semantic.role == kind or any(
+    return (row.semantic.role == kind and not any(
+        signal.origin == "geometry" for signal in row.semantic.signals
+    )) or any(
         signal.role == kind and signal.origin in ("user", "effective_layer", "authored_layer", "insert_name")
         for signal in row.semantic.signals
     )
@@ -253,6 +255,7 @@ class _Swing:
     hinge: XY
     axes: tuple[Axis, Axis]
     support: Support
+    closed_axis: Axis | None
 
 
 def _swing(
@@ -266,13 +269,17 @@ def _swing(
     leaves: list[EvidenceRecord] = []
     frame: list[EvidenceRecord] = []
     context: list[EvidenceRecord] = []
+    leaf_axes: set[Axis] = set()
     for axis in axes:
         near = [strokes[i] for i in index.nearby(axis.geometry(), 225)]
         details = [
             stroke for stroke in near
             if stroke.row.semantic.role in (None, "door") and _different_authorship(row, stroke.row)
         ]
-        leaves.extend(stroke.row for stroke in details if _is_leaf(row, axis, stroke))
+        radial_leaves = [stroke.row for stroke in details if _is_leaf(row, axis, stroke)]
+        if radial_leaves:
+            leaf_axes.add(axis)
+            leaves.extend(radial_leaves)
         jambs = [[stroke.row for stroke in details if _jamb(axis, stroke.axis, end)] for end in (axis.a, axis.b)]
         if all(jambs):
             frame.extend(jambs[0] + jambs[1])
@@ -283,13 +290,21 @@ def _swing(
     # can contain arcs with the same sweep and radius as a door.
     named = _named(row, "door") or any(_named(leaf, "door") for leaf in leaves)
     if (leaves and (named or context or frame)) or (named and frame):
-        return _Swing(row, hinge, axes, support_for(row, *leaves, *frame, *context)), None
+        # A terminal continuation requires a distinct closed radial, backed by
+        # a drawn leaf on the perpendicular radial. Either radial alone is ambiguous.
+        closed = None
+        if len(leaf_axes) == 1 and abs(dot(axes[0].direction, axes[1].direction)) <= sin(radians(15)):
+            closed = next(axis for axis in axes if axis not in leaf_axes)
+        return _Swing(row, hinge, axes, support_for(row, *leaves, *frame, *context), closed), None
     return None, "MISSING_SWING_CORROBORATION"
 
 
-def _candidate(frame: Frame, kind: OpeningKind, axes: tuple[Axis, ...], support: Support) -> OpeningHypothesis:
+def _candidate(
+    frame: Frame, kind: OpeningKind, axes: tuple[Axis, ...], support: Support, *, terminal_axes: tuple[Axis, ...] = (),
+) -> OpeningHypothesis:
     axes = tuple(sorted(set(axes), key=lambda axis: (axis.a, axis.b)))
-    return OpeningHypothesis(opening_hypothesis_id(frame, kind, axes, support), kind, axes, support)
+    return OpeningHypothesis(opening_hypothesis_id(frame, kind, axes, support), kind, axes, support,
+                             terminal_axes=terminal_axes)
 
 
 def _swing_candidates(frame: Frame, swings: list[_Swing], budget: Budget) -> list[OpeningHypothesis]:
@@ -297,7 +312,7 @@ def _swing_candidates(frame: Frame, swings: list[_Swing], budget: Budget) -> lis
                for tip in (axis.b if axis.a == swing.hinge else axis.a,)]
     points = [Point(tip) for _, tip, _ in radials]
     index = SpatialIndex(points, budget)
-    pairs: dict[tuple[int, int], Axis] = {}
+    pairs: dict[tuple[int, int], tuple[Axis, bool]] = {}
     for k, (i, tip, axis) in enumerate(radials):
         first = swings[i]
         for other in index.nearby(points[k], _FRAME_FIT_MM):
@@ -311,15 +326,18 @@ def _swing_candidates(frame: Frame, swings: list[_Swing], budget: Budget) -> lis
             if assembly and _valid_width(assembly, "door") and abs(
                 assembly.length - axis.length - peer_axis.length
             ) <= _FRAME_FIT_MM:
-                pairs[i, j] = assembly
+                pairs[i, j] = assembly, axis == first.closed_axis and peer_axis == second.closed_axis
     counts = Counter(i for pair in pairs for i in pair)
-    unique_pairs = {(i, j): axis for (i, j), axis in pairs.items() if counts[i] == counts[j] == 1}
+    unique_pairs = {pair: value for pair, value in pairs.items() if all(counts[i] == 1 for i in pair)}
     paired = {i for pair in unique_pairs for i in pair}
     result = [
-        _candidate(frame, "door", (axis,), merge_support(swings[i].support, swings[j].support))
-        for (i, j), axis in sorted(unique_pairs.items())
+        _candidate(frame, "door", (axis,), merge_support(swings[i].support, swings[j].support),
+                   terminal_axes=(axis,) if closed else ())
+        for (i, j), (axis, closed) in sorted(unique_pairs.items())
     ]
-    result.extend(_candidate(frame, "door", swing.axes, swing.support) for i, swing in enumerate(swings)
+    result.extend(_candidate(frame, "door", swing.axes, swing.support,
+                             terminal_axes=(swing.closed_axis,) if swing.closed_axis else ())
+                  for i, swing in enumerate(swings)
                   if i not in paired)
     return result
 
@@ -471,12 +489,14 @@ def _fuse_coincident(frame: Frame, candidates: list[OpeningHypothesis], budget: 
     # Fitting and projection can converge exactly on the same physical axis,
     # for example overlaid window frames. Alternative swing axes are part of
     # the identity and remain available for association.
-    groups: dict[tuple[OpeningKind, tuple[Axis, ...]], list[Support]] = defaultdict(list)
+    groups: dict[tuple[OpeningKind, tuple[Axis, ...]], list[OpeningHypothesis]] = defaultdict(list)
     budget.spend(len(candidates))
     for candidate in candidates:
-        groups[candidate.kind, candidate.axes].append(candidate.support)
+        groups[candidate.kind, candidate.axes].append(candidate)
     return tuple(sorted(
-        (_candidate(frame, kind, axes, merge_support(*supports)) for (kind, axes), supports in groups.items()),
+        (_candidate(frame, kind, axes, merge_support(*(row.support for row in rows)),
+                    terminal_axes=tuple(axis for axis in axes if all(axis in row.terminal_axes for row in rows)))
+         for (kind, axes), rows in groups.items()),
         key=lambda candidate: candidate.id,
     ))
 

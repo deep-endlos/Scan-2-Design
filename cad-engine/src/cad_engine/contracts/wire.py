@@ -39,6 +39,7 @@ class Context(TypedDict):
 
 
 class Overrides(TypedDict, total=False):
+    manualLayerReview: Literal[True]
     unit: Unit
     wallMode: WallMode
     regionWcs: Bounds
@@ -196,7 +197,9 @@ def parse_request(value: object, operation: Operation) -> Request:
         _require("conversion" not in artifact)
 
     if operation == "extract":
-        overrides = _object(request["overrides"], set(), {"unit", "wallMode", "regionWcs", "layerRoles"})
+        overrides = _object(request["overrides"], set(), {"unit", "wallMode", "regionWcs", "layerRoles", "manualLayerReview"})
+        if "manualLayerReview" in overrides:
+            _require(overrides["manualLayerReview"] is True)
         if "unit" in overrides:
             _require(overrides["unit"] in tuple(MM_PER_UNIT))
         if "wallMode" in overrides:

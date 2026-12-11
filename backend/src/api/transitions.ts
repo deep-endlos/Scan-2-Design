@@ -13,6 +13,7 @@ type Transition =
   | { event: "job_enqueued"; initial: boolean }
   | { event: "source_inspected" }
   | { event: "initial_floorplan" }
+  | { event: "reject_cad_recognition" }
   | { event: "generate_model" }
   | { event: "final_failed" }
   | { event: "edit"; saved: FloorplanVersion }
@@ -64,6 +65,10 @@ export function canTransition(
         project.status === "source_review") &&
         current
         ? "layout_review"
+        : null;
+    case "reject_cad_recognition":
+      return project.status === "layout_review" && current?.cadV3
+        ? "processing"
         : null;
     case "generate_model":
       return project.status === "layout_review" &&

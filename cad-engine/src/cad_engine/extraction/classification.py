@@ -59,7 +59,7 @@ def model_roles(name: str) -> set[Role]:
 
 RoleOrigin = Literal[
     "user", "entity_type", "effective_layer", "authored_layer", "insert_name",
-    "swing_leaf", "parallel_faces_at_swing", "opening_assembly",
+    "swing_leaf", "parallel_faces_at_swing", "opening_assembly", "geometry",
 ]
 RoleConfidence = Literal["confirmed", "high", "medium", "low", "conflicting", "unknown"]
 

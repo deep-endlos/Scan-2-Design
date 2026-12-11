@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from math import atan2, dist
 
@@ -29,6 +30,21 @@ _ROOM_TERMS = {
     "WORKSTATION": "workstation", "WORKSTATIONS": "workstation", "PANTRY": "pantry",
     "OFFICE": "other", "OPEN OFFICE": "other", "PRIVATE OFFICE": "cabin",
 }
+# Spanish, matched after accent folding (BAÑO -> BANO). Ambiguous single words (SALA) are left out.
+_SPANISH_ROOM_TERMS = {
+    "SALON": "living", "SALA DE ESTAR": "living", "ESTAR": "living", "ESTAR COMEDOR": "living",
+    "SALON COMEDOR": "living", "DORMITORIO": "bedroom", "HABITACION": "bedroom",
+    "DORMITORIO PRINCIPAL": "master_bedroom", "COCINA": "kitchen", "COMEDOR": "dining",
+    "BANO": "bathroom", "ASEO": "toilet", "TERRAZA": "balcony", "BALCON": "balcony",
+    "LAVADERO": "utility", "ESTUDIO": "study", "DESPACHO": "cabin", "PASILLO": "passage",
+    "DISTRIBUIDOR": "passage", "VESTIBULO": "passage", "DESPENSA": "pantry", "TRASTERO": "store",
+    "ALMACEN": "store", "ESCALERA": "staircase", "SALA DE REUNIONES": "conference", "OFICINA": "other",
+}
+_ROOM_TERMS.update(_SPANISH_ROOM_TERMS)
+
+
+def _fold(value: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
 
 
 def semantic_label(text: str) -> tuple[str, str] | None:
@@ -37,7 +53,7 @@ def semantic_label(text: str) -> tuple[str, str] | None:
         value = " ".join(line.split())
         if not value or len(value) > 96:
             continue
-        normalized = " ".join(re.findall(r"[A-Z0-9]+", value.upper()))
+        normalized = " ".join(re.findall(r"[A-Z0-9]+", _fold(value).upper()))
         normalized = re.sub(r" (?:NO )?\d{1,3}$", "", normalized)
         if normalized in _ROOM_TERMS and not re.search(r"[=×'\"/]|\d\s*[-xX]\s*\d", value):
             found.append((value, _ROOM_TERMS[normalized]))

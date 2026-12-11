@@ -499,16 +499,21 @@ export class ScanRepository
     });
   }
 
-  queueSourceJob(scope: SourceScope, request: NewSourceJob) {
+  queueSourceJob(
+    scope: SourceScope,
+    request: NewSourceJob,
+    rejectVersionId?: string,
+  ) {
     const { projectId, sourceId } = scope;
-    return this.change(projectId, async (db, { project }) => {
+    return this.change<JobRecord>(projectId, async (db, { project }) => {
       const source = await db.get("sources", { _id: sourceId, projectId });
       if (!source)
         throw new ApiError(404, "SOURCE_NOT_FOUND", "Source not found.");
       if (
         project.currentSourceId !== sourceId ||
         !source.verified ||
-        project.currentFloorplanVersionId
+        (project.currentFloorplanVersionId &&
+          project.currentFloorplanVersionId !== rejectVersionId)
       )
         throw new ApiError(
           409,
@@ -567,6 +572,37 @@ export class ScanRepository
         baseVersion: null,
         jobId: randomUUID(),
       };
+      if (rejectVersionId) {
+        const version = await currentVersion(db, project);
+        const traceId = version?.cadV3?.traceRef.floorplanVersionId;
+        const evidence =
+          traceId &&
+          (await db.get("cad_extraction_evidence", {
+            _id: traceId,
+            projectId,
+          }));
+        if (
+          request.kind !== "cad-process" ||
+          request.engine !== "v3" ||
+          version?.id !== rejectVersionId ||
+          !evidence ||
+          !["geometry", "confirmed"].includes(evidence.trace.strategy ?? "")
+        )
+          throw new ApiError(
+            409,
+            "SOURCE_NOT_READY",
+            "The current assisted draft changed.",
+          );
+        const status = requireTransition(
+          canTransition(project, version, null, {
+            event: "reject_cad_recognition",
+          }),
+        );
+        const value = await newJob(db, payload);
+        const updated = { ...project, status, currentJobId: value.job.id };
+        delete updated.currentFloorplanVersionId;
+        return { project: updated, value };
+      }
       if (
         previous &&
         (previous.job.status === "queued" ||
@@ -1250,6 +1286,9 @@ export class ScanRepository
                   status: "extracted",
                   floorplanVersionId: floorplan.id,
                   version: floorplan.version,
+                  ...(extracted.trace.strategy
+                    ? { strategy: extracted.trace.strategy }
+                    : {}),
                 },
               });
             }

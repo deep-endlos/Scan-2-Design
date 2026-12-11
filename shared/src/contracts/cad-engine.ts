@@ -58,6 +58,7 @@ export const cadEngineContextSchema = z.strictObject({
 const context = cadEngineContextSchema;
 
 export const cadExtractionOverridesSchema = z.strictObject({
+  manualLayerReview: z.literal(true).optional(),
   unit: dxfUnitsSchema.optional(),
   wallMode: wallMode.optional(),
   regionWcs: region.optional(),

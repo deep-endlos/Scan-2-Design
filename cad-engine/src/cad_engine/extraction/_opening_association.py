@@ -5,11 +5,11 @@ from dataclasses import dataclass
 
 from ..ingest.normalization import NormalizedEvidence
 from ._opening_evidence import _different_authorship, _frame_issues, _ordered_issues, _PROMOTABLE_REASONS, _valid_width
-from .model import Axis, Budget, SpatialIndex, cross, rounded
+from .model import MAX_WALL_THICKNESS, SNAP, Axis, Budget, SpatialIndex, cross, rounded
 from .wall_opening_contract import (
     GeometryIssue, OpeningAssociations, OpeningAttachment, OpeningHypotheses, OpeningHypothesis,
-    Promotion, Support, WallEvidence, gap_hypothesis_id, merge_support,
-    validate_association_inputs, validate_opening_associations,
+    Promotion, Support, TerminalGap, WallEnd, WallEvidence, gap_hypothesis_id, merge_support, metric_axis,
+    terminal_gap_id, validate_association_inputs, validate_opening_associations,
 )
 
 _ANGLE_SINE = 0.0872  # Five degrees.
@@ -17,6 +17,8 @@ _END_OVERHANG_MM = 15.0
 _GAP_END_FIT_MM = 90.0
 _LATERAL_PAD_MM = 25.0
 _AMBIGUITY_COST_MM = 35.0
+_TERMINAL_REACH_MM = 1800.0 + MAX_WALL_THICKNESS / 2  # Widest valid aperture plus half the widest wall.
+_TRANSVERSE_SINE = 0.866  # A transverse wall meets the terminal axis at 60 degrees or more.
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,9 @@ class _Host:
     support: Support
     gap: bool
     nominal: bool
+    # Gap hosts: the clear aperture along the axis. A terminal gap stops at the transverse face.
+    clear: tuple[float, float] | None = None
+    terminal: TerminalGap | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +77,9 @@ def _fit(axis: Axis, host: _Host) -> tuple[_Fit | None, bool]:
     if max(lo, 0) >= min(hi, span.length):
         return None, False
     if host.gap:
-        end_error = max(abs(lo), abs(hi - span.length))
-        if end_error > min(_GAP_END_FIT_MM, 0.15 * span.length):
+        start, stop = host.clear or (0.0, span.length)
+        end_error = max(abs(lo - start), abs(hi - stop))
+        if end_error > min(_GAP_END_FIT_MM, 0.15 * (stop - start)):
             return None, True
         cost = lateral + end_error
     else:
@@ -85,11 +91,12 @@ def _fit(axis: Axis, host: _Host) -> tuple[_Fit | None, bool]:
 
 
 def _attach(
-    candidate: OpeningHypothesis, hosts: list[_Host], index: SpatialIndex,
+    candidate: OpeningHypothesis, hosts: list[_Host], index: SpatialIndex, *, terminal: bool = False,
 ) -> OpeningAttachment:
     fits = []
     invalid_interval = False
-    axes = [axis for axis in candidate.axes if _valid_width(axis, candidate.kind)]
+    available = candidate.terminal_axes if terminal and candidate.kind == "door" else candidate.axes
+    axes = [axis for axis in available if _valid_width(axis, candidate.kind)]
     if not axes:
         return OpeningAttachment(candidate.id, "unsupported", candidate.support, reason="UNSUPPORTED_APERTURE_WIDTH")
     for axis in sorted(axes, key=lambda axis: (axis.a, axis.b)):
@@ -119,6 +126,72 @@ def _attach(
                                  reason="NOMINAL_GAP_HOST_PENDING" if fit.host.nominal else "CANONICAL_HOST_PENDING")
     return OpeningAttachment(candidate.id, "attached", support, selected_axis=fit.axis, wall_id=fit.host.id,
                              interval_mm=fit.interval, reason="NOMINAL_HOST_THICKNESS" if fit.host.nominal else None)
+
+
+def _terminal_hosts(walls: WallEvidence, budget: Budget) -> list[_Host]:
+    """Offer each wall terminal's unobstructed continuation up to the first transverse wall.
+
+    These are candidates only. associate() uses one solely for a door or window hypothesis that
+    has no other host and that fits the clear span from the terminal to that wall's face.
+    """
+    frame = walls.frame
+    lines = [wall.axis.geometry() for wall in walls.walls]
+    index = SpatialIndex(lines, budget)
+    result = []
+    for wall in walls.walls:
+        if not wall.host_eligible:
+            continue
+        for label, tip in (("a", wall.axis.a), ("b", wall.axis.b)):
+            sign = 1 if label == "b" else -1
+            outward = wall.axis.direction[0] * sign, wall.axis.direction[1] * sign
+            reach = Axis(tip, (tip[0] + outward[0] * _TERMINAL_REACH_MM, tip[1] + outward[1] * _TERMINAL_REACH_MM))
+            hits = []
+            blocked = False
+            for i in index.nearby(reach.geometry(), SNAP):
+                other = walls.walls[i]
+                if other.id == wall.id:
+                    continue
+                sine = abs(cross(reach.direction, other.axis.direction))
+                if sine <= _ANGLE_SINE:
+                    # A collinear wall ahead makes a two-terminal gap, never a terminal one.
+                    lo, hi = reach.interval(other.axis)
+                    if abs(reach.across(other.axis.a)) <= SNAP and hi > SNAP and lo < _TERMINAL_REACH_MM:
+                        blocked = True
+                    continue
+                stations = reach.intersection(other.axis)
+                if stations is None:
+                    continue
+                along, station = stations
+                if not -SNAP <= station <= other.axis.length + SNAP or not -SNAP <= along <= _TERMINAL_REACH_MM:
+                    continue
+                # A terminal already meeting a transverse wall is a junction, not an aperture.
+                blocked |= along <= SNAP
+                hits.append((along, other.id, i, station, sine))
+            if blocked or not hits:
+                continue
+            hits.sort()
+            along, _, i, station, sine = hits[0]
+            face = walls.walls[i]
+            # Anything else crossing before the transverse face would obstruct the aperture.
+            if not face.host_eligible or sine < _TRANSVERSE_SINE or any(hit[0] < along + SNAP for hit in hits[1:]):
+                continue
+            clear = along - face.thickness.value_mm / 2 / sine
+            if clear <= SNAP:
+                continue
+            # A hit within the snap tolerance of an end meets that end; elsewhere the face is split.
+            station = 0.0 if station <= SNAP else face.axis.length if station >= face.axis.length - SNAP else station
+            far = face.axis.at(station)
+            if abs(wall.axis.across(far)) > SNAP:
+                continue
+            axis = metric_axis(tip, far)
+            end = WallEnd(wall.id, label)
+            near = axis.along(tip)
+            span = (near, near + clear) if near < axis.length / 2 else (near - clear, near)
+            support = merge_support(wall.support, face.support)
+            gap = TerminalGap(terminal_gap_id(frame, end, face.id), axis, end, face.id, station, clear, support)
+            result.append(_Host(gap.id, axis, wall.thickness.value_mm, support, True,
+                                wall.thickness.basis == "nominal", span, gap))
+    return sorted(result, key=lambda host: host.id)
 
 
 def _promotions(
@@ -186,6 +259,8 @@ def associate(
     issues = _frame_issues(evidence)
     attachments: list[OpeningAttachment] = []
     promotions: tuple[Promotion, ...] = ()
+    terminals: dict[str, TerminalGap] = {}
+    terminal_gaps: tuple[TerminalGap, ...] = ()
     if frame.transform is not None and frame.region.status == "unresolved":
         attachments.extend(OpeningAttachment(candidate.id, "unresolved", candidate.support,
                                              reason="AMBIGUOUS_REGION") for candidate in openings.candidates)
@@ -193,6 +268,19 @@ def associate(
         hosts = _hosts(walls, budget)
         index = SpatialIndex([host.axis.geometry() for host in hosts], budget)
         attachments.extend(_attach(candidate, hosts, index) for candidate in openings.candidates)
+        # Only a door or window that has no host at all may resolve a terminal continuation.
+        pending = {row.hypothesis_id for row in attachments
+                   if row.state == "unresolved" and row.reason in ("NO_ELIGIBLE_HOST", "INVALID_HOST_INTERVAL")}
+        if pending:
+            terminal_hosts = _terminal_hosts(walls, budget)
+            terminals = {host.id: host.terminal for host in terminal_hosts}
+            terminal_index = SpatialIndex([host.axis.geometry() for host in terminal_hosts], budget)
+            by_id = {candidate.id: candidate for candidate in openings.candidates}
+            for i, row in enumerate(attachments):
+                if terminal_hosts and row.hypothesis_id in pending and by_id[row.hypothesis_id].kind != "opening":
+                    fallback = _attach(by_id[row.hypothesis_id], terminal_hosts, terminal_index, terminal=True)
+                    if fallback.state == "gap_supported":
+                        attachments[i] = fallback
         gap_uses = Counter(row.gap_id for row in attachments if row.gap_id is not None)
         # A terminal pair supports at most one physical aperture. Keep all
         # candidates reviewable when distinct hypotheses claim that pair.
@@ -201,6 +289,8 @@ def associate(
             if gap_uses[row.gap_id] > 1 else row for row in attachments
         ]
         promotions = _promotions(evidence, openings, attachments, budget)
+        used = {row.gap_id for row in attachments if row.state == "gap_supported"}
+        terminal_gaps = tuple(terminals[key] for key in sorted(used) if key in terminals)
 
     explained = {row.gap_id for row in attachments if row.gap_id is not None}
     gap_hypotheses, gap_attachments, gap_issues = _gap_review(walls, openings, explained, budget)
@@ -215,6 +305,7 @@ def associate(
         tuple(sorted(attachments, key=lambda row: row.hypothesis_id)),
         _ordered_issues(issues), promotions,
         tuple(sorted(gap_hypotheses, key=lambda candidate: candidate.id)),
+        terminal_gaps,
     )
     validate_opening_associations(evidence, walls, openings, result, budget)
     return result

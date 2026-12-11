@@ -232,9 +232,7 @@ function ProjectFlow({
             requireRoomAgreement: true,
           }).issues.filter(
             (issue) =>
-              (issue.code === "OPEN_ROOM_LOOP" ||
-                issue.code === "DANGLING_WALL") &&
-              (issue.point || issue.ref),
+              issue.code === "OPEN_ROOM_LOOP" && issue.severity === "error",
           )
         : [],
     [persistedCadDraft, review],
@@ -715,24 +713,27 @@ function ProjectFlow({
                       layout, and pass validation to generate 3D.
                     </p>
                     {draftJunctions.length > 0 && (
-                      <details>
-                        <summary>Wall junctions to inspect</summary>
+                      <details open>
+                        <summary>
+                          Required wall corrections ({draftJunctions.length})
+                        </summary>
                         <ul className="issue-list">
-                          {draftJunctions.slice(0, 12).map((issue, index) => (
+                          {draftJunctions.map((issue, index) => (
                             <li key={`${issue.code}:${index}`}>
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => showIssue(issue)}
-                              >
-                                {issue.message}
-                              </button>
+                              {issue.point || issue.ref ? (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => showIssue(issue)}
+                                >
+                                  {issue.message}
+                                </button>
+                              ) : (
+                                issue.message
+                              )}
                             </li>
                           ))}
                         </ul>
-                        {draftJunctions.length > 12 && (
-                          <p>Run layout validation to see the full report.</p>
-                        )}
                       </details>
                     )}
                   </div>
@@ -817,6 +818,34 @@ function ProjectFlow({
                   originVersionId={publishedCad.traceRef.floorplanVersionId}
                   draft={cadDraft}
                   onSelect={select}
+                  onLocate={(point) => {
+                    select(null);
+                    setIssuePoint(point);
+                  }}
+                  onReject={
+                    saved && !busy && status === "layout_review"
+                      ? () => {
+                          if (
+                            window.confirm(
+                              "Return to layer selection? Saved versions will stay in project history.",
+                            )
+                          ) {
+                            void act("Opening layer selection…", () =>
+                              request("extractCad", {
+                                params: {
+                                  id,
+                                  sourceId: publishedCad.traceRef.sourceId,
+                                },
+                                body: {
+                                  engine: "v3",
+                                  rejectVersionId: saved.id,
+                                },
+                              }),
+                            );
+                          }
+                        }
+                      : undefined
+                  }
                 />
               )}
             </section>

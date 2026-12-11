@@ -88,6 +88,29 @@ def _coalesce(hosts: list[Host], budget: Budget) -> list[Host]:
     return sorted(result, key=lambda host: (host.axis.a, host.axis.b))
 
 
+def _split_face(host: Host, points: dict[XY, float], apertures: list[HostedOpening], budget: Budget) -> list[Host] | None:
+    nodes = [(0.0, host.axis.a), *sorted((s, p) for p, s in points.items()), (host.axis.length, host.axis.b)]
+    pieces = []
+    assigned = 0
+    for (start, a), (stop, b) in pairwise(nodes):
+        if start >= stop or a == b:
+            return None
+        axis = ordered_axis(a, b)
+        local = []
+        for opening in apertures:
+            budget.spend()
+            if start <= opening.interval[0] < opening.interval[1] <= stop:
+                lo, hi = opening.interval[0] - start, opening.interval[1] - start
+                if axis.a != a:
+                    lo, hi = axis.length - hi, axis.length - lo
+                if not 0 <= lo < hi <= axis.length + 1e-7:
+                    return None
+                local.append(HostedOpening(opening.id, opening.kind, (lo, min(hi, axis.length)), opening.support))
+        assigned += len(local)
+        pieces.append(Host(axis, host.width, host.support, tuple(local), host.thickness_sources))
+    return pieces if assigned == len(apertures) else None
+
+
 def materialize_hosts(
     walls: WallEvidence, openings: OpeningHypotheses, associations: OpeningAssociations, budget: Budget,
 ) -> tuple[list[Host], list[GeometryIssue]]:
@@ -98,6 +121,7 @@ def materialize_hosts(
         for key, w in spans.items()
     }
     gaps = {g.id: g for g in walls.gaps}
+    terminals = {g.id: g for g in associations.terminal_gaps}
     hypotheses = {h.id: h for h in openings.candidates}
     assignments: dict[str, list[HostedOpening]] = defaultdict(list)
     gap_hosts: dict[str, Host] = {}
@@ -110,6 +134,19 @@ def materialize_hosts(
         if attachment.state == "attached":
             key = attachment.wall_id
             interval = attachment.interval_mm
+        elif attachment.gap_id in terminals:
+            # A terminal continuation keeps its source wall's measured width.
+            terminal = terminals[attachment.gap_id]
+            key = terminal.id
+            source = hosts.get(terminal.end.wall_id)
+            if source is None or terminal.face_wall_id not in hosts:
+                issues.append(GeometryIssue("unresolved", "CANONICAL_HOST_CONFLICT",
+                                            attachment.support, (key, hypothesis.id)))
+                continue
+            gap_hosts[key] = Host(terminal.axis, source.width, attachment.support,
+                                  thickness_sources=source.thickness_sources)
+            lo, hi = terminal.axis.interval(attachment.selected_axis)
+            interval = max(0.0, lo), min(terminal.axis.length, hi)
         else:
             gap = gaps[attachment.gap_id]
             key = gap.id
@@ -126,12 +163,44 @@ def materialize_hosts(
             interval = max(0.0, lo), min(gap.axis.length, hi)
         assignments[key].append(HostedOpening(hypothesis.id, hypothesis.kind, interval, attachment.support))
 
+    # An accepted terminal continuation proves a junction on its transverse wall: split it there.
+    # A station inside an existing aperture cannot be a junction and the continuation is rejected.
+    rejected = set()
+    sources = {w.id: w.axis for w in walls.walls}
+    cuts: dict[str, dict[XY, float]] = defaultdict(dict)
+    pending: dict[str, set[str]] = defaultdict(set)
+    for key, terminal in terminals.items():
+        if key not in gap_hosts:
+            continue
+        face = terminal.face_wall_id
+        source = sources[terminal.end.wall_id]
+        tip = source.a if terminal.end.end == "a" else source.b
+        far = terminal.axis.b if terminal.axis.a == tip else terminal.axis.a
+        face_host = hosts.get(face)
+        if face_host is None or any(
+            o.interval[0] - SNAP < terminal.station_mm < o.interval[1] + SNAP for o in assignments[face]
+        ):
+            rejected.add(key)
+        elif far not in (face_host.axis.a, face_host.axis.b):
+            cuts[face][far] = terminal.station_mm
+            pending[face].add(key)
+    for face, points in sorted(cuts.items()):
+        budget.spend(len(points))
+        pieces = _split_face(hosts[face], points, assignments[face], budget)
+        if pieces is None:
+            rejected.update(pending[face])
+            continue
+        del hosts[face], assignments[face]
+        for k, piece in enumerate(pieces):
+            key = f"{face}#{k}"
+            hosts[key] = Host(piece.axis, piece.width, piece.support, thickness_sources=piece.thickness_sources)
+            assignments[key].extend(piece.openings)
+
     # Compare all proposed edges to the supported graph and to one another.
     # A crossing at an interior station would require a new, unproved junction.
     keys = [*hosts, *gap_hosts]
     lines = [host.axis.geometry() for host in (*hosts.values(), *gap_hosts.values())]
     index = SpatialIndex(lines, budget)
-    rejected = set()
     for i in range(len(hosts), len(keys)):
         host = gap_hosts[keys[i]]
         for j in index.nearby(lines[i], 0):
@@ -151,7 +220,7 @@ def materialize_hosts(
             issues.append(GeometryIssue(
                 "unresolved", "CANONICAL_HOST_CONFLICT",
                 merge_support(host.support, *(o.support for o in apertures)),
-                (key, *(o.id for o in apertures)),
+                (key.split("#")[0], *(o.id for o in apertures)),
             ))
             if key in gap_hosts:
                 continue

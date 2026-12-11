@@ -30,12 +30,18 @@ const regionWcs = bounds2dSchema.refine(
 );
 const sourceRefs = z.array(cadV3SourceRefSchema).max(512);
 const candidateIds = z.array(id).max(512);
+const coordinate = z
+  .number()
+  .min(-CAD_DRAFT_MAX_COORDINATE_MM)
+  .max(CAD_DRAFT_MAX_COORDINATE_MM);
+const xy = z.strictObject({ x: coordinate, y: coordinate });
 const issue = z.strictObject({
   code: id,
   messageKey: id,
   state: z.enum(["warning", "unresolved", "unsupported"]),
   sourceRefs,
   candidateIds,
+  pointMm: xy.optional(),
 });
 const unresolved = z.array(issue).max(2048);
 const stage = z
@@ -69,16 +75,12 @@ const element = z.strictObject({
   sourceRefs,
   relation: z.enum(["direct", "derived_from", "supported_by"]),
   candidateIds,
+  origin: z.literal("geometry").optional(),
   thicknessBasis: z
     .enum(["paired_faces", "footprint", "user_confirmed", "nominal"])
     .optional(),
 });
 
-const coordinate = z
-  .number()
-  .min(-CAD_DRAFT_MAX_COORDINATE_MM)
-  .max(CAD_DRAFT_MAX_COORDINATE_MM);
-const xy = z.strictObject({ x: coordinate, y: coordinate });
 const aperture = z
   .strictObject({ a: xy, b: xy })
   .refine(
@@ -110,9 +112,15 @@ const openingAssociation = z.discriminatedUnion("state", [
   }),
 ]);
 
+export const cadExtractionStrategySchema = z.enum([
+  "step1",
+  "geometry",
+  "confirmed",
+]);
 const engineConfig = {
   configSha256: sha256,
   overrides: cadExtractionOverridesSchema,
+  strategy: cadExtractionStrategySchema.optional(),
 };
 export const cadExtractionTraceV1Schema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -247,6 +255,8 @@ export const cadV3ExtractSuccessSchema = z
     for (const opening of openings) kinds.set(opening.id, "opening");
     for (const structure of structural) kinds.set(structure.id, "structural");
     const lineage = new Map<string, Trace["elements"][number]>();
+    const assisted =
+      trace.strategy === "geometry" || trace.strategy === "confirmed";
     for (const row of trace.elements) {
       if (
         lineage.has(row.id) ||
@@ -254,8 +264,8 @@ export const cadV3ExtractSuccessSchema = z
         (row.kind !== "room" &&
           (!row.sourceRefs.length || !row.candidateIds.length)) ||
         (row.kind === "wall"
-          ? !row.thicknessBasis
-          : row.thicknessBasis !== undefined)
+          ? !row.thicknessBasis || (row.origin === "geometry") !== assisted
+          : row.thicknessBasis !== undefined || row.origin !== undefined)
       )
         addIssue(
           "Trace element must match draft geometry and retain its support.",

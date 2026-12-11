@@ -170,6 +170,7 @@ export const apiRoutes = {
     body: cadExtractionOverridesSchema.extend({
       engine: z.enum(["v2", "v3"]).optional(),
       editableDraft: z.literal(true).optional(),
+      rejectVersionId: idSchema.optional(),
     }),
     responses: { 202: jobAcceptedResponseSchema },
   },

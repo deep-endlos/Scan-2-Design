@@ -131,6 +131,8 @@ export function CadV3Review({
       return setError("Click the floor plan to use, or draw the area.");
     if (needsUnit && !unit)
       return setError("Choose the unit the drawing was made in.");
+    if (previous.manualLayerReview && !Object.values(layers).includes("wall"))
+      return setError("Choose at least one wall layer.");
     if (JSON.stringify(data) === JSON.stringify(previous))
       return setError(
         unrecognised
@@ -150,7 +152,11 @@ export function CadV3Review({
         submit();
       }}
     >
-      <h3>{headings[primary]}</h3>
+      <h3>
+        {previous.manualLayerReview
+          ? "Choose the drawing layers"
+          : headings[primary]}
+      </h3>
       {unrecognised && (
         <>
           <p>

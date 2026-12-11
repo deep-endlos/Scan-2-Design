@@ -69,7 +69,7 @@ curl.exe -f http://127.0.0.1:8080/health/ready
 
 Open [http://127.0.0.1:8080/scan-design](http://127.0.0.1:8080/scan-design). The gateway serves the application, REST API, and event stream. Internal MongoDB, Redis, and RustFS ports are not published. `storage-init` verifies or creates the object bucket. Use the same environment and Compose project name to resume the stack. `docker compose down` retains named data volumes; `docker compose down --volumes` deletes them.
 
-Set `CAD_V2_ENABLED=true` in the active Compose environment file to opt into CAD V2 locally; its default remains disabled. Production DWG ingestion remains disabled.
+Local Compose uses CAD V3 by default. Verified ASCII DXF uploads use the Step 1 path first. Drawings with ambiguous roles or insufficient wall coverage can open an assisted draft for review and correction. The CAD V2 compatibility route is available from drawing review. Direct DWG uploads remain gated by the [LibreDWG qualification](deploy/cad/DWG_QUALIFICATION.md).
 
 ## Try CAD V2 locally
 

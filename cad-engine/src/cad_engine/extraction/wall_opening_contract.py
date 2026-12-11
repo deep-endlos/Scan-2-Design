@@ -17,6 +17,7 @@ Role = Literal["wall", "door", "window"]
 OpeningKind = Literal["door", "window", "opening"]
 ThicknessBasis = Literal["paired_faces", "footprint", "user_confirmed", "nominal", "unknown"]
 IDENTITY_DECIMALS_MM = 6
+_TERMINAL_LINE_MM = 10.0  # The canonical endpoint snap tolerance.
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,10 +35,11 @@ class Support:
 
 @dataclass(frozen=True, slots=True)
 class GeometryIssue:
-    state: Literal["unresolved", "unsupported"]
+    state: Literal["warning", "unresolved", "unsupported"]
     code: str
     support: Support
     candidate_ids: tuple[str, ...] = ()
+    point_mm: XY | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +97,23 @@ class WallGap:
 
 
 @dataclass(frozen=True, slots=True)
+class TerminalGap:
+    """An aperture from one wall terminal, along that wall's own axis, to a transverse wall.
+
+    Associations propose one only where an independent door or window hypothesis fits the clear
+    span between the terminal and the transverse wall's face. Materialization then splits the
+    transverse wall at `station_mm`: the opening, not proximity, proves that junction.
+    """
+    id: str
+    axis: Axis
+    end: WallEnd
+    face_wall_id: str
+    station_mm: float
+    clear_mm: float
+    support: Support
+
+
+@dataclass(frozen=True, slots=True)
 class WallEvidence:
     frame: Frame
     decision: Decision
@@ -112,6 +131,7 @@ class OpeningHypothesis:
     axes: tuple[Axis, ...]
     support: Support
     gap_id: str | None = None
+    terminal_axes: tuple[Axis, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +163,7 @@ class OpeningAssociations:
     issues: tuple[GeometryIssue, ...] = ()
     promotions: tuple[Promotion, ...] = ()
     gap_hypotheses: tuple[OpeningHypothesis, ...] = ()
+    terminal_gaps: tuple[TerminalGap, ...] = ()
 
 
 class WallProducer(Protocol):
@@ -286,6 +307,10 @@ def wall_gap_id(frame: Frame, ends: tuple[WallEnd, WallEnd]) -> str:
 def opening_hypothesis_id(frame: Frame, kind: OpeningKind, axes: tuple[Axis, ...], support: Support) -> str:
     return geometry_id("opening_hypothesis_", _frame_key(frame), kind, sorted(set(support.record_ids)),
                        sorted(map(_axis_key, axes)))
+
+
+def terminal_gap_id(frame: Frame, end: WallEnd, face_wall_id: str) -> str:
+    return geometry_id("terminal_gap_", _frame_key(frame), end.wall_id, end.end, face_wall_id)
 
 
 def gap_hypothesis_id(frame: Frame, gap_id: str) -> str:
@@ -443,6 +468,8 @@ class _Validation:
             previous = self.aperture_axes.setdefault(_axis_key(axis), axis)
             _require(previous == axis)
         _unique(candidate.axes)
+        _require(set(candidate.terminal_axes) <= set(candidate.axes)
+                 and (not candidate.terminal_axes or candidate.kind == "door"))
 
 
 def _wall_end(walls: dict[str, WallCandidate], end: WallEnd) -> XY:
@@ -491,6 +518,11 @@ def validate_opening_associations(
     _require(_unique(tuple(row.hypothesis_id for row in result.attachments)) == hypotheses.keys())
     eligible: dict[str, Support] = {wall.id: wall.support for wall in walls.values() if wall.host_eligible}
     eligible.update({gap.id: gap.support for gap in gaps.values() if all(walls[end.wall_id].host_eligible for end in gap.ends)})
+    terminals = _terminal_gaps(result, walls, gaps, eligible, budget)
+    hosts = {**gaps, **terminals}
+    eligible.update({gap.id: gap.support for gap in terminals.values()})
+    claimed = {row.gap_id for row in result.attachments if row.state == "gap_supported"}
+    _require(claimed >= terminals.keys())
     for row in result.attachments:
         candidate = hypotheses[row.hypothesis_id]
         check.support(row.support)
@@ -506,10 +538,12 @@ def validate_opening_associations(
                          and _overlaps_projection(span, row.selected_axis, lo, hi))
                 _covers(row.support, eligible[row.wall_id])
             else:
-                _require(row.gap_id in gaps and row.gap_id in eligible and row.wall_id is None and row.interval_mm is None)
+                _require(row.gap_id in hosts and row.gap_id in eligible and row.wall_id is None and row.interval_mm is None)
                 _require(_reason(row.reason) and result.decision == "review_required")
-                span = gaps[row.gap_id].axis
+                span = hosts[row.gap_id].axis
                 _require(_overlaps_projection(span, row.selected_axis, 0, span.length))
+                if row.gap_id in terminals and candidate.kind == "door":
+                    _require(row.selected_axis in candidate.terminal_axes)
                 _covers(row.support, eligible[row.gap_id])
         else:
             _require(row.state in ("unresolved", "unsupported") and _reason(row.reason))
@@ -521,8 +555,32 @@ def validate_opening_associations(
                 keys = _unique(row.competing_host_ids)
                 _require(row.state == "unresolved" and len(keys) >= 2 and keys <= eligible.keys())
                 _covers(row.support, *(eligible[key] for key in keys))
-    check.issues(result.issues, set(hypotheses) | set(walls) | set(gaps) | {joint.id for joint in wall_evidence.junctions})
+    check.issues(result.issues, set(hypotheses) | set(walls) | set(hosts) | {joint.id for joint in wall_evidence.junctions})
     check.promotions(result.promotions)
+
+
+def _terminal_gaps(
+    result: OpeningAssociations, walls: dict[str, WallCandidate], gaps: dict[str, WallGap],
+    eligible: dict[str, Support], budget: Budget,
+) -> dict[str, TerminalGap]:
+    budget.spend(len(result.terminal_gaps))
+    _unique(tuple(gap.id for gap in result.terminal_gaps))
+    terminals = {}
+    for gap in result.terminal_gaps:
+        validate_axis(gap.axis)
+        _require(gap.id == terminal_gap_id(result.frame, gap.end, gap.face_wall_id) and gap.id not in gaps)
+        _require(gap.end.wall_id != gap.face_wall_id and {gap.end.wall_id, gap.face_wall_id} <= eligible.keys())
+        tip = _wall_end(walls, gap.end)
+        _require(tip in (gap.axis.a, gap.axis.b))
+        far = gap.axis.b if tip == gap.axis.a else gap.axis.a
+        source, face = walls[gap.end.wall_id].axis, walls[gap.face_wall_id].axis
+        # The aperture continues its source wall and ends on the transverse wall's axis.
+        _require(_finite(gap.station_mm) and 0 <= gap.station_mm <= face.length
+                 and dist(face.at(gap.station_mm), far) <= 0.000001 and abs(source.across(far)) <= _TERMINAL_LINE_MM)
+        _require(_finite(gap.clear_mm) and 0 < gap.clear_mm < gap.axis.length)
+        _covers(gap.support, walls[gap.end.wall_id].support, walls[gap.face_wall_id].support)
+        terminals[gap.id] = gap
+    return terminals
 
 
 def validate_elevation(value: VerticalEvidence, budget: Budget) -> None:

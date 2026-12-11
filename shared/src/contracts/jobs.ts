@@ -4,7 +4,10 @@ import {
   cadInspectionSchema,
   cadReviewCodeSchema,
 } from "./cad-engine.js";
-import { cadV3ReviewEvidenceSchema } from "./cad-v3-publication.js";
+import {
+  cadExtractionStrategySchema,
+  cadV3ReviewEvidenceSchema,
+} from "./cad-v3-publication.js";
 import { errorBodySchema } from "./errors.js";
 import {
   floorplanDocumentSchema,
@@ -156,6 +159,7 @@ export const jobResultSchema = z.discriminatedUnion("kind", [
         status: z.literal("extracted"),
         floorplanVersionId: idSchema,
         version: versionNumberSchema,
+        strategy: cadExtractionStrategySchema.optional(),
       }),
     ]),
   }),

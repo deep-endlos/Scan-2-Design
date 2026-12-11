@@ -9,12 +9,15 @@ from shapely import Point, box
 
 from ..contracts.records import Bounds
 from ..contracts.wire import Diagnostic, IngestedDrawing, Request, ReviewCode
+from ..diagnostics import EngineError
 from ..ingest.normalization import (
     EvidenceRecord, NormalizedEvidence, RegionDecision, StageObservation, normalize_drawing, paths_wcs, region_status,
 )
 from .classification import Feature, Label, select_region, tokens
+from .geometry_fallback import GeometryPlan, MIN_BASELINE_EXTENT, keep_glazing_clear
 from .model import Budget, Diagnostics, SpatialIndex, XY, geometry_id, point, ref_key
 from .openings import AssociateOpenings, detect_openings
+from .recognition import Recognizer
 from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
 from .topology_v3 import Host, materialize_hosts
@@ -39,6 +42,7 @@ class Qualification:
     stages: dict[str, dict[str, int]]
     # Competing floor regions, best first, when region selection is ambiguous.
     candidate_regions: tuple[Bounds, ...] = ()
+    strategy: str = "step1"
 
 
 def _view_bounds(evidence: NormalizedEvidence, budget: Budget) -> bool:
@@ -157,6 +161,55 @@ def qualify_drawing(
     """Keep source refs and unresolved evidence alongside the canonical preview."""
     if budget is None:
         budget = Budget()
+    baseline = _qualify(drawing, request, budget)
+    choices = request.get("overrides", {})
+    transform = baseline.evidence.transform
+    if transform is None or "layerRoles" in choices or choices.get("manualLayerReview"):
+        return baseline
+
+    # Even a published draft can represent only a fragment. Probe the recognized
+    # extent before replacing an incomplete Step 1 draft, with the same bounded job.
+    confirmed_region = choices.get("regionWcs")
+    try:
+        if baseline.document is None and "AMBIGUOUS_ROLE" not in baseline.review:
+            if confirmed_region is None or baseline.review != ("INCOMPLETE_TOPOLOGY",):
+                return baseline
+            # Region confirmation replays the same recognition decision. A
+            # supplied region bypasses the baseline's original role decision.
+            unscoped = _qualify(drawing, {**request, "overrides": {
+                key: value for key, value in choices.items() if key != "regionWcs"
+            }}, budget)
+            if "AMBIGUOUS_ROLE" not in unscoped.review:
+                return baseline
+        recognizer = Recognizer(drawing["records"]["entities"], transform.mm_per_drawing_unit, budget)
+        plan = GeometryPlan(recognizer, recognizer.run())
+    except EngineError as error:
+        if error.code != "LIMIT_EXCEEDED":
+            raise
+        return baseline
+    if not plan.regions or confirmed_region is not None and confirmed_region not in plan.regions:
+        return baseline
+    region_index = plan.regions.index(confirmed_region) if confirmed_region is not None else 0
+    if baseline.document is not None and plan.coverage(baseline.hosts, transform, region_index) >= MIN_BASELINE_EXTENT:
+        return baseline
+
+    if len(plan.regions) > 1 and confirmed_region is None:
+        return replace(baseline, document=None, review=("AMBIGUOUS_REGION",), suggested_region=plan.regions[0],
+                       candidate_regions=plan.regions, strategy="geometry")
+    try:
+        fallback = _qualify(drawing, request, budget, plan=plan)
+    except EngineError as error:
+        if error.code != "LIMIT_EXCEEDED":
+            raise
+        fallback = None
+    if fallback is not None and fallback.document is not None:
+        return fallback
+    return replace(fallback or baseline, document=None, review=("AMBIGUOUS_ROLE",), strategy="geometry")
+
+
+def _qualify(
+    drawing: IngestedDrawing, request: Request, budget: Budget, *, plan: GeometryPlan | None = None,
+) -> Qualification:
     overrides = request.get("overrides", {})
     diagnostics = Diagnostics(drawing["diagnostics"])
     stages = {}
@@ -171,7 +224,8 @@ def qualify_drawing(
                             "outputCount": row.output_count, "rejectedCount": row.rejected_count,
                             "candidateCount": row.candidate_count or 0}
 
-    evidence = normalize_drawing(drawing, overrides, observe=observe)
+    evidence = normalize_drawing(drawing, overrides, observe=observe, refine_role=plan.refine if plan else None,
+                                 recognized_region=plan.regions[0] if plan else None)
     start, before = perf_counter(), budget.remaining
     openings = detect_openings(evidence, budget)
     stage("opening_detection", start, before, len(evidence.records), len(openings.candidates), len(openings.issues))
@@ -200,6 +254,8 @@ def qualify_drawing(
 
     bridged = {row.gap_id: row.hypothesis_id for row in associations.attachments if row.gap_id is not None}
     issues = [*walls.issues, *openings.issues, *structure.issues]
+    if plan:
+        issues.extend(plan.review_findings(evidence))
     hosts: list[Host] = []
     document = None
     complete = False
@@ -214,6 +270,11 @@ def qualify_drawing(
         start, before = perf_counter(), budget.remaining
         hosts, host_issues = materialize_hosts(walls, openings, associations, budget)
         issues.extend(host_issues)
+        if plan:
+            hosts, glazing_issues, clear = keep_glazing_clear(hosts, plan.window_spans(evidence, openings), budget)
+            issues.extend(glazing_issues)
+            if not clear:
+                hosts = []
         complete_graph = bool(hosts) and _graph_valid(hosts, budget)
         stage("validation", start, before, len(hosts), len(hosts) if complete_graph else 0)
         if hosts:
@@ -230,7 +291,8 @@ def qualify_drawing(
                   if issue.code != "CANONICAL_HOST_PENDING" or not hosted.intersection(issue.candidate_ids))
     return Qualification(evidence, walls, openings, associations, structure, tuple(hosts), document,
                          tuple(review), tuple(issues), diagnostics.result(), complete, suggested, stages,
-                         tuple(ranked) if competing else ())
+                         tuple(ranked) if competing else (),
+                         ("confirmed" if "regionWcs" in overrides else "geometry") if plan else "step1")
 
 
 def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],

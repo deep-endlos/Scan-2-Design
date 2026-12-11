@@ -852,6 +852,11 @@ type MatrixTrial = {
   via?: "region";
   /** Expected plain-language heading of a terminal review. */
   heading?: string;
+  strategy?: "step1" | "geometry" | "confirmed";
+  /** Decline an assisted draft and verify access to its immutable trace. */
+  rejectDraft?: boolean;
+  /** Try the normal validation and handoff controls after exercising saves. */
+  attemptHandoff?: boolean;
 };
 
 const matrixFile = process.env.SD_CAD_V3_MATRIX;
@@ -955,6 +960,20 @@ for (const trial of matrix) {
           )
         ).json(),
       );
+      if (trial.strategy) {
+        expect(outcome.strategy).toBe(trial.strategy);
+        expect(trace.trace.strategy).toBe(trial.strategy);
+      }
+      if (trial.strategy === "geometry" || trial.strategy === "confirmed") {
+        await expect(page.getByText(/Assisted CAD draft/)).toBeVisible();
+        const wallEvidence = trace.trace.elements.filter(
+          ({ kind }) => kind === "wall",
+        );
+        expect(wallEvidence.length).toBeGreaterThan(0);
+        expect(wallEvidence.every(({ origin }) => origin === "geometry")).toBe(
+          true,
+        );
+      }
       if (
         trace.trace.elements.some(({ sourceRefs }) =>
           sourceRefs.some((source) => "provenance" in source),
@@ -968,6 +987,7 @@ for (const trial of matrix) {
       record = {
         ...detail,
         uploadToLayoutMs,
+        strategy: outcome.strategy,
         ref,
         walls: level.walls.length,
         doors: level.openings.filter(({ kind }) => kind === "door").length,
@@ -1075,6 +1095,78 @@ for (const trial of matrix) {
           room: room?.id,
         },
       };
+      if (trial.attemptHandoff) {
+        const defaults = page.getByRole("button", {
+          name: "Accept all suggested dimensions",
+        });
+        if (await defaults.isVisible())
+          await saveMutation(page, () => defaults.click());
+        const validate = page.getByRole("button", {
+          name: "Run layout validation",
+        });
+        let model = false;
+        let studio = false;
+        if ((await validate.isVisible()) && (await validate.isEnabled())) {
+          await validate.click();
+          await expect(
+            page.getByRole("heading", { name: "Layout validation" }),
+          ).toBeVisible();
+          const generate = page.getByRole("button", {
+            name: "Generate 3D model",
+          });
+          if (await generate.isVisible()) {
+            await generate.click();
+            await expect(
+              page.getByLabel("3D model", { exact: true }),
+            ).toBeVisible();
+            model = true;
+            await page
+              .getByRole("button", { name: "Run final validation" })
+              .click();
+            await expect(
+              page.getByRole("heading", { name: "Final validation" }),
+            ).toBeVisible();
+            const proceed = page.getByRole("button", {
+              name: "Continue to Design Studio",
+            });
+            if (await proceed.isVisible()) {
+              await proceed.click();
+              await expect(
+                page.getByRole("heading", { name: "Design Studio" }),
+              ).toBeVisible();
+              studio = true;
+            }
+          }
+        }
+        const version = await floorplan(page, path);
+        record = {
+          ...record,
+          model,
+          studio,
+          reviewErrorCodes: version.validation?.review?.report.issues
+            .filter(({ severity }) => severity === "error")
+            .map(({ code }) => code),
+          finalErrorCodes: version.validation?.final?.report.issues
+            .filter(({ severity }) => severity === "error")
+            .map(({ code }) => code),
+        };
+      }
+      if (trial.rejectDraft) {
+        page.once("dialog", (dialog) => void dialog.accept());
+        await page
+          .getByRole("button", { name: "Choose the layers myself" })
+          .click();
+        await expect(
+          page.getByRole("heading", { name: "Choose the drawing layers" }),
+        ).toBeVisible();
+        expect((await page.request.get(path + "/floorplan")).status()).toBe(
+          404,
+        );
+        const traceAfterRejection = await page.request.get(
+          `${path}/sources/${ref.sourceId}/cad-draft/versions/${ref.floorplanVersionId}/trace`,
+        );
+        expect(await traceAfterRejection.json()).toEqual(trace);
+      }
     } else {
       const questions = page.getByRole("form", { name: "Drawing questions" });
       await expect(questions).toBeVisible();
@@ -1097,7 +1189,8 @@ for (const trial of matrix) {
       };
     }
     await writeFile(info.outputPath("result.json"), JSON.stringify(record));
-    await expect(drawing(page)).toBeVisible({ timeout: 30_000 });
+    if (!(trial.attemptHandoff && "model" in record && record.model))
+      await expect(drawing(page)).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: info.outputPath("workspace.png") });
   });
 }

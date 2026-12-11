@@ -12,9 +12,8 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-# v3.3: entities without handles publish derived source references
-# (scan-design/cad-derived-ref/1). Earlier identities: v3.2.
-ENGINE_VERSION = __version__ + "-v3.3"
+# v3.4 adds the bounded assisted extraction cascade and terminal-gap safeguards.
+ENGINE_VERSION = __version__ + "-v3.4"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512
@@ -40,6 +39,8 @@ def config_sha256(overrides: Overrides) -> str:
         f"region={bounds}",
         f"layerRolesPresent={int('layerRoles' in overrides)}",
     ]
+    if overrides.get("manualLayerReview"):
+        lines.append("manualLayerReview=1")
     roles = overrides.get("layerRoles", {})
     for name in sorted(roles, key=lambda value: value.encode("utf-8")):
         lines.append(f"layer={name.encode('utf-8').hex()}:{roles[name]}")
@@ -76,6 +77,12 @@ def _issues(run: Qualification, *, byte_budget: int, extra: tuple[str, ...]) -> 
             continue
         row = {"code": issue.code, "messageKey": issue.code, "state": issue.state,
                "sourceRefs": list(refs), "candidateIds": list(candidates)}
+        if issue.point_mm is not None and run.evidence.transform is not None:
+            transform = run.evidence.transform
+            absolute = {axis: value * transform.mm_per_drawing_unit
+                        for axis, value in transform.to_wcs(issue.point_mm).items()}
+            if all(abs(value) <= 1_000_000_000 for value in absolute.values()):
+                row["pointMm"] = absolute
         row_size = len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 1
         if size + row_size > byte_budget:
             omitted[issue.state, issue.code] += 1
@@ -121,7 +128,8 @@ def _canonical(run: Qualification, selected: dict, common: dict, request: Reques
         basis = next((value for value in ("nominal", "paired_faces", "footprint") if value in support.values()), None)
         if basis is None:
             raise EngineError("ENGINE_FAILURE")
-        elements.append(_lineage("wall", wall["id"], candidates, refs, thicknessBasis=basis))
+        elements.append(_lineage("wall", wall["id"], candidates, refs, thicknessBasis=basis,
+                                 **({"origin": "geometry"} if run.strategy != "step1" else {})))
 
     associations = []
     hosted = set()
@@ -220,6 +228,8 @@ def extract_publication(drawing: IngestedDrawing, request: Request, read_ms: int
         selected.update(wallMode=mode, wallModeDecision="user" if "wallMode" in choices else "automatic")
 
     reasons = list(run.review)
+    if choices.get("manualLayerReview"):
+        reasons = ["AMBIGUOUS_ROLE", *[reason for reason in reasons if reason == "AMBIGUOUS_UNITS"]]
     extra = []
     if run.document is not None:
         if not run.topology_complete or "INCOMPLETE_TOPOLOGY" in reasons:
@@ -245,7 +255,8 @@ def extract_publication(drawing: IngestedDrawing, request: Request, read_ms: int
             extra.append("REGION_OUTSIDE_METRIC_BUDGET")
 
     common = {"schemaVersion": 1, "sourceSha256": evidence.source.sha256,
-              "configSha256": config_sha256(choices), "overrides": choices, "selected": selected}
+              "configSha256": config_sha256(choices), "overrides": choices, "selected": selected,
+              "strategy": run.strategy}
     # Reserve space for per-code totals after detailed review rows are capped.
     budget = 208 * 1024 - len(json.dumps(common, ensure_ascii=False).encode("utf-8")) if reasons else 1024 * 1024
     common["unresolved"] = _issues(run, byte_budget=budget, extra=tuple(extra))

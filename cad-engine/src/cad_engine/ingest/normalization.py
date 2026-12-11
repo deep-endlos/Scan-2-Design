@@ -118,6 +118,7 @@ class NormalizedEvidence:
 
 
 StageObserver = Callable[[StageObservation], None]
+RoleRefiner = Callable[[CadEntity, RoleDecision], RoleDecision]
 MAX_EXAMPLES = 20
 
 
@@ -206,6 +207,8 @@ def normalize_record(
 def normalize_drawing(
     drawing: IngestedDrawing, overrides: Overrides | None = None, *,
     observe: StageObserver | None = None,
+    refine_role: RoleRefiner | None = None,
+    recognized_region: Bounds | None = None,
 ) -> NormalizedEvidence:
     """Build reusable local evidence from a drawing returned by read_dxf."""
     metadata = drawing_metadata(drawing)
@@ -235,6 +238,10 @@ def normalize_drawing(
 
     started = perf_counter()
     semantics = classify_evidence(records, layer_roles, architecture, unit.unit)
+    if refine_role is not None:
+        for entity in records["entities"]:
+            key = entity["id"]
+            semantics[key] = refine_role(entity, semantics[key])
     semantic_counts = Counter(
         "excluded" if decision.reason == "user_excluded" or decision.role in DECORATIVE_ROLES
         else "unresolved" if decision.role is None else "accepted"
@@ -248,7 +255,7 @@ def normalize_drawing(
     bounds = records["modelBoundsWcs"]
     origin = xy(bounds["min"]) if bounds is not None else (0.0, 0.0)
     transform = CoordinateTransform(unit.unit, MM_PER_UNIT[unit.unit], origin) if unit.unit else None
-    region = choices.get("regionWcs")
+    region = choices.get("regionWcs", recognized_region)
     output = []
     representatives: dict[tuple, str] = {}
     duplicates: dict[str, list[EntityRef]] = defaultdict(list)

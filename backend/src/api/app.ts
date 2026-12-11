@@ -420,10 +420,13 @@ export function createApp(deps: ApiDependencies) {
 
   register("extractCad", async (req, res) => {
     const { scope } = await getSource(req);
-    const { editableDraft, engine, ...overrides } = parse(
-      apiRoutes.extractCad.body,
-      req.body,
-    );
+    const {
+      editableDraft,
+      engine,
+      rejectVersionId,
+      manualLayerReview,
+      ...overrides
+    } = parse(apiRoutes.extractCad.body, req.body);
     const useV3 = engine === "v3" || (engine === undefined && deps.cadV3);
     if (useV3 && !deps.cadV3)
       throw new ApiError(
@@ -443,14 +446,27 @@ export function createApp(deps: ApiDependencies) {
         "INVALID_REQUEST",
         "The editable draft override is for CAD V2.",
       );
+    if (
+      manualLayerReview ||
+      (rejectVersionId && (!useV3 || Object.keys(overrides).length))
+    )
+      throw new ApiError(
+        400,
+        "INVALID_REQUEST",
+        "Request layer review for the current assisted draft.",
+      );
     return accepted(
       res,
-      await repository.queueSourceJob(scope, {
-        kind: "cad-process",
-        overrides,
-        ...(useV3 ? { engine: "v3" as const } : {}),
-        ...(editableDraft ? { editableDraft } : {}),
-      }),
+      await repository.queueSourceJob(
+        scope,
+        {
+          kind: "cad-process",
+          overrides: rejectVersionId ? { manualLayerReview: true } : overrides,
+          ...(useV3 ? { engine: "v3" as const } : {}),
+          ...(editableDraft ? { editableDraft } : {}),
+        },
+        rejectVersionId,
+      ),
     );
   });
 
