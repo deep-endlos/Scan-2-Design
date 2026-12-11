@@ -4,7 +4,7 @@ import math
 from ezdxf import path as ezpath
 from ezdxf.entities import DXFGraphic, EdgePath, Hatch, LWPolyline, Polyline, PolylinePath, SplineEdge
 from ezdxf.math import Matrix44, Vec3
-from shapely import Polygon
+from shapely import Polygon, unary_union
 
 from ..contracts.records import GeometryPath, Point
 from . import limits
@@ -13,6 +13,7 @@ from .limits import ExpansionBudget
 PATH_TYPES = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SOLID", "TRACE"}
 CURVE_TOLERANCE = 0.01  # WCS drawing units after applying the complete INSERT transform.
 PLANE_TOLERANCE = 1e-7
+TOUCH_AREA_RATIO = 1e-9  # Shared-boundary area, relative to the smaller ring, still counted as touching.
 
 
 class UnsupportedCoordinates(ValueError):
@@ -100,15 +101,79 @@ def edge_loop(boundary: EdgePath) -> bool:
     return False
 
 
+def merge_touching_rings(
+    paths: list[GeometryPath], polygons: list[Polygon],
+) -> tuple[list[GeometryPath], list[Polygon]]:
+    """Merge rings that share only boundary, such as adjacent wall pieces in one hatch.
+
+    Rings that overlap with positive area remain ambiguous and are rejected. Rings
+    that do not touch any other ring keep their authored vertices unchanged.
+    """
+    parent = list(range(len(polygons)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, first in enumerate(polygons):
+        for j in range(i + 1, len(polygons)):
+            second = polygons[j]
+            if first.disjoint(second) or first.contains_properly(second) or second.contains_properly(first):
+                continue
+            shared = first.intersection(second)
+            if shared.area > TOUCH_AREA_RATIO * min(first.area, second.area):
+                raise UnsupportedPath
+            if shared.length > 0:  # A shared edge, not a single point.
+                parent[root(j)] = root(i)
+
+    groups: dict[int, list[int]] = {}
+    for i in range(len(polygons)):
+        groups.setdefault(root(i), []).append(i)
+    merged_paths: list[GeometryPath] = []
+    merged_polygons: list[Polygon] = []
+    for members in groups.values():
+        if len(members) == 1:
+            merged_paths.append(paths[members[0]])
+            merged_polygons.append(polygons[members[0]])
+            continue
+        union = unary_union([polygons[i] for i in members])
+        if not isinstance(union, Polygon) or not union.is_valid or union.is_empty:
+            raise UnsupportedPath
+        for ring in (union.exterior, *union.interiors):
+            coords = list(ring.coords)[:-1]
+            limits.check_limit(len(coords), limits.MAX_PATH_VERTICES)
+            merged_paths.append({"pointsWcs": [{"x": x, "y": y} for x, y in coords], "closed": True})
+            merged_polygons.append(Polygon(coords))
+    return merged_paths, merged_polygons
+
+
+def hatch_boundaries(hatch: Hatch) -> tuple[list, int | None]:
+    """Return the boundary paths to fill and the deepest nesting level to keep.
+
+    ezdxf selects OUTERMOST and IGNORE styles from the EXTERNAL/OUTERMOST boundary
+    flags alone. Many drawings leave those flags unset, which selects nothing even
+    though CAD applications fill the hatch. Without flags, keep every boundary and
+    apply the style geometrically: OUTERMOST keeps nesting depths 0-1, IGNORE depth 0.
+    """
+    style = hatch.dxf.hatch_style
+    selected = list(hatch.paths.rendering_paths(style))
+    if selected or not hatch.paths.paths:
+        return selected, None
+    return list(hatch.paths.paths), {1: 1, 2: 0}.get(style)
+
+
 def hatch_footprints(
     hatch: Hatch, transform: Matrix44, budget: ExpansionBudget,
 ) -> Iterator[list[GeometryPath]]:
     limits.check_limit(len(hatch.paths.paths), limits.MAX_HATCH_RINGS)
     if hatch.dxf.hatch_style not in (0, 1, 2):
         raise UnsupportedPath
+    boundaries, max_depth = hatch_boundaries(hatch)
     paths: list[GeometryPath] = []
     polygons: list[Polygon] = []
-    for boundary in hatch.paths.rendering_paths(hatch.dxf.hatch_style):
+    for boundary in boundaries:
         if isinstance(boundary, PolylinePath):
             limits.check_limit(len(boundary.vertices), limits.MAX_PATH_VERTICES)
             if not boundary.is_closed:
@@ -127,6 +192,7 @@ def hatch_footprints(
         polygons.append(polygon)
     if not paths:
         raise UnsupportedPath
+    paths, polygons = merge_touching_rings(paths, polygons)
 
     parents: dict[int, int] = {}
     depths: dict[int, int] = {}
@@ -137,11 +203,16 @@ def hatch_footprints(
             outer, inner = polygons[parent], polygons[child]
             if outer.contains_properly(inner):
                 containers.append(parent)
-            elif not outer.disjoint(inner):
+            elif not outer.disjoint(inner) and not outer.touches(inner):
                 raise UnsupportedPath
+            # Rings that touch only at isolated points are filled side by side.
         if containers:
             parents[child] = containers[-1]
         depths[child] = len(containers)
     for index in range(len(paths)):
+        if max_depth is not None and depths[index] > max_depth:
+            continue
         if depths[index] % 2 == 0:
-            yield [paths[index], *(paths[i] for i, parent in parents.items() if parent == index)]
+            holes = (paths[i] for i, parent in parents.items()
+                     if parent == index and (max_depth is None or depths[i] <= max_depth))
+            yield [paths[index], *holes]

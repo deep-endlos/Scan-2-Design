@@ -113,6 +113,82 @@ class IngestionControls(unittest.TestCase):
         self.assertEqual(len({e["id"] for e in footprints}), 2)
         self.assertIn(broken.dxf.handle, {r["handle"] for d in drawing["diagnostics"] if d["code"] == "UNSUPPORTED_HATCH" for r in d["examples"]})
 
+    def hatch_records(self, drawing, hatch):
+        return [e for e in drawing["records"]["entities"] if e["ref"]["handle"] == hatch.dxf.handle]
+
+    @staticmethod
+    def ring_area(ring):
+        points = [(p["x"], p["y"]) for p in ring["pointsWcs"]]
+        return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))) / 2
+
+    def test_unflagged_outermost_hatch_boundaries_are_kept(self):
+        # Polyline boundaries with flag 2 only and style OUTERMOST: ezdxf selects none.
+        hatch = self.model.add_hatch(dxfattribs={"hatch_style": 1})
+        hatch.paths.add_polyline_path([(0, 0), (4, 0), (4, 0.2), (0, 0.2)], is_closed=True, flags=2)
+        drawing, _ = self.ingest()
+        record, = self.hatch_records(drawing, hatch)
+        self.assertEqual(record["kind"], "hatch")
+        self.assertEqual(len(record["rings"]), 1)
+        self.assertAlmostEqual(self.ring_area(record["rings"][0]), 0.8)
+
+    def test_unflagged_hatch_styles_apply_geometric_nesting(self):
+        squares = [(0, 10), (2, 8), (4, 6)]
+        hatches = {}
+        for style in (0, 1, 2):
+            hatch = self.model.add_hatch(dxfattribs={"hatch_style": style})
+            for low, high in squares:
+                hatch.paths.add_polyline_path([(low, low), (high, low), (high, high), (low, high)], is_closed=True, flags=2)
+            hatches[style] = hatch
+        drawing, _ = self.ingest()
+        shapes = {style: sorted(len(r["rings"]) for r in self.hatch_records(drawing, h)) for style, h in hatches.items()}
+        self.assertEqual(shapes[0], [1, 2])  # Normal: outer ring with a hole, plus the inner island.
+        self.assertEqual(shapes[1], [2])     # Outermost: the inner island stays empty.
+        self.assertEqual(shapes[2], [1])     # Ignore: only the outer boundary is filled.
+
+    def test_hatch_rings_sharing_an_edge_merge_into_one_footprint(self):
+        hatch = self.model.add_hatch(dxfattribs={"hatch_style": 1})
+        hatch.paths.add_polyline_path([(0, 0), (3, 0), (3, 0.2), (0, 0.2)], is_closed=True, flags=2)
+        hatch.paths.add_polyline_path([(3, 0), (3.2, 0), (3.2, 2), (3, 2)], is_closed=True, flags=2)
+        drawing, _ = self.ingest()
+        record, = self.hatch_records(drawing, hatch)
+        self.assertEqual(len(record["rings"]), 1)
+        self.assertAlmostEqual(self.ring_area(record["rings"][0]), 0.6 + 0.4)
+
+    def test_hatch_rings_touching_at_a_corner_stay_separate_footprints(self):
+        hatch = self.model.add_hatch(dxfattribs={"hatch_style": 1})
+        hatch.paths.add_polyline_path([(0, 0), (1, 0), (1, 1), (0, 1)], is_closed=True, flags=2)
+        hatch.paths.add_polyline_path([(1, 1), (3, 1), (3, 2), (1, 2)], is_closed=True, flags=2)
+        drawing, _ = self.ingest()
+        records = self.hatch_records(drawing, hatch)
+        self.assertEqual(sorted(self.ring_area(r["rings"][0]) for r in records), [1, 2])
+
+    def test_hatch_ring_touching_its_container_remains_unsupported(self):
+        hatch = self.model.add_hatch()
+        hatch.paths.add_polyline_path([(0, 0), (4, 0), (4, 4), (0, 4)], is_closed=True, flags=1)
+        hatch.paths.add_polyline_path([(0, 1), (2, 1), (2, 2), (0, 2)], is_closed=True, flags=1)
+        drawing, _ = self.ingest()
+        record, = self.hatch_records(drawing, hatch)
+        self.assertEqual(record["kind"], "ignored")
+
+    def test_hatch_rings_enclosing_a_space_merge_with_a_hole(self):
+        hatch = self.model.add_hatch()
+        for ring in ([(0, 0), (5, 0), (5, 1), (0, 1)], [(4, 1), (5, 1), (5, 5), (4, 5)],
+                     [(0, 4), (4, 4), (4, 5), (0, 5)], [(0, 1), (1, 1), (1, 4), (0, 4)]):
+            hatch.paths.add_polyline_path(ring, is_closed=True, flags=1)
+        drawing, _ = self.ingest()
+        record, = self.hatch_records(drawing, hatch)
+        outer, hole = record["rings"]
+        self.assertAlmostEqual(self.ring_area(outer), 25)
+        self.assertAlmostEqual(self.ring_area(hole), 9)
+
+    def test_overlapping_hatch_rings_remain_unsupported(self):
+        hatch = self.model.add_hatch()
+        hatch.paths.add_polyline_path([(0, 0), (2, 0), (2, 2), (0, 2)], is_closed=True, flags=1)
+        hatch.paths.add_polyline_path([(1, 1), (3, 1), (3, 3), (1, 3)], is_closed=True, flags=1)
+        drawing, _ = self.ingest()
+        record, = self.hatch_records(drawing, hatch)
+        self.assertEqual(record["kind"], "ignored")
+
     def test_nonuniform_arc_and_clipped_block_are_marked_accurately(self):
         from ezdxf.xclip import XClip
 
