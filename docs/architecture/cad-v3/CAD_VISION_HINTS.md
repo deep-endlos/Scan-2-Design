@@ -1,6 +1,6 @@
 # CAD V3 plan-detector hints
 
-Status: **experimental, off by default.** Local evaluation only, until the license gate below passes.
+**Historical V3.5 experiment.** The [V3.6 direct import worker](DIRECT_3D_IMPORT.md) no longer runs the detector. The worker activation instructions below apply only to V3.5. Keep detector evaluation offline pending the licensing review.
 
 ## What it does
 

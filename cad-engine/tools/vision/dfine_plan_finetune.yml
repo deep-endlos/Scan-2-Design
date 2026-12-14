@@ -1,0 +1,94 @@
+# D-FINE-M fine-tuning config for the plan detector. Copy it to D-FINE/configs/dfine/custom/ first
+# (the __include__ paths are relative to that folder). Expects, inside the training container:
+#   /dataset/train/images + /dataset/train/annotations.json
+#   /dataset/val/images   + /dataset/val/annotations.json     (whole drawings the model never trains on)
+# Pages from prelabel.py are 1920 px or more on a side. Training crops 1920 px tiles at the drawing's
+# real scale, because the detector reads 1920 px tiles at 75 px/m at run time; shrinking a page would
+# make doors smaller than the model expects. Keep validation drawings to one tile (1920 px) so they are
+# scored whole.
+__include__: [
+  '../../dataset/custom_detection.yml',
+  '../../runtime.yml',
+  '../include/dataloader.yml',
+  '../include/optimizer.yml',
+  '../include/dfine_hgnetv2.yml',
+]
+
+output_dir: ./output/plan_finetune
+task: detection
+num_classes: 5            # background + wall, door, window, railing (category ids 1-4), as the released model
+remap_mscoco_category: False
+eval_spatial_size: [1920, 1920]
+
+DFINE:
+  backbone: HGNetv2
+HGNetv2:
+  name: 'B2'
+  return_idx: [1, 2, 3]
+  freeze_at: -1
+  freeze_norm: False
+  use_lab: True
+DFINETransformer:
+  num_layers: 4
+  eval_idx: -1
+HybridEncoder:
+  in_channels: [384, 768, 1536]
+  hidden_dim: 256
+  depth_mult: 0.67
+
+# Fine-tuning from the released weights: low rates, short schedule.
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone)(?!.*norm|bn).*$'
+      lr: 0.00001
+    -
+      params: '^(?=.*backbone)(?=.*norm|bn).*$'
+      lr: 0.00001
+      weight_decay: 0.
+    -
+      params: '^(?=.*(?:encoder|decoder))(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.
+  lr: 0.0001
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
+
+epochs: 24
+use_ema: True
+checkpoint_freq: 4
+
+train_dataloader:
+  dataset:
+    img_folder: /dataset/train/images
+    ann_file: /dataset/train/annotations.json
+    transforms:
+      ops:
+        - {type: RandomPhotometricDistort, p: 0.3}
+        - {type: RandomCrop, size: [1920, 1920]}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      policy:
+        name: stop_epoch
+        epoch: 20
+        ops: ['RandomPhotometricDistort']
+  collate_fn:
+    type: BatchImageCollateFunction
+    base_size: 1920
+    base_size_repeat: ~
+    stop_epoch: 20
+    ema_restart_decay: 0.9999
+  total_batch_size: 2
+  num_workers: 2
+
+val_dataloader:
+  dataset:
+    img_folder: /dataset/val/images
+    ann_file: /dataset/val/annotations.json
+    transforms:
+      ops:
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+  total_batch_size: 1
+  num_workers: 2
