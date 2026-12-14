@@ -42,6 +42,7 @@ import {
 } from "./CadDraftFields";
 import { dimensionLabel, distance, positive } from "./coordinates";
 import { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas";
+import { CadRepair } from "./CadRepair";
 import "./editor.css";
 
 type EditorSnapshot = FloorplanDocument | CadEditableDraft;
@@ -59,6 +60,7 @@ export interface PlanEditorProps {
   onSelect?: (selection: PlanSelection | null) => void;
   issuePoint?: Point;
   height?: number;
+  drawingLayer?: HTMLElement | null;
   cadCamera?: PlanCanvasProps["cadCamera"];
   onCadCameraChange?: PlanCanvasProps["onCadCameraChange"];
   cadDimensions?: boolean;
@@ -92,6 +94,7 @@ function LevelEditor({
   onSelect,
   issuePoint,
   height,
+  drawingLayer,
   cadCamera,
   onCadCameraChange,
   cadDimensions,
@@ -436,6 +439,15 @@ function LevelEditor({
       onKeyDown={keyboard}
     >
       <div className="sd2d-actions" role="group" aria-label="Edit tools">
+        {drawingLayer && cadCamera && !openingDraft && (
+          <CadRepair
+            issuePoint={issuePoint}
+            layer={drawingLayer}
+            camera={cadCamera}
+            level={level}
+            dispatch={dispatch}
+          />
+        )}
         <button
           type="button"
           aria-pressed={mode === "select"}

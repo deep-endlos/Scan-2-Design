@@ -232,6 +232,15 @@ test.describe("CAD V3 runtime", () => {
       page.getByRole("button", { name: "Save dimensions" }),
     ).toHaveCount(0);
     await height.fill("2900");
+    await page.getByRole("button", { name: "View CAD drawing" }).click();
+    await expect(
+      page.getByRole("button", { name: "Fit drawing" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Hide CAD drawing" }).click();
+    await expect(
+      page.locator('iframe[title="CAD drawing viewport"]'),
+    ).toHaveCount(0);
+    await expect(height).toHaveValue("2900");
     await expect(canvas).toBeVisible();
     const saved = await saveMutation(page, () =>
       page.getByRole("button", { name: "Save dimensions" }).click(),
@@ -782,6 +791,76 @@ test.describe("CAD V3 runtime", () => {
     await expect
       .poll(async () => (await project(page, path)).status)
       .toBe("ready_for_design");
+  });
+
+  test("@cad-v3 trace an unrecognised source and repair a bounded gap", async ({
+    page,
+  }) => {
+    const path = await createProject(page, "Manual CAD trace");
+    const contents = await readFile(
+      new URL("../../datasets/cad/" + files.rectangle[0], import.meta.url),
+      "utf8",
+    );
+    const unitless = contents.replace(
+      /(\$INSUNITS\r?\n\s*70\r?\n)4\b/u,
+      (_, key: string) => key + "0",
+    );
+    await uploadBytes(page, path, "trace.dxf", Buffer.from(unitless));
+    await page.getByText("Trace manually from the CAD drawing").click();
+    const { currentSourceId, currentJobId } = await project(page, path);
+    const tracePath = path + "/sources/" + currentSourceId + "/trace";
+    const start = (jobId: string, unit: string) =>
+      page.request.post(tracePath, { data: { jobId, unit } });
+    expect((await start(currentJobId!, "metres")).status()).toBe(400);
+    expect((await start("stale-job", "mm")).status()).toBe(409);
+    await page
+      .getByRole("combobox", { name: "Drawing unit" })
+      .selectOption("mm");
+    await page.getByRole("button", { name: "Start tracing" }).click();
+    const trace = page.getByRole("button", { name: "Trace over CAD" });
+    await trace.click();
+    expect((await start(currentJobId!, "mm")).status()).toBe(409);
+    const overlay = page.getByLabel("CAD repair overlay");
+    const size = await overlay.boundingBox();
+    const y = 180;
+    const click = (x: number) => overlay.click({ position: { x, y } });
+    await click(60);
+    await click(145);
+    await click(180);
+    await click(285);
+    await expect
+      .poll(
+        async () =>
+          (await floorplan(page, path)).document.levels[0]!.walls.length,
+      )
+      .toBe(2);
+    await page.getByRole("button", { name: "Repair area" }).click();
+    const bounds = await overlay.boundingBox();
+    expect(bounds!.width).toBe(size!.width);
+    await page.mouse.move(bounds!.x + 120, bounds!.y + 140);
+    await page.mouse.down();
+    await page.mouse.move(bounds!.x + 210, bounds!.y + 220);
+    await page.mouse.up();
+    await page.getByRole("button", { name: /Close gap 1/ }).click();
+    await expect
+      .poll(
+        async () =>
+          (await floorplan(page, path)).document.levels[0]!.walls.length,
+      )
+      .toBe(3);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (await floorplan(page, path)).document.levels[0]!.walls.length,
+      )
+      .toBe(2);
+    await page.reload();
+    await expect(trace).toBeVisible();
+    const version = await floorplan(page, path);
+    expect(
+      version.document.levels[0]!.walls.every((w) => w.source.kind === "trace"),
+    ).toBe(true);
   });
 
   test("@cad-v3 unknown scale prompts once and explicit V2 fallback reports its origin", async ({

@@ -4,7 +4,6 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import isfinite
 from time import perf_counter
-import re
 
 from shapely import Point, Polygon, box
 
@@ -22,6 +21,7 @@ from .recognition import Recognizer
 from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
 from .tagged_plan import tagged_graph
+from .sized_rooms import dimensions, matches, room_graph, score, size_labels, retain_openings
 from .topology_v3 import Host, materialize_hosts
 from .vision import Hints, VisionHint
 from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence, support_for
@@ -168,6 +168,60 @@ def qualify_drawing(
     """
     if budget is None:
         budget = Budget()
+    run = _select_rooms(drawing, request, budget, hints)
+    if not run.document or not run.evidence.region.bounds_wcs:
+        return run
+    transform, bounds = run.evidence.transform, run.evidence.region.bounds_wcs
+    rooms = run.document["levels"][0]["rooms"]
+    shapes = [Polygon([(p["x"], p["y"]) for p in room["polygon"]],
+                      [[(p["x"], p["y"]) for p in ring] for ring in room.get("holes", [])]) for room in rooms]
+    unresolved = {issue.point_mm for issue in run.issues if issue.code in ("REVIEW_ROOM_LABEL", "REVIEW_ROOM_SIZE")}
+    missing = []
+    for row in run.evidence.records:
+        if budget.remaining < len(shapes) + 1:
+            break
+        budget.spend()
+        if (not row.anchor_mm or row.anchor_mm in unresolved or row.source["kind"] != "text"
+                or not _model_annotation(row) or not semantic_label(row.source["text"])):
+            continue
+        wcs = transform.to_wcs(row.anchor_mm)
+        if not all(bounds["min"][d] <= wcs[d] <= bounds["max"][d] for d in ("x", "y")):
+            continue
+        budget.spend(len(shapes))
+        anchor = Point(*(wcs[d]*transform.mm_per_drawing_unit for d in ("x", "y")))
+        if not any(shape.distance(anchor) <= 75 for shape in shapes):
+            missing.append(GeometryIssue("unresolved", "REVIEW_ROOM_LABEL", support_for(row), point_mm=row.anchor_mm))
+    return replace(run, issues=(*missing, *run.issues))
+
+
+def _select_rooms(drawing, request, budget, hints):
+    run = _recognize(drawing, request, budget, hints)
+    choices = request.get("overrides", {})
+    if run.review and run.review != ("INCOMPLETE_TOPOLOGY",):
+        return run
+    if len(run.evidence.records) > 12000 or not run.evidence.transform:
+        return run
+    labels = size_labels(run.evidence)
+    if not labels or len(labels) > 128:
+        return run
+    missing = []
+    try:
+        best, missing = score(run, labels, budget)
+        if (missing and not hints and not set(choices) - {"regionWcs", "unit"}
+                and run.evidence.region.status == "selected"):
+            candidate = _tagged_qualification(run, request, budget, labels)
+            if candidate:
+                count, gaps = score(candidate, labels, budget)
+                if count > best:
+                    run, missing = candidate, gaps
+        return replace(run, issues=(*missing, *run.issues))
+    except EngineError as error:
+        if error.code != "LIMIT_EXCEEDED":
+            raise
+        return replace(run, issues=(*missing, *run.issues)) if missing else run
+
+
+def _recognize(drawing, request, budget, hints):
     baseline = _qualify(drawing, request, budget, hints=hints)
     choices = request.get("overrides", {})
     transform = baseline.evidence.transform
@@ -361,24 +415,15 @@ def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
 
 
 def _matches_room_dimensions(shape: Polygon, text: str) -> bool:
-    """Resolve a label sitting between rooms only with explicit clear dimensions."""
-    length = r"""(\d{1,2})'\s*-?\s*(\d{1,2})(?:"|'')"""
-    match = re.search(r"(?<!\d)" + length + r"\s*[Xx×]\s*" + length, text)
-    if not match:
-        return False
-    feet, inches, other_feet, other_inches = map(int, match.groups())
-    if max(inches, other_inches) >= 12:
-        return False
-    expected = sorted(((feet*12 + inches)*25.4, (other_feet*12 + other_inches)*25.4))
-    x, y, u, v = shape.bounds
-    return (shape.area >= 0.95 * (u-x) * (v-y)
-            and all(abs(a-b) <= 75 for a, b in zip(expected, sorted((u-x, v-y)))))
+    return matches(shape, dimensions(text))
 
 
-def _tagged_qualification(baseline: Qualification, request: Request, budget: Budget) -> Qualification | None:
+def _tagged_qualification(baseline: Qualification, request: Request, budget: Budget,
+                          sizes=None) -> Qualification | None:
     evidence = baseline.evidence
     started, before = perf_counter(), budget.remaining
-    graph = tagged_graph(evidence, budget)
+    unmatched = []
+    graph = room_graph(evidence, sizes, budget) if sizes else tagged_graph(evidence, budget, unmatched)
     if not graph:
         return None
     hosts, attachments = graph
@@ -390,7 +435,13 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
     transform = evidence.transform
     bounds = {"min": transform.to_wcs((min(x)-600, min(y)-600)),
               "max": transform.to_wcs((max(x)+600, max(y)+600))}
-    evidence = _scope(evidence, bounds, budget)
+    if sizes:
+        bounds = evidence.region.bounds_wcs
+        if not retain_openings(hosts, baseline.hosts, budget):
+            return None
+        attachments = (*attachments, *baseline.associations.attachments)
+    else:
+        evidence = _scope(evidence, bounds, budget)
     diagnostics = Diagnostics(baseline.diagnostics)
     stages = {k: v for k, v in baseline.stages.items()
               if k in ("unit_inference", "normalization", "classification", "structure_detection")}
@@ -404,7 +455,7 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
     started = perf_counter()
     document, complete = _project(request, evidence, hosts, budget, diagnostics, polygonize=True)
     rooms = document["levels"][0]["rooms"]
-    if not rooms or not any(room["type"] for room in rooms):
+    if not rooms or (not sizes and not any(room["type"] for room in rooms)):
         return None
     # Independent clusters of enclosed rooms can indicate multiple plans.
     connected = {hosts[0].axis.a}
@@ -419,11 +470,17 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
                 connected.update((host.axis.a, host.axis.b))
         if len(connected) == prior:
             break
-    if any(h.axis.a not in connected and (h.openings or h.axis.b in {
+    if not sizes and any(h.axis.a not in connected and (h.openings or h.axis.b in {
         p for other in hosts if other is not h for p in (other.axis.a, other.axis.b)
     }) for h in hosts):
         return None
-    issues = []
+    issues = [] if sizes else [
+        GeometryIssue("unresolved", "REVIEW_OPENING_TAG", support_for(row), point_mm=row.anchor_mm)
+        for row in unmatched
+    ]
+    if sizes:
+        issues.append(GeometryIssue("unresolved", "REVIEW_PARTIAL_PLAN", hosts[0].support,
+                                    point_mm=hosts[0].axis.a))
     for host in hosts:
         inferred = tuple(key for key, basis in host.thickness_sources if basis == "nominal")
         if inferred:
@@ -437,6 +494,9 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
     for row in evidence.records:
         if row.source["kind"] != "text" or not _model_annotation(row) or row.anchor_mm is None:
             continue
+        wcs = transform.to_wcs(row.anchor_mm)
+        if not all(bounds["min"][d] <= wcs[d] <= bounds["max"][d] for d in ("x", "y")):
+            continue
         value = semantic_label(row.source["text"])
         if not value:
             continue
@@ -447,8 +507,10 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
             near = [i for i in near if _matches_room_dimensions(shapes[i], row.source["text"])]
         if len(near) == 1 and not rooms[near[0]]["type"]:
             labels[near[0]].append(value)
-        if not any(shape.contains(anchor) for shape in shapes):
+        if len(near) > 1:
             issues.append(GeometryIssue("warning", "REVIEW_ROOM_LABEL", support_for(row), point_mm=row.anchor_mm))
+    if sizes:
+        issues.extend(baseline.issues)
     for i, matches in labels.items():
         if len(matches) == 1:
             rooms[i]["label"], rooms[i]["type"] = matches[0]

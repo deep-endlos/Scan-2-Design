@@ -16,6 +16,7 @@ import {
   projectEventSchema,
 } from "./projects.js";
 import {
+  dxfUnitsSchema,
   layerPreviewSchema,
   normalizeSourceRequestSchema,
   pdfPageSchema,
@@ -173,6 +174,12 @@ export const apiRoutes = {
       rejectVersionId: idSchema.optional(),
     }),
     responses: { 202: jobAcceptedResponseSchema },
+  },
+  startCadTrace: {
+    method: "POST",
+    path: "/projects/:id/sources/:sourceId/trace",
+    body: z.strictObject({ unit: dxfUnitsSchema, jobId: idSchema }),
+    responses: { 201: floorplanVersionSchema },
   },
   calibrateSource: {
     method: "POST",

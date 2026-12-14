@@ -80,7 +80,7 @@ export function createCadArtifactSource(
       const download = () =>
         fetch(current.download.url, {
           signal,
-          credentials: "omit",
+          credentials: "same-origin",
           redirect: "error",
           cache: "no-store",
           referrerPolicy: "no-referrer",

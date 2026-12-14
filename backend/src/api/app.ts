@@ -4,6 +4,7 @@ import type { Request, Response, ErrorRequestHandler } from "express";
 import { z } from "zod";
 import {
   API_BASE_PATH,
+  CAD_MM_PER_UNIT,
   apiRoutes,
   idSchema,
   inferSourceKind,
@@ -488,6 +489,21 @@ export function createApp(deps: ApiDependencies) {
       }),
     ),
   );
+  register("startCadTrace", async (req, res) => {
+    const { scope } = await getSource(req);
+    const { unit, jobId } = parse(apiRoutes.startCadTrace.body, req.body);
+    const result = await repository.startCadTrace(scope, jobId, {
+      unit,
+      mmPerDrawingUnit: CAD_MM_PER_UNIT[unit],
+    });
+    if (result.outcome === "stale")
+      throw new ApiError(
+        409,
+        "SOURCE_NOT_READY",
+        "Reload the current drawing before tracing.",
+      );
+    return res.status(201).json(result.value);
+  });
   register("calibrateSource", async (req, res) => {
     const { scope, source } = await getSource(req);
     const { pointA, pointB, realDistanceMm } = parse(

@@ -22,6 +22,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from cad_engine.contracts.wire import MM_PER_UNIT
 from cad_engine.ingest import read_dxf
 from cad_engine.publication_v3 import extract_publication
 from cad_engine.vision import detect_hints, parse_hints
@@ -42,7 +43,40 @@ def counts(publication: dict) -> dict:
     return {key: len(level.get(key) or []) for key in KEYS}
 
 
-def measure(path: Path, model: Path, threads: int) -> dict:
+def symbol_points(plain, drawing=None):
+    """Restrict offline trials to unresolved apertures, in absolute WCS mm."""
+    trace = plain.get("trace") or plain.get("reviewEvidence") or {}
+    factor = MM_PER_UNIT.get(trace.get("selected", {}).get("unit"))
+    if not factor:
+        return None, []
+    points = [i["pointMm"] for i in trace.get("unresolved", []) if i.get("pointMm") and
+              i["code"] in {"REVIEW_OPENING_TAG", "UNRESOLVED_WINDOW_SPAN", "UNEXPLAINED_GAP",
+                            "MISSING_SWING_CORROBORATION", "UNEXPLAINED_WALL_GAP", "NO_ELIGIBLE_HOST"}]
+    # Some swing findings carry only a source reference. Resolve its actual
+    # hinge from this drawing, including the block insertion path.
+    if drawing:
+        keys = {json.dumps(ref, sort_keys=True) for item in trace.get("unresolved", [])
+                if item["code"] == "MISSING_SWING_CORROBORATION" and not item.get("pointMm")
+                for ref in item["sourceRefs"]}
+        for row in drawing["records"]["entities"]:
+            center = row.get("arcCenterWcs")
+            if center and json.dumps(row["ref"], sort_keys=True) in keys:
+                points.append({axis: center[axis]*factor for axis in ("x", "y")})
+    return factor, points
+
+
+def unresolved_symbols(plain, hints, drawing=None):
+    factor, points = symbol_points(plain, drawing)
+    if not points:
+        return ()
+
+    def overlaps(bounds):
+        x0, y0, x1, y1 = (v * factor for v in bounds)
+        return any(x0-60 <= p["x"] <= x1+60 and y0-60 <= p["y"] <= y1+60 for p in points)
+    return tuple(h for h in hints if h.kind in ("window", "door") and overlaps(h.bounds_wcs))
+
+
+def measure(path: Path, model: Path, threads: int, symbols_only: bool = False) -> dict:
     data = path.read_bytes()
     request = request_for(data)
     with tempfile.TemporaryDirectory() as folder:
@@ -54,9 +88,14 @@ def measure(path: Path, model: Path, threads: int) -> dict:
         or (first.get("inspection") or {}).get("suggestedRegionWcs")
     if region:
         request = {**request, "overrides": {"regionWcs": region}}
-    found = detect_hints(drawing, request, model, threads=threads)
-    hints = parse_hints(found)
     plain = extract_publication(drawing, request, 0)
+    if symbols_only and not symbol_points(plain, drawing)[1]:
+        found, hints = {"status": "skipped", "reason": "no_unresolved_symbols"}, ()
+    else:
+        found = detect_hints(drawing, request, model, threads=threads)
+        hints = parse_hints(found)
+        if symbols_only:
+            hints = unresolved_symbols(plain, hints, drawing)
     hinted = extract_publication(drawing, request, 0, hints=hints, vision={
         "modelSha256": found.get("modelSha256", "0" * 64), "hintCount": len(hints)} if hints else None)
     return {
@@ -78,6 +117,7 @@ def main() -> None:
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--truth", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--unresolved-symbols", action="store_true", help="Only evaluate doors and windows near unresolved CAD evidence")
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -86,7 +126,7 @@ def main() -> None:
     print(f"{'drawing':32} {'hints':>5}  {'without (walls/open/rooms)':28} {'with':28} {'miss w/o':>8} {'miss with':>9}")
     for path in args.inputs:
         try:
-            result = results[path.name] = measure(path, args.model, args.threads)
+            result = results[path.name] = measure(path, args.model, args.threads, args.unresolved_symbols)
         except Exception as exc:  # noqa: BLE001 - one bad drawing must not stop the batch
             results[path.name] = {"error": f"{type(exc).__name__}: {getattr(exc, 'code', exc)}"}
             print(f"{path.name[:32]:32} {results[path.name]['error']}")

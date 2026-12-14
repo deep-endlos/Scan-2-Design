@@ -1,8 +1,8 @@
 """Conservative reconstruction of single orthogonal plans with D/W/V opening tags.
 
 Work in the normalized metric frame. A tag can resolve a drawn gap, never
-supply a wall by itself. Reject ambiguous plans as a unit so the ordinary
-recognizer and assisted review remain available.
+supply a wall by itself. The strict mode rejects any ambiguity. Assisted mode
+keeps independent matches and reports the rest at their original anchors.
 """
 from dataclasses import dataclass, field
 from itertools import combinations, pairwise
@@ -385,7 +385,7 @@ def _graph(strips):
     return hosts, tuple(attachments)
 
 
-def tagged_graph(evidence, budget):
+def tagged_graph(evidence, budget, unmatched=None):
     if len(evidence.records) > 5000:
         return None
     strokes, tags = _lines(evidence.records)
@@ -396,20 +396,35 @@ def tagged_graph(evidence, budget):
     if cost > budget.remaining // 2:
         return None
     budget.spend(cost)
-    windows, glazing = _windows(rails, tags)
-    if not windows:
-        return None
+    windows, glazing = [], set()
+    for kind, tag in tags:
+        if kind != "window":
+            continue
+        result, bars = _windows(rails, [(kind, tag)])
+        if not result:
+            if unmatched is None:
+                return None
+            unmatched.append(tag)
+            continue
+        windows.extend(result)
+        glazing.update(bars)
     strips = _strips(rails, glazing)
     if len(strips) > 60 or len(strips)**2 * len(tags) > budget.remaining // 2:
         return None
     budget.spend(len(strips)**2 * len(tags))
-    if not _doors(strips, rails, tags):
-        return None
+    for kind, tag in tags:
+        if kind == "door" and not _doors(strips, rails, [(kind, tag)]):
+            if unmatched is None:
+                return None
+            unmatched.append(tag)
     for tag, a, b, bars in windows:
         hosts = [s for s in strips if s.dim != a.dim and s.spans(a.pos, b.pos)
                  and abs(s.pos - (a.lo + a.hi)/2) <= TOL and abs(s.width - (a.hi - a.lo)) <= TOL]
-        if len(hosts) != 1:
-            return None
+        if len(hosts) != 1 or any(lo < b.pos and hi > a.pos for lo, hi, *_ in hosts[0].cuts):
+            if unmatched is None:
+                return None
+            unmatched.append(tag)
+            continue
         hosts[0].cuts.append((a.pos, b.pos, "window",
                               [tag, *a.rows, *b.rows, *(r for bar in bars for r in bar.rows)]))
     model = [r for r in evidence.records if r.source["space"]["kind"] == "model"
@@ -423,6 +438,7 @@ def tagged_graph(evidence, budget):
     edges = _perimeter(strips, rails)
     gate = len(gates) == 1 and _gate(edges, strips, rails, gates[0])
     graph = _graph(strips)
-    if graph and len(graph[1]) == len(tags) + int(gate):
+    matched = len(tags) - len(unmatched or ())
+    if graph and matched and len(graph[1]) == matched + int(gate):
         return graph
     return None

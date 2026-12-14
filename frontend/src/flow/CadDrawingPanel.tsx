@@ -24,6 +24,8 @@ export function CadDrawingPanel({
   projectId,
   sourceId,
   onReady,
+  onDrawingLayer,
+  onTrace,
   review,
   reviewId,
   onExtract,
@@ -32,6 +34,9 @@ export function CadDrawingPanel({
 }: {
   projectId: string;
   sourceId: string;
+  onDrawingLayer: (el: HTMLElement | null) => void;
+  onTrace:
+    ((unit: ApiRequestBody<"startCadTrace">["unit"]) => void) | undefined;
   onReady: (
     drawing: { view: CadSourceView; access: CadArtifactAccess } | null,
   ) => void;
@@ -48,6 +53,17 @@ export function CadDrawingPanel({
   const [retry, setRetry] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const [traceUnit, setTraceUnit] =
+    useState<ApiRequestBody<"startCadTrace">["unit"]>();
+  useEffect(() => {
+    onDrawingLayer(
+      view
+        ? (viewport?.querySelector<HTMLElement>(".cad-source__drawing") ?? null)
+        : null,
+    );
+    return () => onDrawingLayer(null);
+  }, [onDrawingLayer, view, viewport]);
+
   const selected = access?.sourceId === sourceId ? access : undefined;
   const source = useMemo(
     () =>
@@ -115,6 +131,40 @@ export function CadDrawingPanel({
       >
         {source && <CadSourceViewer source={source} onViewChange={setView} />}
       </div>
+      {onTrace && view && (
+        <details>
+          <summary>Trace manually from the CAD drawing</summary>
+          <p>
+            Start an empty layout with the original drawing underneath. Confirm
+            the drawing unit first.
+          </p>
+          <label>
+            Drawing unit
+            <select
+              value={traceUnit ?? ""}
+              onChange={(event) =>
+                setTraceUnit(
+                  (event.target.value || undefined) as typeof traceUnit,
+                )
+              }
+            >
+              <option value="">Choose a unit</option>
+              <option value="mm">Millimetres</option>
+              <option value="cm">Centimetres</option>
+              <option value="m">Metres</option>
+              <option value="in">Inches</option>
+              <option value="ft">Feet</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={!traceUnit || busy}
+            onClick={() => traceUnit && onTrace(traceUnit)}
+          >
+            Start tracing
+          </button>
+        </details>
+      )}
       {review?.v3 && (
         <CadV3Review
           key={reviewId}

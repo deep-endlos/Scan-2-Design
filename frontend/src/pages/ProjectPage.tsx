@@ -176,6 +176,7 @@ function ProjectFlow({
     view: CadSourceView;
     access: CadArtifactAccess;
   } | null>(null);
+  const [drawingLayer, setDrawingLayer] = useState<HTMLElement | null>(null);
   const [cameraLink, setCameraLink] = useState(true);
   const [modelSpace, setModelSpace] = useState(false);
   const [cadCamera, setCadCamera] = useState<CadPlanCamera>();
@@ -258,9 +259,12 @@ function ProjectFlow({
       : view && save.base && (view === "layout" || hasModelStage || directCad)
         ? view
         : defaultStep;
+  const [drawingOpen, setDrawingOpen] = useState(false);
+  const canToggleDrawing = isCad && !!save.base && step === "model";
   const showCadSource =
     isCad &&
-    (status === "source_review" ||
+    ((canToggleDrawing && drawingOpen) ||
+      status === "source_review" ||
       (!!save.base && step === "layout") ||
       (!save.base && job?.status === "failed"));
   const busy = !!pending || isProcessing;
@@ -305,6 +309,7 @@ function ProjectFlow({
     setSelection(null);
     setIssuePoint(undefined);
     setView(undefined);
+    setDrawingOpen(false);
     setCameraLink(true);
   }, [sourceId]);
 
@@ -608,11 +613,20 @@ function ProjectFlow({
           Source <strong>{currentSource.originalName}</strong>
         </p>
       )}
+      {canToggleDrawing && (
+        <button
+          type="button"
+          aria-expanded={drawingOpen}
+          onClick={() => setDrawingOpen((open) => !open)}
+        >
+          {drawingOpen ? "Hide CAD drawing" : "View CAD drawing"}
+        </button>
+      )}
       <div className={isCad ? "cad-comparison" : undefined}>
         {showCadSource && sourceId && (
           <section
             className="panel cad-source-panel"
-            hidden={!!editorDocument && !editorVisible}
+            hidden={!!editorDocument && !editorVisible && !canToggleDrawing}
             aria-label="CAD source"
           >
             <CadDrawingPanel
@@ -620,6 +634,18 @@ function ProjectFlow({
               projectId={id}
               sourceId={sourceId}
               onReady={setDrawing}
+              onDrawingLayer={setDrawingLayer}
+              onTrace={
+                status === "source_review" && job && !save.base
+                  ? (unit) =>
+                      void act("Starting manual trace...", () =>
+                        request("startCadTrace", {
+                          params: { id, sourceId },
+                          body: { unit, jobId: job.id },
+                        }),
+                      )
+                  : undefined
+              }
               review={
                 cadResult?.status === "review_required" ? cadResult : undefined
               }
@@ -807,6 +833,11 @@ function ProjectFlow({
                       ? { acknowledgedDraft: save.acknowledgedDraft }
                       : {})}
                     geometry={isCad ? cadGeometry : geometry}
+                    drawingLayer={
+                      matchingDrawing && modelSpace && cameraLink
+                        ? drawingLayer
+                        : null
+                    }
                     cadDraft={cadDraft}
                     onCadChange={save.edit}
                     {...(cad ? { cadDimensions: true } : {})}
@@ -833,6 +864,13 @@ function ProjectFlow({
                     onLocate={(point) => {
                       select(null);
                       setIssuePoint(point);
+                      if (cadCamera)
+                        syncPlanCamera({
+                          ...cadCamera,
+                          centerMm: point,
+                          mmPerCssPixel: Math.min(15, cadCamera.mmPerCssPixel),
+                        });
+                      editorSection.current?.scrollIntoView({ block: "start" });
                     }}
                     onReject={
                       saved && !busy && status === "layout_review"

@@ -79,6 +79,14 @@ class TaggedDrawing(unittest.TestCase):
         self.assertFalse(_matches_room_dimensions(room, 'Room'))
         self.assertFalse(_matches_room_dimensions(box(0, 0, 3000, 4000), label))
 
+    def test_unmatched_tag_keeps_supported_room(self):
+        drawing, request = self.drawing(duplicate=True)
+        publication = extract_publication(drawing, request, 0)
+        self.assertEqual(publication["status"], "ok")
+        self.assertEqual(len(publication["draft"]["level"]["rooms"]), 1)
+        issues = publication["trace"]["unresolved"]
+        self.assertTrue(any(i["code"] == "REVIEW_OPENING_TAG" and "pointMm" in i for i in issues))
+
     def test_tags_alone_do_not_create_geometry(self):
         for options in ({"gap": False}, {"glass": False}, {"duplicate": True}):
             drawing, _ = self.drawing(**options)

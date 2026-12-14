@@ -28,21 +28,17 @@ const fields = [
 ] as const;
 
 function WallEvidence({
-  traceRef,
+  trace,
   walls,
   select,
   selection,
 }: {
-  traceRef: CadTraceRef;
+  trace: ReturnType<typeof useCadTrace>;
   walls: CadEditableDraft["level"]["walls"];
   select: (next: PlanSelection) => void;
   selection: PlanSelection | null;
 }) {
-  const { state, retry } = useCadTrace(
-    traceRef.projectId,
-    traceRef.sourceId,
-    traceRef.floorplanVersionId,
-  );
+  const { state, retry } = trace;
   if (!state) return null;
   if ("error" in state)
     return (
@@ -131,6 +127,25 @@ export function CadModelPreview({
         o.kind === kind &&
         (o.vertical.status === "unknown" || o.vertical.status === "assumed"),
     );
+  const trace = useCadTrace(
+    traceRef?.projectId ?? "",
+    traceRef?.sourceId ?? "",
+    traceRef?.floorplanVersionId ?? "",
+  );
+  const findings =
+    trace.state && "trace" in trace.state
+      ? trace.state.trace.trace.unresolved
+      : [];
+  const missing = findings.filter((f) => f.code === "REVIEW_ROOM_SIZE").length;
+  const partial =
+    missing > 0 ||
+    findings.some((f) =>
+      [
+        "REVIEW_PARTIAL_PLAN",
+        "REVIEW_ROOM_LABEL",
+        "REVIEW_OPENING_TAG",
+      ].includes(f.code),
+    );
   const dangling = result.ok
     ? result.issues.filter((i) => i.code === "DANGLING_WALL").length
     : 0;
@@ -142,7 +157,13 @@ export function CadModelPreview({
     <section className="cad-direct" aria-label="CAD model preview">
       <div>
         <div className="section-heading">
-          <h2>{result.ok ? "3D preview" : "Check your floor plan"}</h2>
+          <h2>
+            {!result.ok
+              ? "Check your floor plan"
+              : partial || dangling >= 5
+                ? "Partial model"
+                : "3D preview"}
+          </h2>
           <button type="button" onClick={edit}>
             Edit in 2D
           </button>
@@ -195,11 +216,20 @@ export function CadModelPreview({
         )}
         {result.ok && traceRef && (
           <WallEvidence
-            traceRef={traceRef}
+            trace={trace}
             walls={level.walls}
             selection={selection}
             select={select}
           />
+        )}
+        {partial && (
+          <p className="notice" role="status">
+            {missing > 0
+              ? "Unmatched room sizes at import: " + missing + ". "
+              : ""}
+            Check the partial extraction against the drawing. Locate unresolved
+            areas in the 2D extraction history.
+          </p>
         )}
         {dangling > 0 && (
           <p className="notice" role="status">

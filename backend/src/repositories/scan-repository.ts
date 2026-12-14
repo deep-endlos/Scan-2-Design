@@ -659,6 +659,75 @@ export class ScanRepository
     });
   }
 
+  startCadTrace(
+    { projectId, sourceId }: SourceScope,
+    jobId: string,
+    measurement: NonNullable<
+      FloorplanVersion["cad"]
+    >["registration"]["measurement"],
+  ): Promise<Publication<FloorplanVersion>> {
+    return this.change<Publication<FloorplanVersion>>(
+      projectId,
+      async (db, record) => {
+        const { project } = record;
+        const source = await db.get("sources", { _id: sourceId, projectId });
+        const artifact = source?.verified?.cadArtifact;
+        if (
+          !artifact ||
+          project.status !== "source_review" ||
+          project.currentSourceId !== sourceId ||
+          project.currentJobId !== jobId ||
+          project.currentFloorplanVersionId
+        )
+          return { project, value: stale };
+        // A user trace is a new manual version. Never manufacture an engine trace.
+        const value = await insertVersion(
+          db,
+          record,
+          sourceId,
+          {
+            createdBy: "user",
+            changeNote: "Started manual CAD trace",
+            document: {
+              schemaVersion: 1,
+              units: "mm",
+              levels: [
+                {
+                  id: "level_" + randomUUID(),
+                  name: "Ground Floor",
+                  index: 0,
+                  elevationMm: 0,
+                  ceilingHeightMm: null,
+                  nodes: [],
+                  walls: [],
+                  rooms: [],
+                  structural: [],
+                  openings: [],
+                },
+              ],
+            },
+          },
+          null,
+          {
+            registration: {
+              sourceId,
+              dxfSha256: artifact.sha256,
+              space: "model",
+              measurement,
+            },
+            dimensionsConfirmed: true,
+          },
+        );
+        const updated = { ...project, currentFloorplanVersionId: value.id };
+        delete updated.currentJobId;
+        updated.status = requireTransition(
+          canTransition(updated, value, null, { event: "initial_floorplan" }),
+        );
+        return { project: updated, value: { outcome: "published", value } };
+      },
+    );
+  }
+
   calibrateFloorplan(
     input: CalibrateFloorplanInput,
   ): Promise<Publication<FloorplanVersion>> {

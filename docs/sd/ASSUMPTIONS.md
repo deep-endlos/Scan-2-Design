@@ -52,3 +52,11 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 
 - Where a measured wall continues along one face, the continuation uses the existing wall thickness. A supported exterior rectangle or two aligned return walls are required. Nominal widths remain visible in the trace and direct preview.
 - A labelled gate with an inset line between jambs becomes a plain opening. The preview flags rooms without a detected access opening. No stair flight, door or window is inferred from room use alone.
+
+### CAD V3.8 local room recovery
+
+- Five or more loose wall ends trigger the partial-model heading. This provisional display threshold does not change server validation. A partial result also includes unresolved room labels, size conflicts, skipped tags or sized-room recovery.
+- The measured-room candidate uses paired straight LINE entities and clear interior dimensions within 75 mm. It accepts at most 1350 mm of continuous missing face coverage and requires at least 40% coverage on each side. Estimates require review. The comparison is limited to one selected region.
+- A user may start a manual, empty layout after source review by explicitly selecting the verified CAD drawing's unit. This uses the registered floorplan version path. Automatic extraction history remains immutable.
+- Box repair presents up to three local gap closures for user approval. It is limited to 64 loose ends per box and opposing walls within 10 mm of alignment. New walls use the normal editor thickness until changed.
+- The optional detector remains offline for evaluation pending a training-data licence decision.

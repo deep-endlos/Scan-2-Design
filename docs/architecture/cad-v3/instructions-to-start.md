@@ -2,9 +2,9 @@
 
 Copy-paste commands for Windows PowerShell, run from the repo root (`scan-to-design`). Nothing here needs Python on the host; everything runs in Docker. Private drawings stay on your disk, and every container runs with `--network none` unless a step says it needs the internet.
 
-Background and design: [CAD_VISION_HINTS.md](CAD_VISION_HINTS.md). Status: experimental, off by default, and the AI-Hub licence gate in that file is still open, so use it for local evaluation only.
+Background and design: [CAD_VISION_HINTS.md](CAD_VISION_HINTS.md). Status: experimental, disconnected from the app, and the AI-Hub licence gate in that file is still open, so use it for local evaluation only.
 
-Steps 0, 2, 3 and 5 were run end to end on this machine, and the pre-labelling command in step 4 and the export in step 7 were run on the released model. Not run: step 1 (rebuilding the live stack, which is left to you), the CVAT labelling in step 4, and real training in step 6. For step 6 the config loaded, the data pipeline produced samples and training started, then the container was killed for lack of memory on CPU, which is expected at 1920 px. Those parts are marked.
+Steps 0, 2, 3 and 5 were run end to end on this machine, and the pre-labelling command in step 4 and the export in step 7 were run on the released model. Not run: the CVAT labelling in step 4, and real training in step 6. For step 6 the config loaded, the data pipeline produced samples and training started, then the container was killed for lack of memory on CPU, which is expected at 1920 px. Those parts are marked.
 
 ## 0. One-time setup
 
@@ -39,14 +39,9 @@ function Run-Vision($script, [string[]]$more) {
 }
 ```
 
-## 1. Turn it on in the app
+## 1. The app no longer uses the detector
 
-```powershell
-$env:CAD_VISION_MODEL_DIR = "$W\models"
-docker compose -f compose.yaml -f compose.vision.yaml up -d --build
-```
-
-This rebuilds the worker with the model runtime and restarts it. Upload a DXF as usual. Jobs that used the model record `vision: {modelSha256, hintCount}` in their trace. To turn it off, run `docker compose up -d --build` without the second file.
+Since V3.6 the worker ignores the detector, so `compose.vision.yaml` and `CAD_VISION_MODEL` have no effect on uploads. Everything below is offline evaluation.
 
 ## 2. Does the model change anything on a drawing? (no labelling needed)
 
@@ -55,6 +50,8 @@ Run-Vision /repo/cad-engine/tools/vision/compare.py @(
   "--model","/models/floorplan-dfine-str.onnx","--out","/out/results.json",
   "/data/plan1.dxf","/data/plan2.dxf")
 ```
+
+For a targeted offline trial, add `"--unresolved-symbols"` to the argument list. This skips inference if the drawing has no located unresolved opening evidence. Only door and window hints covering a reported point within a 60 mm margin reach the comparison. This option has no effect on uploads.
 
 Prints one row per drawing: detections found, then status and walls/openings/rooms without and with the model. Full detail is in `$W\out\results.json`. Run on the repo samples it gave `sample_house_mm.dxf  34  ok 15/12/5  ok 15/12/5`. The model changes nothing on drawings that draw doors as plain gaps.
 
@@ -155,13 +152,13 @@ docker run --rm --network none -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 `
 
 The export checks the ONNX scores against PyTorch and prints the file's SHA-256. The same command on the released weights reproduces the current model's fingerprint exactly, so the export route is trustworthy. The conversion line in this step has not been run on a trained checkpoint.
 
-## 8. Compare old and new models, then switch
+## 8. Compare old and new models
 
 ```powershell
 Run-Vision /repo/cad-engine/tools/vision/compare.py @("--model","/models/my-model.onnx","--truth","/data/truth.json","/data/plan1.dxf")
 ```
 
-Repeat step 3 with the new model and compare the `miss with` column to the old model's. If it is better, replace the file in `$W\models` with the same name `floorplan-dfine-str.onnx` and run `docker compose -f compose.yaml -f compose.vision.yaml up -d` to restart the worker (no rebuild needed).
+Repeat step 3 with the new model and compare the `miss with` column to the old model's. Keep the better file for offline work. Using it in the app would need the worker to be reconnected to the detector first, after the licence review.
 
 ## Before shipping
 

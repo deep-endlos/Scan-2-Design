@@ -222,3 +222,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.cad-repair-actions {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  background: #162637;
+  color: white;
+  padding: 0.5rem;
+}

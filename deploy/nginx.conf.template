@@ -46,6 +46,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $http_host;
+        # RustFS authenticates signed URLs independently of the tunnel.
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
         proxy_request_buffering off;
         proxy_pass $objects$request_uri;
     }
@@ -58,6 +61,11 @@ server {
     location = /src/cad-source/frame.html {
         try_files $uri =404;
         add_header Cache-Control "no-cache";
+    }
+
+    # The document manager appends fonts/ to the configured font directory.
+    location = /cad-fonts/fonts/fonts.json {
+        try_files /cad-fonts/fonts.json =404;
     }
 
     location /cad-fonts/ {

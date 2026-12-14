@@ -1,5 +1,9 @@
 # Documentation guide
 
+## For customers and drafters
+
+- [Preparing a CAD floor plan for upload](CAD_UPLOAD_GUIDE.md)
+
 ## Architecture
 
 - [Phase 3A processing and compatibility path](architecture/CAD_PROCESSING.md)

@@ -12,6 +12,7 @@ export function useCadTrace(
     { trace: CadStoredEvidence } | { error: string }
   >();
   useEffect(() => {
+    if (!originVersionId) return;
     const abort = new AbortController();
     request("getCadExtractionTrace", {
       params: { id: projectId, sourceId, floorplanVersionId: originVersionId },

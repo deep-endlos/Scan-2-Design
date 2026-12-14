@@ -125,26 +125,33 @@ export function UploadStep({
         <summary>How to prepare a DXF for 3D</summary>
         <ol>
           <li>
-            Export one plan in model space. Set the drawing units and keep the
-            original scale.
+            Keep one floor plan in model space, drawn at real size with the
+            units set. Save it as an ASCII DXF.
           </li>
           <li>
-            Draw both faces of walls, ideally 75–400 mm apart. Join corners and
-            close room boundaries.
+            Put walls on a layer called <strong>WALLS</strong> and windows on a
+            layer called <strong>WINDOWS</strong>.
           </li>
           <li>
-            Keep door swings or mark threshold gaps with D, D1 or D2. Keep
-            window jambs and glazing lines with W or V labels. Place room names
-            inside each room.
+            Draw each wall as a closed outline, 75–400 mm thick, with no gaps at
+            the corners.
           </li>
           <li>
-            Hide furniture, fixtures, hatch patterns unrelated to walls, site
-            outlines and other floors in an export copy.
+            Draw a swing arc on every door. Fill each window gap with two to
+            four parallel lines.
+          </li>
+          <li>
+            Write a name inside every room. Put the room size on a separate
+            line.
+          </li>
+          <li>
+            Delete furniture, fittings, plot lines, title blocks and other
+            floors from your copy.
           </li>
         </ol>
         <p>
-          If scale, walls or openings are unclear, we will ask for a correction.
-          Check the preview against the drawing before using it for design.
+          Sliding doors and open archways need to be added in 2D after import.
+          Check the model against your drawing before designing with it.
         </p>
       </details>
       <div

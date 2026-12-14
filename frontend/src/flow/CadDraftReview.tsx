@@ -107,6 +107,16 @@ export function CadDraftReview({
     },
   ] as const;
   const trace = state && "trace" in state ? state.trace.trace : undefined;
+  const unresolvedAreas =
+    trace?.unresolved.filter(
+      (f) =>
+        f.pointMm &&
+        [
+          "REVIEW_OPENING_TAG",
+          "REVIEW_ROOM_LABEL",
+          "REVIEW_ROOM_SIZE",
+        ].includes(f.code),
+    ) ?? [];
   const evidence = useMemo(
     () => trace && indexEvidence(trace, draft.level),
     [trace, draft.level],
@@ -143,6 +153,30 @@ export function CadDraftReview({
             )}
           </div>
         )}
+      {unresolvedAreas.length > 0 && (
+        <details className="notice" open>
+          <summary>
+            Check these areas from the import ({unresolvedAreas.length})
+          </summary>
+          <div className="actions">
+            {unresolvedAreas.map((f, i) => (
+              <button
+                type="button"
+                key={i}
+                onClick={() => onLocate(f.pointMm!)}
+              >
+                Locate{" "}
+                {f.code === "REVIEW_OPENING_TAG"
+                  ? "opening"
+                  : f.code === "REVIEW_ROOM_SIZE"
+                    ? "room size"
+                    : "room label"}{" "}
+                {i + 1}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {approximate && (
         <p className="notice" role="note">
           This drawing has no entity handles, so links to the source drawing are
@@ -195,12 +229,18 @@ export function CadDraftReview({
                 uniqueMatch(evidence.bySource, refs);
               return (
                 <li key={`${finding.code}:${index}`}>
-                  {finding.code === "UNRESOLVED_WINDOW_SPAN"
-                    ? "Unresolved window span"
-                    : finding.code === "REVIEW_NON_BUILDING_GEOMETRY" ||
-                        finding.code === "REVIEW_CASEWORK_OR_FURNITURE"
-                      ? "Optional review of excluded geometry"
-                      : finding.code.toLowerCase().replaceAll("_", " ")}
+                  {finding.code === "REVIEW_ROOM_SIZE"
+                    ? "Room size does not match a recovered room"
+                    : finding.code === "REVIEW_OPENING_TAG"
+                      ? "Opening tag needs review"
+                      : finding.code === "REVIEW_PARTIAL_PLAN"
+                        ? "Partial plan from measured wall pairs"
+                        : finding.code === "UNRESOLVED_WINDOW_SPAN"
+                          ? "Unresolved window span"
+                          : finding.code === "REVIEW_NON_BUILDING_GEOMETRY" ||
+                              finding.code === "REVIEW_CASEWORK_OR_FURNITURE"
+                            ? "Optional review of excluded geometry"
+                            : finding.code.toLowerCase().replaceAll("_", " ")}
                   {refs.size > 0 && (
                     <> · DXF {Array.from(refs).slice(0, 4).join(", ")}</>
                   )}
