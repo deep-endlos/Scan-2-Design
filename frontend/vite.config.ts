@@ -8,9 +8,17 @@ const proxy = {
   },
 };
 
+// Opt-in only: comma-separated hostnames (e.g. ".ngrok.app") for temporary tunnels.
+// Unset keeps Vite's default host check.
+const tunnelHosts = (process.env.SD_ALLOWED_HOSTS ?? "")
+  .split(",")
+  .map((host) => host.trim())
+  .filter(Boolean);
+const hostCheck = tunnelHosts.length > 0 ? { allowedHosts: tunnelHosts } : {};
+
 export default defineConfig({
-  server: { host: "127.0.0.1", strictPort: true, proxy },
-  preview: { host: "127.0.0.1", strictPort: true, proxy },
+  server: { host: "127.0.0.1", strictPort: true, proxy, ...hostCheck },
+  preview: { host: "127.0.0.1", strictPort: true, proxy, ...hostCheck },
   build: {
     rollupOptions: {
       input: {

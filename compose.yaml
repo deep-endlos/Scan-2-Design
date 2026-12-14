@@ -13,7 +13,7 @@ x-backend: &backend
     REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
     REDIS_QUEUE_PREFIX: ${REDIS_QUEUE_PREFIX:-sd}
     S3_ENDPOINT: http://rustfs:9000
-    S3_BROWSER_ENDPOINT: http://127.0.0.1:${WEB_PORT:-8080}
+    S3_BROWSER_ENDPOINT: ${SD_PUBLIC_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080}}
     S3_REGION: us-east-1
     S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
     S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
@@ -43,8 +43,9 @@ services:
       args:
         MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
     environment:
-      NGINX_ENVSUBST_FILTER: ^S3_BUCKET$
+      NGINX_ENVSUBST_FILTER: ^(S3_BUCKET|SD_EXTRA_SERVER_NAMES)$
       S3_BUCKET: ${S3_BUCKET:-scan-design-local}
+      SD_EXTRA_SERVER_NAMES: ${SD_EXTRA_SERVER_NAMES:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     networks: [edge, sd]

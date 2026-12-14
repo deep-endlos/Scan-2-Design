@@ -51,3 +51,7 @@
 *.stl
 !shared/fixtures/dxf/simple-centerline.dxf
 !frontend/src/viewer3d/test/viewer.spec.ts-snapshots/*.png
+
+# local ngrok config (may hold an authtoken)
+ngrok.yml
+ngrok-policy.yml

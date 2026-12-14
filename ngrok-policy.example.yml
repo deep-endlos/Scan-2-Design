@@ -1,0 +1,17 @@
+# Temporary demo sharing of the Compose stack through ONE ngrok tunnel (the nginx gateway serves
+# the app, API, SSE and presigned object URLs on a single origin). The prototype has no login,
+# so always keep this basic-auth policy on. Copy to ngrok-policy.yml (gitignored) and set a password.
+#
+#   ngrok http <WEB_PORT> --traffic-policy-file ngrok-policy.yml
+#
+# Then restart the stack with the tunnel host (use an extra --env-file; do not edit .env.compose):
+#   SD_EXTRA_SERVER_NAMES=<host>.ngrok-free.dev
+#   SD_PUBLIC_ORIGIN=https://<host>.ngrok-free.dev
+#   CORS_ORIGIN=https://<host>.ngrok-free.dev,http://127.0.0.1:<WEB_PORT>,http://localhost:<WEB_PORT>
+#   docker compose --env-file .env.compose --env-file <that file> up -d --no-build --wait
+on_http_request:
+  - actions:
+      - type: basic-auth
+        config:
+          credentials:
+            - demo:CHANGE-ME-8-chars-min
