@@ -4,8 +4,9 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import isfinite
 from time import perf_counter
+import re
 
-from shapely import Point, box
+from shapely import Point, Polygon, box
 
 from ..contracts.records import Bounds
 from ..contracts.wire import Diagnostic, IngestedDrawing, Request, ReviewCode
@@ -20,9 +21,10 @@ from .openings import AssociateOpenings, detect_openings
 from .recognition import Recognizer
 from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
+from .tagged_plan import tagged_graph
 from .topology_v3 import Host, materialize_hosts
 from .vision import Hints, VisionHint
-from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence
+from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence, support_for
 from .walls import reconstruct_walls
 
 
@@ -171,6 +173,12 @@ def qualify_drawing(
     transform = baseline.evidence.transform
     if transform is None or "layerRoles" in choices or choices.get("manualLayerReview"):
         return baseline
+
+    if (baseline.review == ("AMBIGUOUS_ROLE",) and not choices and not hints
+            and not baseline.structure.candidates and not baseline.openings.candidates):
+        tagged = _tagged_qualification(baseline, request, budget)
+        if tagged:
+            return tagged
 
     # Even a published draft can represent only a fragment. Probe the recognized
     # extent before replacing an incomplete Step 1 draft, with the same bounded job.
@@ -350,3 +358,104 @@ def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
         if "holes" in room:
             room["holes"] = [[registered((p["x"], p["y"])) for p in ring] for ring in room["holes"]]
     return {"schemaVersion": 1, "units": "mm", "levels": [level]}, complete
+
+
+def _matches_room_dimensions(shape: Polygon, text: str) -> bool:
+    """Resolve a label sitting between rooms only with explicit clear dimensions."""
+    length = r"""(\d{1,2})'\s*-?\s*(\d{1,2})(?:"|'')"""
+    match = re.search(r"(?<!\d)" + length + r"\s*[Xx×]\s*" + length, text)
+    if not match:
+        return False
+    feet, inches, other_feet, other_inches = map(int, match.groups())
+    if max(inches, other_inches) >= 12:
+        return False
+    expected = sorted(((feet*12 + inches)*25.4, (other_feet*12 + other_inches)*25.4))
+    x, y, u, v = shape.bounds
+    return (shape.area >= 0.95 * (u-x) * (v-y)
+            and all(abs(a-b) <= 75 for a, b in zip(expected, sorted((u-x, v-y)))))
+
+
+def _tagged_qualification(baseline: Qualification, request: Request, budget: Budget) -> Qualification | None:
+    evidence = baseline.evidence
+    started, before = perf_counter(), budget.remaining
+    graph = tagged_graph(evidence, budget)
+    if not graph:
+        return None
+    hosts, attachments = graph
+    if not _graph_valid(hosts, budget):
+        return None
+    x, y = zip(*(p for host in hosts for p in (host.axis.a, host.axis.b)))
+    if max(max(x)-min(x), max(y)-min(y)) > 60_000:
+        return None
+    transform = evidence.transform
+    bounds = {"min": transform.to_wcs((min(x)-600, min(y)-600)),
+              "max": transform.to_wcs((max(x)+600, max(y)+600))}
+    evidence = _scope(evidence, bounds, budget)
+    diagnostics = Diagnostics(baseline.diagnostics)
+    stages = {k: v for k, v in baseline.stages.items()
+              if k in ("unit_inference", "normalization", "classification", "structure_detection")}
+    stages["region_selection"] = {"inputCount": len(evidence.records), "outputCount": 1, "elapsedMs": 0}
+    stages["wall_reconstruction"] = {"inputCount": len(evidence.records), "outputCount": len(hosts),
+                                     "budgetUsed": before - budget.remaining,
+                                     "elapsedMs": int((perf_counter()-started)*1000)}
+    for name in ("opening_detection", "opening_association"):
+        stages[name] = {"inputCount": len(evidence.records) if name == "opening_detection" else len(attachments),
+                        "outputCount": len(attachments), "elapsedMs": 0}
+    started = perf_counter()
+    document, complete = _project(request, evidence, hosts, budget, diagnostics, polygonize=True)
+    rooms = document["levels"][0]["rooms"]
+    if not rooms or not any(room["type"] for room in rooms):
+        return None
+    # Independent clusters of enclosed rooms can indicate multiple plans.
+    connected = {hosts[0].axis.a}
+    for host in hosts:
+        if host.openings:
+            connected = {host.axis.a}
+            break
+    for _ in hosts:
+        prior = len(connected)
+        for host in hosts:
+            if host.axis.a in connected or host.axis.b in connected:
+                connected.update((host.axis.a, host.axis.b))
+        if len(connected) == prior:
+            break
+    if any(h.axis.a not in connected and (h.openings or h.axis.b in {
+        p for other in hosts if other is not h for p in (other.axis.a, other.axis.b)
+    }) for h in hosts):
+        return None
+    issues = []
+    for host in hosts:
+        inferred = tuple(key for key, basis in host.thickness_sources if basis == "nominal")
+        if inferred:
+            issues.append(GeometryIssue("warning", "REVIEW_INFERRED_WALL", host.support,
+                                        inferred, host.axis.at(host.axis.length / 2)))
+    # Text insertion points sometimes sit in the jamb. Accept a nearby label
+    # only for a unique unlabelled room and keep the inference in the trace.
+    shapes = [Polygon([(p["x"], p["y"]) for p in room["polygon"]],
+                      [[(p["x"], p["y"]) for p in ring] for ring in room.get("holes", [])]) for room in rooms]
+    labels = defaultdict(list)
+    for row in evidence.records:
+        if row.source["kind"] != "text" or not _model_annotation(row) or row.anchor_mm is None:
+            continue
+        value = semantic_label(row.source["text"])
+        if not value:
+            continue
+        anchor = Point(*(v * transform.mm_per_drawing_unit for v in transform.to_wcs(row.anchor_mm).values()))
+        budget.spend(len(shapes))
+        near = [i for i, shape in enumerate(shapes) if shape.distance(anchor) <= 75]
+        if len(near) > 1 and not any(shapes[i].covers(anchor) for i in near):
+            near = [i for i in near if _matches_room_dimensions(shapes[i], row.source["text"])]
+        if len(near) == 1 and not rooms[near[0]]["type"]:
+            labels[near[0]].append(value)
+        if not any(shape.contains(anchor) for shape in shapes):
+            issues.append(GeometryIssue("warning", "REVIEW_ROOM_LABEL", support_for(row), point_mm=row.anchor_mm))
+    for i, matches in labels.items():
+        if len(matches) == 1:
+            rooms[i]["label"], rooms[i]["type"] = matches[0]
+    stages["room_polygonization"] = {"inputCount": len(hosts), "outputCount": len(rooms),
+                                     "elapsedMs": int((perf_counter()-started)*1000)}
+    associations = replace(baseline.associations, attachments=attachments, issues=(),
+                           frame=replace(baseline.associations.frame, region=evidence.region))
+    return replace(baseline, evidence=evidence, review=(), issues=tuple(issues), hosts=tuple(hosts), associations=associations,
+                   document=document, topology_complete=complete, diagnostics=diagnostics.result(),
+                   stages=stages, suggested_region=bounds, strategy="geometry")

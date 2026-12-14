@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { isDerivedSourceRef } from "@scan-design/shared";
 import type {
   CadEditableDraft,
@@ -6,7 +6,7 @@ import type {
   Point,
 } from "@scan-design/shared";
 import { cadSceneDependencies } from "@scan-design/shared/scene";
-import { errorMessage, request } from "../api/client";
+import { useCadTrace } from "./useCadTrace";
 import type { PlanSelection } from "../editor2d";
 
 type Trace = CadStoredEvidence["trace"];
@@ -80,24 +80,7 @@ export function CadDraftReview({
   onLocate: (point: Point) => void;
   onReject?: (() => void) | undefined;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<
-    { trace: CadStoredEvidence } | { error: string }
-  >();
-  useEffect(() => {
-    const abort = new AbortController();
-    request("getCadExtractionTrace", {
-      params: { id: projectId, sourceId, floorplanVersionId: originVersionId },
-      signal: abort.signal,
-    })
-      .then((trace) => {
-        if (!abort.signal.aborted) setState({ trace });
-      })
-      .catch((error: unknown) => {
-        if (!abort.signal.aborted) setState({ error: errorMessage(error) });
-      });
-    return () => abort.abort();
-  }, [originVersionId, projectId, sourceId, attempt]);
+  const { state, retry } = useCadTrace(projectId, sourceId, originVersionId);
 
   const dependencies = cadSceneDependencies(draft);
   const dimensions = [
@@ -198,13 +181,7 @@ export function CadDraftReview({
         {state && "error" in state && (
           <>
             <p role="alert">{state.error}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setState(undefined);
-                setAttempt(attempt + 1);
-              }}
-            >
+            <button type="button" onClick={retry}>
               Retry
             </button>
           </>

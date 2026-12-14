@@ -12,9 +12,8 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-# v3.5 keeps unflagged and touching hatch footprints, restores room labels as plan-view evidence
-# and accepts optional plan-detector hints (see extraction/vision.py).
-ENGINE_VERSION = __version__ + "-v3.5"
+# v3.7 recovers supported single-face continuations and labelled gates.
+ENGINE_VERSION = __version__ + "-v3.7"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512

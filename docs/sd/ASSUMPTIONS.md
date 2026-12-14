@@ -42,3 +42,13 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - **Plan-view rule restored.** The integrated recognizer had dropped the experiment's room-label clauses (2 labels, or 1 label and 2 swings), contrary to its own docstring and the qualified experiment configuration. v3.5 restores them.
 - **Engine identity.** `CAD_V3_ENGINE_VERSION` moves from `0.1.0-v3.4` to `0.1.0-v3.5`, because the hatch-footprint fix and the restored rule change output. v3.4 joins the historical identities.
 - **Validation exposure.** Validation drawing c143fc was used to develop the detector bridge at the user's request. It should be reclassified out of validation.
+
+### CAD V3.6 direct preview
+
+- The requested direct 3D workflow uses the existing residential defaults for a temporary preview. It neither records confirmation on page load nor bypasses server validation. Users save dimensions explicitly.
+- On tagged orthogonal plans, V denotes a ventilator represented by an editable window. Unenclosed spaces have no automatic floor. See the [supported drawing guide and limitations](../architecture/cad-v3/DIRECT_3D_IMPORT.md).
+
+### CAD V3.7 single-face wall recovery
+
+- Where a measured wall continues along one face, the continuation uses the existing wall thickness. A supported exterior rectangle or two aligned return walls are required. Nominal widths remain visible in the trace and direct preview.
+- A labelled gate with an inset line between jambs becomes a plain opening. The preview flags rooms without a detected access opening. No stair flight, door or window is inferred from room use alone.

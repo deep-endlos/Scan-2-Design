@@ -3,10 +3,9 @@ import type { CadExtractionOverrides } from "@scan-design/shared";
 
 /**
  * Identity of the CAD V3 producer this worker accepts for new extractions.
- * v3.5 keeps unflagged and touching hatch footprints, restores room labels as plan-view
- * evidence and accepts optional plan-detector hints (recorded in the trace as `vision`).
+ * v3.7 adds supported single-face wall extensions and labelled gates.
  */
-export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.5";
+export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.7";
 
 /**
  * Earlier producer identities whose stored drafts and traces remain readable.
@@ -17,6 +16,8 @@ export const CAD_V3_HISTORICAL_ENGINE_VERSIONS = [
   "0.1.0-v3.2",
   "0.1.0-v3.3",
   "0.1.0-v3.4",
+  "0.1.0-v3.5",
+  "0.1.0-v3.6",
 ] as const;
 
 /** Matches publication_v3.config_sha256, independently of JSON key order. */

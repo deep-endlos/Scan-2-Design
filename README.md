@@ -6,6 +6,8 @@ Scan To Design is a local prototype for turning a home or office floor plan into
 
 ## Current capabilities
 
+- [Direct 3D preview and DXF preparation guide](docs/architecture/cad-v3/DIRECT_3D_IMPORT.md) for CAD V3.7. Supported plans open with editable suggested heights. The 2D editor remains available for corrections.
+
 - Import ASCII DXF for inspection, layer-role review, architectural extraction, editing, and 3D model review. CAD V2 source viewing is feature-flagged.
 - Import PDF, PNG, and JPEG as an underlay; PDFs support page selection. Raster plans require scale calibration and manual wall tracing.
 - Edit walls, openings, room labels, ceiling height, and structural suggestions. Validate and save immutable floorplan versions.

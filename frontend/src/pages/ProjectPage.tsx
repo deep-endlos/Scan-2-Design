@@ -23,6 +23,7 @@ import { errorMessage, request } from "../api/client";
 import { PlanEditor, type PlanSelection } from "../editor2d";
 import type { CadSourceView } from "../cad-source";
 import { CadDrawingPanel } from "../flow/CadDrawingPanel";
+import { CadModelPreview } from "../flow/CadModelPreview";
 import { CadDraftReview } from "../flow/CadDraftReview";
 import { SourceReview } from "../flow/SourceReview";
 import { UploadStep } from "../flow/UploadStep";
@@ -243,8 +244,10 @@ function ProjectFlow({
     status === "model_review" ||
     status === "validation_failed" ||
     status === "ready_for_design";
-  const defaultStep =
-    final && status === "model_review"
+  const directCad = !!cadDraft && status === "layout_review" && isCad;
+  const defaultStep = directCad
+    ? "model"
+    : final && status === "model_review"
       ? "validation"
       : normalizing
         ? "source"
@@ -252,9 +255,14 @@ function ProjectFlow({
   const step =
     save.draft && status === "ready_for_design"
       ? "layout"
-      : view && save.base && (view === "layout" || hasModelStage)
+      : view && save.base && (view === "layout" || hasModelStage || directCad)
         ? view
         : defaultStep;
+  const showCadSource =
+    isCad &&
+    (status === "source_review" ||
+      (!!save.base && step === "layout") ||
+      (!save.base && job?.status === "failed"));
   const busy = !!pending || isProcessing;
   const cadDocument = useMemo(
     () => cadDraft && projectCadDraft(cadDraft),
@@ -302,7 +310,7 @@ function ProjectFlow({
 
   useEffect(() => {
     setCadCamera(undefined);
-    if (!matchingDrawing || !registration) return;
+    if (!showCadSource || !matchingDrawing || !registration) return;
     let unsubscribe: (() => void) | undefined;
     const updateLayout = () => {
       unsubscribe?.();
@@ -323,7 +331,7 @@ function ProjectFlow({
       stop();
       unsubscribe?.();
     };
-  }, [matchingDrawing, registration, cameraLink]);
+  }, [matchingDrawing, registration, cameraLink, showCadSource]);
 
   useEffect(() => {
     const showStudio = step === "studio" && approved;
@@ -483,7 +491,9 @@ function ProjectFlow({
             ? dirty
               ? "Edits pending"
               : "Checking status"
-            : statusLabel[status]}
+            : directCad && step === "model"
+              ? "CAD preview"
+              : statusLabel[status]}
         </span>
       </div>
       <nav aria-label="Project workflow" className="workflow">
@@ -491,7 +501,8 @@ function ProjectFlow({
           {steps.map(([stage, label], index) => {
             const canOpen =
               (stage === "layout" && !!save.base) ||
-              (stage === "model" && (mayInspectModel || approved)) ||
+              (stage === "model" &&
+                (mayInspectModel || approved || directCad)) ||
               (stage === "validation" && mayInspectModel);
             const content = (
               <>
@@ -598,7 +609,7 @@ function ProjectFlow({
         </p>
       )}
       <div className={isCad ? "cad-comparison" : undefined}>
-        {isCad && sourceId && (
+        {showCadSource && sourceId && (
           <section
             className="panel cad-source-panel"
             hidden={!!editorDocument && !editorVisible}
@@ -694,161 +705,163 @@ function ProjectFlow({
                 </div>
               </div>
             )}
-            <section
-              className="panel editor-panel"
-              hidden={!editorVisible}
-              tabIndex={-1}
-              ref={editorSection}
-              aria-labelledby="layout-heading"
-            >
-              <h2 id="layout-heading">Review the 2D layout</h2>
-              {publishedCad && <p role="status">CAD V3 draft</p>}
-              {cad && <p role="status">CAD V2 layout</p>}
-              {(publishedCad || cad?.importedForRepair) &&
-                !review?.report.passed && (
-                  <div className="notice">
-                    <p role="status">
-                      This CAD draft may have missing or disconnected walls and
-                      openings. Compare it with the source drawing, repair the
-                      layout, and pass validation to generate 3D.
-                    </p>
-                    {draftJunctions.length > 0 && (
-                      <details open>
-                        <summary>
-                          Required wall corrections ({draftJunctions.length})
-                        </summary>
-                        <ul className="issue-list">
-                          {draftJunctions.map((issue, index) => (
-                            <li key={`${issue.code}:${index}`}>
-                              {issue.point || issue.ref ? (
-                                <button
-                                  type="button"
-                                  className="text-button"
-                                  onClick={() => showIssue(issue)}
-                                >
-                                  {issue.message}
-                                </button>
-                              ) : (
-                                issue.message
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
+            {(!directCad || editorVisible) && (
+              <section
+                className="panel editor-panel"
+                hidden={!editorVisible}
+                tabIndex={-1}
+                ref={editorSection}
+                aria-labelledby="layout-heading"
+              >
+                <h2 id="layout-heading">Review the 2D layout</h2>
+                {publishedCad && <p role="status">CAD V3 draft</p>}
+                {cad && <p role="status">CAD V2 layout</p>}
+                {(publishedCad || cad?.importedForRepair) &&
+                  !review?.report.passed && (
+                    <div className="notice">
+                      <p role="status">
+                        This CAD draft may have missing or disconnected walls
+                        and openings. Compare it with the source drawing, repair
+                        the layout, and pass validation to generate 3D.
+                      </p>
+                      {draftJunctions.length > 0 && (
+                        <details open>
+                          <summary>
+                            Required wall corrections ({draftJunctions.length})
+                          </summary>
+                          <ul className="issue-list">
+                            {draftJunctions.map((issue, index) => (
+                              <li key={`${issue.code}:${index}`}>
+                                {issue.point || issue.ref ? (
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={() => showIssue(issue)}
+                                  >
+                                    {issue.message}
+                                  </button>
+                                ) : (
+                                  issue.message
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
+                  )}
+                {registration && (
+                  <label className="cad-link">
+                    <input
+                      type="checkbox"
+                      checked={
+                        cameraLink &&
+                        !!matchingDrawing?.view.modelViewport &&
+                        modelSpace
+                      }
+                      disabled={!matchingDrawing || !modelSpace}
+                      onChange={(event) =>
+                        setCameraLink(event.currentTarget.checked)
+                      }
+                    />
+                    Link Model and plan views
+                  </label>
                 )}
-              {registration && (
-                <label className="cad-link">
-                  <input
-                    type="checkbox"
-                    checked={
-                      cameraLink &&
-                      !!matchingDrawing?.view.modelViewport &&
-                      modelSpace
+                <p>
+                  {underlay
+                    ? "Trace the walls over the calibrated image and close each room."
+                    : "Check extracted walls and openings against your drawing."}{" "}
+                  Confirm ceiling height, resolve structural suggestions, and
+                  assign room types.
+                </p>
+                <p className="connection-note">
+                  Structural suggestions are for layout review. Have structural
+                  decisions verified by a qualified professional.
+                </p>
+                {underlay && (
+                  <button type="button" onClick={sourceQueries.refresh}>
+                    Refresh underlay link
+                  </button>
+                )}
+                {selectedWall && (
+                  <p className="selection-detail">
+                    Selected wall ·{" "}
+                    {selectedWall.source.kind === "dxf"
+                      ? "Extracted from DXF"
+                      : selectedWall.source.kind === "trace"
+                        ? "Manually traced"
+                        : "Manually drawn"}
+                  </p>
+                )}
+                {underlay &&
+                !underlayUrl &&
+                !save.draft &&
+                !sourceQueries.error ? (
+                  <p role="status">Loading the calibrated underlay…</p>
+                ) : (
+                  <PlanEditor
+                    key={`${id}:${save.base?.sourceId}`}
+                    document={editorDocument}
+                    onChange={save.edit}
+                    {...(save.acknowledgedDraft
+                      ? { acknowledgedDraft: save.acknowledgedDraft }
+                      : {})}
+                    geometry={isCad ? cadGeometry : geometry}
+                    cadDraft={cadDraft}
+                    onCadChange={save.edit}
+                    {...(cad ? { cadDimensions: true } : {})}
+                    cadCamera={
+                      matchingDrawing && cameraLink && modelSpace
+                        ? cadCamera
+                        : undefined
                     }
-                    disabled={!matchingDrawing || !modelSpace}
-                    onChange={(event) =>
-                      setCameraLink(event.currentTarget.checked)
+                    onCadCameraChange={syncPlanCamera}
+                    {...(underlayUrl ? { underlayUrl } : {})}
+                    selection={selection}
+                    onSelect={select}
+                    {...(issuePoint ? { issuePoint } : {})}
+                  />
+                )}
+                {cadDraft && publishedCad && (
+                  <CadDraftReview
+                    key={publishedCad.traceRef.floorplanVersionId}
+                    projectId={id}
+                    sourceId={publishedCad.traceRef.sourceId}
+                    originVersionId={publishedCad.traceRef.floorplanVersionId}
+                    draft={cadDraft}
+                    onSelect={select}
+                    onLocate={(point) => {
+                      select(null);
+                      setIssuePoint(point);
+                    }}
+                    onReject={
+                      saved && !busy && status === "layout_review"
+                        ? () => {
+                            if (
+                              window.confirm(
+                                "Return to layer selection? Saved versions will stay in project history.",
+                              )
+                            ) {
+                              void act("Opening layer selection…", () =>
+                                request("extractCad", {
+                                  params: {
+                                    id,
+                                    sourceId: publishedCad.traceRef.sourceId,
+                                  },
+                                  body: {
+                                    engine: "v3",
+                                    rejectVersionId: saved.id,
+                                  },
+                                }),
+                              );
+                            }
+                          }
+                        : undefined
                     }
                   />
-                  Link Model and plan views
-                </label>
-              )}
-              <p>
-                {underlay
-                  ? "Trace the walls over the calibrated image and close each room."
-                  : "Check extracted walls and openings against your drawing."}{" "}
-                Confirm ceiling height, resolve structural suggestions, and
-                assign room types.
-              </p>
-              <p className="connection-note">
-                Structural suggestions are for layout review. Have structural
-                decisions verified by a qualified professional.
-              </p>
-              {underlay && (
-                <button type="button" onClick={sourceQueries.refresh}>
-                  Refresh underlay link
-                </button>
-              )}
-              {selectedWall && (
-                <p className="selection-detail">
-                  Selected wall ·{" "}
-                  {selectedWall.source.kind === "dxf"
-                    ? "Extracted from DXF"
-                    : selectedWall.source.kind === "trace"
-                      ? "Manually traced"
-                      : "Manually drawn"}
-                </p>
-              )}
-              {underlay &&
-              !underlayUrl &&
-              !save.draft &&
-              !sourceQueries.error ? (
-                <p role="status">Loading the calibrated underlay…</p>
-              ) : (
-                <PlanEditor
-                  key={`${id}:${save.base?.sourceId}`}
-                  document={editorDocument}
-                  onChange={save.edit}
-                  {...(save.acknowledgedDraft
-                    ? { acknowledgedDraft: save.acknowledgedDraft }
-                    : {})}
-                  geometry={isCad ? cadGeometry : geometry}
-                  cadDraft={cadDraft}
-                  onCadChange={save.edit}
-                  {...(cad ? { cadDimensions: true } : {})}
-                  cadCamera={
-                    matchingDrawing && cameraLink && modelSpace
-                      ? cadCamera
-                      : undefined
-                  }
-                  onCadCameraChange={syncPlanCamera}
-                  {...(underlayUrl ? { underlayUrl } : {})}
-                  selection={selection}
-                  onSelect={select}
-                  {...(issuePoint ? { issuePoint } : {})}
-                />
-              )}
-              {cadDraft && publishedCad && (
-                <CadDraftReview
-                  key={publishedCad.traceRef.floorplanVersionId}
-                  projectId={id}
-                  sourceId={publishedCad.traceRef.sourceId}
-                  originVersionId={publishedCad.traceRef.floorplanVersionId}
-                  draft={cadDraft}
-                  onSelect={select}
-                  onLocate={(point) => {
-                    select(null);
-                    setIssuePoint(point);
-                  }}
-                  onReject={
-                    saved && !busy && status === "layout_review"
-                      ? () => {
-                          if (
-                            window.confirm(
-                              "Return to layer selection? Saved versions will stay in project history.",
-                            )
-                          ) {
-                            void act("Opening layer selection…", () =>
-                              request("extractCad", {
-                                params: {
-                                  id,
-                                  sourceId: publishedCad.traceRef.sourceId,
-                                },
-                                body: {
-                                  engine: "v3",
-                                  rejectVersionId: saved.id,
-                                },
-                              }),
-                            );
-                          }
-                        }
-                      : undefined
-                  }
-                />
-              )}
-            </section>
+                )}
+              </section>
+            )}
           </div>
         )}
       </div>
@@ -922,7 +935,27 @@ function ProjectFlow({
       {editorVisible && final && !final.report.passed && (
         <ValidationReport validation={final} onIssue={showIssue} />
       )}
-      {step === "model" && (
+      {directCad && step === "model" && cadDraft && (
+        <>
+          <CadModelPreview
+            key={save.base?.id}
+            traceRef={publishedCad?.traceRef}
+            draft={cadDraft}
+            disabled={busy || !saved || save.phase !== "saved"}
+            selection={selection}
+            select={select}
+            edit={() => navigate("layout")}
+            save={(next) => void save.save(next)}
+            review={review}
+            validate={() => validate("review")}
+            advance={() => transition("model_review")}
+          />
+          {review && !review.report.passed && (
+            <ValidationReport validation={review} onIssue={showIssue} />
+          )}
+        </>
+      )}
+      {step === "model" && !directCad && (
         <section className="panel" aria-labelledby="model-heading">
           <h2 id="model-heading">Review the 3D model</h2>
           <p>
@@ -1015,7 +1048,7 @@ function ProjectFlow({
           </button>
         </section>
       )}
-      {modelVisible && saved && (
+      {!directCad && modelVisible && saved && (
         <div className="model-panel">
           <Suspense fallback={<p role="status">Loading the 3D viewer…</p>}>
             <ModelPreview

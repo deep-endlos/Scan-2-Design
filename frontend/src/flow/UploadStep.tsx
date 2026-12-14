@@ -118,9 +118,35 @@ export function UploadStep({
     <section className="panel upload-panel" aria-labelledby="upload-heading">
       <h2 id="upload-heading">Upload a floor plan</h2>
       <p>
-        Choose one floor. A DXF can supply walls and openings. An image or PDF
-        provides an underlay for tracing.
+        Upload one floor as an ASCII DXF for a direct 3D preview with editable
+        heights. Images and PDFs open for calibrated tracing.
       </p>
+      <details className="notice">
+        <summary>How to prepare a DXF for 3D</summary>
+        <ol>
+          <li>
+            Export one plan in model space. Set the drawing units and keep the
+            original scale.
+          </li>
+          <li>
+            Draw both faces of walls, ideally 75–400 mm apart. Join corners and
+            close room boundaries.
+          </li>
+          <li>
+            Keep door swings or mark threshold gaps with D, D1 or D2. Keep
+            window jambs and glazing lines with W or V labels. Place room names
+            inside each room.
+          </li>
+          <li>
+            Hide furniture, fixtures, hatch patterns unrelated to walls, site
+            outlines and other floors in an export copy.
+          </li>
+        </ol>
+        <p>
+          If scale, walls or openings are unclear, we will ask for a correction.
+          Check the preview against the drawing before using it for design.
+        </p>
+      </details>
       <div
         className={dragging ? "drop-area dragging" : "drop-area"}
         onDragOver={(event) => {

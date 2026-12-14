@@ -13,7 +13,7 @@ from .model import Axis, Budget, Diagnostics, SpatialIndex, XY, cross, dot, poin
 from .walls import Run
 
 _ROOM_TERMS = {
-    "LIVING": "living", "LIVING ROOM": "living", "LOUNGE": "living",
+    "LIVING": "living", "LIVING HALL": "living", "LOBBY": "passage", "LIVING ROOM": "living", "LOUNGE": "living",
     "BEDROOM": "bedroom", "BED ROOM": "bedroom", "BED": "bedroom", "GUEST BEDROOM": "bedroom",
     "MASTER BEDROOM": "master_bedroom", "MASTER BED ROOM": "master_bedroom",
     "PRIMARY BEDROOM": "master_bedroom", "M BEDROOM": "master_bedroom",

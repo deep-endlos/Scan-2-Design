@@ -204,11 +204,52 @@ async function captureDrawing(page: Page) {
   return page.locator('iframe[title="CAD drawing viewport"]').screenshot();
 }
 
+async function openCadEditor(page: Page) {
+  await page.getByRole("button", { name: "Edit in 2D", exact: true }).click();
+}
+
 test.describe("CAD V3 runtime", () => {
   test.skip(
     !process.env.SD_CAD_V3_ACCEPTANCE,
     "Needs the isolated V3 API and worker.",
   );
+
+  test("@cad-v3 direct model projects defaults without writing an unconfirmed version", async ({
+    page,
+  }) => {
+    const path = await createProject(page, "Direct preview");
+    await upload(page, path, "house");
+    const canvas = page.getByLabel("3D model", { exact: true });
+    await expect(canvas).toBeVisible();
+    await expect(page.locator(".editor-panel")).toHaveCount(0);
+    const original = await floorplan(page, path);
+    expect(original.cadV3!.draft.level.ceilingHeightMm).toBeNull();
+    const height = page.getByLabel("Ceiling height", { exact: true });
+    await expect(height).toHaveValue("2700");
+    await height.fill("2000");
+    await expect(canvas).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Save dimensions" }),
+    ).toHaveCount(0);
+    await height.fill("2900");
+    await expect(canvas).toBeVisible();
+    const saved = await saveMutation(page, () =>
+      page.getByRole("button", { name: "Save dimensions" }).click(),
+    );
+    expect(saved.version).toBe(original.version + 1);
+    expect(
+      saved.cadV3!.draft.level.openings.every(
+        (o) => o.vertical.status === "assumed",
+      ),
+    ).toBe(true);
+    expect(saved.cadV3!.traceRef).toEqual(original.cadV3!.traceRef);
+    await page.reload();
+    await expect(canvas).toBeVisible();
+    await expect(height).toHaveValue("2900");
+    await expect(
+      page.getByRole("button", { name: "Confirm all structural alerts" }),
+    ).toBeVisible();
+  });
 
   test("@cad-v3 house accepts dimensions, checks beam clearance and reaches Design Studio", async ({
     page,
@@ -216,6 +257,7 @@ test.describe("CAD V3 runtime", () => {
     test.setTimeout(150_000);
     const path = await createProject(page, "V3 house");
     const input = await upload(page, path, "house");
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -329,6 +371,7 @@ test.describe("CAD V3 runtime", () => {
       .poll(async () => (await floorplan(page, path)).version)
       .toBeGreaterThan(version.version);
     await page.reload();
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -410,6 +453,7 @@ test.describe("CAD V3 runtime", () => {
       );
     }
     await page.reload();
+    await openCadEditor(page);
     const ready = (await floorplan(page, path)).cadV3!;
     expect(ready.traceRef).toEqual(ref);
     expect(ready.draft.level.openings.map(({ id }) => id)).toEqual(
@@ -483,6 +527,7 @@ test.describe("CAD V3 runtime", () => {
     test.setTimeout(150_000);
     const path = await createProject(page, "V3 house minimal path");
     const input = await upload(page, path, "house");
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -583,6 +628,7 @@ test.describe("CAD V3 runtime", () => {
     test.setTimeout(120_000);
     const path = await createProject(page, "V3 house ceiling change");
     await upload(page, path, "house");
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -684,6 +730,7 @@ test.describe("CAD V3 runtime", () => {
   }, info) => {
     const path = await createProject(page, "V3 rectangle");
     await upload(page, path, "rectangle");
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -707,6 +754,7 @@ test.describe("CAD V3 runtime", () => {
       })
       .toEqual([2700, "living"]);
     await page.reload();
+    await openCadEditor(page);
     await page.getByRole("button", { name: "Run layout validation" }).click();
     await page.getByRole("button", { name: "Generate 3D model" }).click();
     const canvas = page.getByLabel("3D model", { exact: true });
@@ -782,7 +830,7 @@ test.describe("CAD V3 runtime", () => {
     expect(version.cad?.registration.measurement.unit).toBe("mm");
   });
 
-  test("@cad-v3 open wall graph with zero rooms opens directly in 2D", async ({
+  test("@cad-v3 open wall graph with zero rooms offers repair and blocks preview", async ({
     page,
   }) => {
     const path = await createProject(page, "V3 open rectangle");
@@ -790,6 +838,9 @@ test.describe("CAD V3 runtime", () => {
       .toString("ascii")
       .replaceAll("\nWALLS\n", "\nWALLS-CENTERLINE\n");
     await uploadBytes(page, path, "open-rectangle.dxf", Buffer.from(drawing));
+    await expect(page.getByText(/No closed room was found/)).toBeVisible();
+    await expect(page.getByLabel("3D model", { exact: true })).toHaveCount(0);
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -829,6 +880,7 @@ test.describe("CAD V3 runtime", () => {
     });
     expect((await page.request.get(path + "/floorplan")).status()).toBe(404);
     const input = await upload(page, path, "rectangle");
+    await openCadEditor(page);
     await expect(
       page.getByRole("heading", { name: "Review the 2D layout" }),
     ).toBeVisible();
@@ -933,10 +985,12 @@ for (const trial of matrix) {
       queueMs: Date.parse(job.startedAt!) - Date.parse(job.createdAt),
       workerMs: Date.parse(job.finishedAt) - Date.parse(job.startedAt!),
       outcome: outcome.status,
-      actionsToEditor,
+      actionsToEditor:
+        outcome.status === "extracted" ? actionsToEditor + 1 : actionsToEditor,
     };
     let record: object;
     if (outcome.status === "extracted") {
+      await openCadEditor(page);
       const editor = page.getByRole("heading", {
         name: "Review the 2D layout",
       });
@@ -1067,6 +1121,7 @@ for (const trial of matrix) {
       );
       expect(redo.cadV3?.draft.level.walls[0]?.thicknessMm).toBe(thickness);
       await page.reload();
+      await openCadEditor(page);
       await expect(editor).toBeVisible();
       const saved = (await floorplan(page, path)).cadV3!;
       expect(saved).toEqual(redo.cadV3);

@@ -60,14 +60,8 @@ async function run() {
             python: config.CAD_PYTHON,
             scratch: config.CAD_SCRATCH,
             v3: config.CAD_V3_ENABLED,
-            ...(config.CAD_V3_ENABLED && config.CAD_VISION_MODEL
-              ? {
-                  vision: {
-                    model: config.CAD_VISION_MODEL,
-                    threads: config.CAD_VISION_THREADS,
-                  },
-                }
-              : {}),
+            // Direct CAD import uses drawing evidence only. Keep the offline
+            // detector tools separate from the production job path.
           }
         : undefined;
     if (cad) await checkCadRuntime(cad);
