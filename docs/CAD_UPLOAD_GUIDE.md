@@ -1,5 +1,13 @@
 # Preparing a CAD floor plan for Scan To Design
 
+Scan To Design checks a single model-space plan before deciding how to open it.
+A supported plan can open a 3D preview with suggested heights. A partial plan opens
+in 2D with the original import findings. If recognition cannot produce a draft,
+choose the units, area or layers requested, or start a manual trace. A file that
+fails format or integrity checks must be replaced.
+
+If two plan options share a sheet, choose the area for one option. Use separate projects to keep both drafts.
+
 These steps improve recognition. Some drawings still need manual repair. Work on a copy and keep your original file.
 
 ## The five rules that matter most
@@ -57,10 +65,12 @@ Avoid short codes such as `W-1` or `D-1`. Avoid leaving everything on layer `0`,
 
 - Leave a gap in the wall and draw the door leaf with its quarter-circle swing.
 - Double doors work when each leaf has its own swing.
-- A gap with no swing is not recognised as a door, and the rooms beside it may not close. Letters such as `D1` do not replace the swing.
-- Sliding doors and open archways are not recognised yet. Add them in the 2D editor after import.
+- A gap with no swing is not recognised as a door, and the rooms beside it may not close. A label alone cannot establish an opening. In assisted imports a label such as `D1` can help locate an opening with a drawn threshold and jambs.
+- A measured gap with jambs and an ARCH label can appear as a generic opening. Check the width and height in 2D. Add sliding doors manually.
 
 ## Windows
+
+On measured plans, paired glazing lines can identify a window even when the wall outlines run through it. Check the placement against the CAD overlay.
 
 - Leave a gap in the wall and fill it with two to four parallel lines on the `WINDOWS` layer, running the full width of the window.
 - Make the lines span the thickness of the wall. A single line or an empty gap is not recognised.
@@ -113,6 +123,16 @@ Delete these from your copy. Switching their layer off may not be enough.
 | Some rooms are missing in 3D | Those rooms are not fully enclosed | Close the gaps in *Edit in 2D* |
 
 ## If part of the plan is missing
+
+**Overlay CAD** places the editable geometry over the verified drawing in model space.
+Adjust CAD opacity or turn off the overlay for side-by-side comparison. Room labels
+show interior area. Wall lengths run between wall nodes. Overall dimensions span
+the recovered plan, which may be smaller than the source.
+
+Choose **Trace from scratch** to start a blank trace. The first completed wall replaces the current layout after confirmation.
+The new version keeps the source and its coordinate frame. Use **Undo** during
+the same editing session to restore the previous geometry. The original import
+findings remain attached to the source even after repairs.
 
 Use **View CAD drawing** to compare the original with the model. In **Edit in 2D**, keep the cameras linked and use **Repair area** to select loose wall ends. Check that the gap is not a doorway before closing it. Use **Trace over CAD** to draw a missing wall with two clicks. Check its thickness before continuing.
 

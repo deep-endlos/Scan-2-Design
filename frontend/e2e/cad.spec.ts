@@ -205,7 +205,10 @@ async function captureDrawing(page: Page) {
 }
 
 async function openCadEditor(page: Page) {
-  await page.getByRole("button", { name: "Edit in 2D", exact: true }).click();
+  const edit = page.getByRole("button", { name: "Edit in 2D", exact: true });
+  const layout = page.getByRole("heading", { name: "Review the 2D layout" });
+  await expect(edit.or(layout)).toBeVisible();
+  if (await edit.isVisible()) await edit.click();
 }
 
 test.describe("CAD V3 runtime", () => {
@@ -223,6 +226,7 @@ test.describe("CAD V3 runtime", () => {
     await expect(canvas).toBeVisible();
     await expect(page.locator(".editor-panel")).toHaveCount(0);
     const original = await floorplan(page, path);
+    expect(original.cadV3!.importChecks).toEqual([]);
     expect(original.cadV3!.draft.level.ceilingHeightMm).toBeNull();
     const height = page.getByLabel("Ceiling height", { exact: true });
     await expect(height).toHaveValue("2700");
@@ -917,7 +921,14 @@ test.describe("CAD V3 runtime", () => {
       .toString("ascii")
       .replaceAll("\nWALLS\n", "\nWALLS-CENTERLINE\n");
     await uploadBytes(page, path, "open-rectangle.dxf", Buffer.from(drawing));
+    await expect(page.getByText("CAD import needs review")).toBeVisible();
     await expect(page.getByText(/No closed room was found/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Preview in 3D" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Trace from scratch" }),
+    ).toBeVisible();
     await expect(page.getByLabel("3D model", { exact: true })).toHaveCount(0);
     await openCadEditor(page);
     await expect(
@@ -929,6 +940,45 @@ test.describe("CAD V3 runtime", () => {
     const draft = (await floorplan(page, path)).cadV3!.draft;
     expect(draft.level.walls).toHaveLength(3);
     expect(draft.level.rooms).toHaveLength(0);
+  });
+
+  test("@cad-v3 overlay supports an undoable blank trace without losing source registration", async ({
+    page,
+  }) => {
+    const path = await createProject(page, "CAD overlay");
+    await upload(page, path, "rectangle");
+    const canvas = page.locator("[data-plan-viewport][data-overlay=true]");
+    await expect(canvas).toBeVisible();
+    const original = await floorplan(page, path);
+    expect(original.cadV3!.importChecks).toContain("faces");
+    const toggle = page.getByRole("button", { name: "Overlay CAD" });
+    await toggle.click();
+    await expect(
+      page.locator(".sd2d-editor [data-plan-viewport]"),
+    ).toBeVisible();
+    await toggle.click();
+    await expect(canvas).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Trace from scratch" }).click();
+    await expect(
+      page.getByRole("button", { name: "Cancel blank trace" }),
+    ).toBeVisible();
+    await canvas.click({ position: { x: 110, y: 170 } });
+    expect((await floorplan(page, path)).version).toBe(original.version);
+    const traced = await saveMutation(page, () =>
+      canvas.click({ position: { x: 320, y: 170 } }),
+    );
+    expect(traced.cadV3!.draft.level.walls).toHaveLength(1);
+    expect(traced.cadV3!.draft.level.walls[0]!.source.kind).toBe("trace");
+    expect(traced.cadV3!.traceRef).toEqual(original.cadV3!.traceRef);
+    const restored = await saveMutation(page, () =>
+      page.getByRole("button", { name: "Undo", exact: true }).click(),
+    );
+    expect(restored.cadV3!.draft.level.walls).toEqual(
+      original.cadV3!.draft.level.walls,
+    );
+    await page.reload();
+    await expect(canvas).toBeVisible();
   });
 
   test("@cad-v3 replacing a source fences a running worker attempt", async ({

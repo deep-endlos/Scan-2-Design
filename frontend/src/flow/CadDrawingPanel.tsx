@@ -122,6 +122,15 @@ export function CadDrawingPanel({
       {!selected && !error && (
         <p role="status">Requesting the verified drawing…</p>
       )}
+      {review && (
+        <div className="cad-check" role="status">
+          <strong>Automatic import paused</strong>
+          <p>
+            Check the drawing options below, trace over the CAD drawing at its
+            real scale, or upload a cleaner plan.
+          </p>
+        </div>
+      )}
       <div
         ref={(element) => {
           container.current = element;
@@ -132,7 +141,7 @@ export function CadDrawingPanel({
         {source && <CadSourceViewer source={source} onViewChange={setView} />}
       </div>
       {onTrace && view && (
-        <details>
+        <details className="cad-trace-start">
           <summary>Trace manually from the CAD drawing</summary>
           <p>
             Start an empty layout with the original drawing underneath. Confirm

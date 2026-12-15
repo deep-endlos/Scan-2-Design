@@ -56,7 +56,15 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 ### CAD V3.8 local room recovery
 
 - Five or more loose wall ends trigger the partial-model heading. This provisional display threshold does not change server validation. A partial result also includes unresolved room labels, size conflicts, skipped tags or sized-room recovery.
-- The measured-room candidate uses paired straight LINE entities and clear interior dimensions within 75 mm. It accepts at most 1350 mm of continuous missing face coverage and requires at least 40% coverage on each side. Estimates require review. The comparison is limited to one selected region.
+- The measured-room candidate uses paired straight LINE entities and clear interior dimensions within 75 mm. It accepts at most 1350 mm of continuous missing face coverage and normally requires at least 40% coverage on each side. A short side up to 1600 mm can qualify with one gap and supporting jamb evidence. Estimates require review. The comparison is limited to one selected region.
 - A user may start a manual, empty layout after source review by explicitly selecting the verified CAD drawing's unit. This uses the registered floorplan version path. Automatic extraction history remains immutable.
 - Box repair presents up to three local gap closures for user approval. It is limited to 64 loose ends per box and opposing walls within 10 mm of alignment. New walls use the normal editor thickness until changed.
 - The optional detector remains offline for evaluation pending a training-data licence decision.
+
+## CAD import checks and drawing workflow
+
+- The upload guide defines the supported automatic path. Layer names, door arcs and cleanup are preparation guidance. A confidently measured footprint or paired faces can be useful even on layer 0. A symbol by itself never proves a wall or doorway.
+- The existing worker checks the verified ASCII DXF and resolves scale and model region before drafting. At publication the server records scale, wall, topology, room and opening findings on the immutable origin. Only an empty findings list qualifies for automatic preview. Missing vertical dimensions still need confirmation. Older drafts without the list open in 2D.
+- Reviewable geometry is saved as a draft. Its registration and extraction trace remain pinned across immutable edits. A preview is provisional and the existing review and final validation gates still apply. Visual settings are local to the editor session.
+- Measured wall returns can bound a stair bay or a corner WC. A stair bay describes floor space only. Inferred passages and arch spans stay generic openings until reviewed. Printed size matches measure dimensional agreement only.
+- A drawing tool with reusable fixtures is the planned step before Design Studio. This release retains the current validated route until that tool is scoped.

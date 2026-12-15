@@ -2,17 +2,21 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import ezdxf
 
 from cad_engine.ingest import read_dxf
 from cad_engine.publication_v3 import extract_publication
-from cad_engine.extraction.sized_rooms import dimensions
+
+from cad_engine.extraction.model import Budget
+from cad_engine.extraction.sized_rooms import _arch_spans, _corner_partitions, _stair_returns, _side, dimensions
+from cad_engine.extraction.tagged_plan import Rail, Strip
 from test_ingest_fixtures import request_for
 
 
 class MeasuredRooms(unittest.TestCase):
-    def plan(self, label, *, gap=900, omit_top=False, swing=False, glass=False):
+    def plan(self, label, *, gap=900, omit_top=False, swing=False, glass=False, framed=False):
         doc = ezdxf.new("R2010", units=4)
         m = doc.modelspace()
         for x in (0, 150, 3198, 3348):
@@ -20,6 +24,11 @@ class MeasuredRooms(unittest.TestCase):
         for y in (0, 150):
             m.add_line((0, y), (1000, y))
             m.add_line((1000 + gap, y), (3348, y))
+        if framed:
+            for x in (1000, 1000+gap):
+                m.add_line((x, 0), (x, 150))
+            for y in (0, 150):
+                m.add_line((1000, y), (1000+gap, y))
         if swing:
             m.add_arc((1000, 150), gap, 0, 90)
         if glass:
@@ -48,6 +57,12 @@ class MeasuredRooms(unittest.TestCase):
         self.assertTrue({"REVIEW_PARTIAL_PLAN", "REVIEW_INFERRED_WALL"} <= codes)
         self.assertNotIn("REVIEW_ROOM_SIZE", codes)
 
+    def test_glazing_inside_continuous_faces_keeps_the_room_and_the_window(self):
+        result = self.plan("10'-0'' X 12'-0''", glass=True, framed=True)
+        level = result["draft"]["level"]
+        self.assertEqual(len(level["rooms"]), 1)
+        self.assertEqual([(o["kind"], o["widthMm"]) for o in level["openings"]], [("window", 900)])
+
     def test_symbols_only_support_existing_gaps(self):
         for options, expected in (({"swing": True}, ["door"]), ({"glass": True}, ["window"]),
                                   ({"swing": True, "glass": True}, [])):
@@ -61,3 +76,55 @@ class MeasuredRooms(unittest.TestCase):
                        self.plan("10'-0'' X 12'-0''", gap=1700), self.plan("15'-0'' X 12'-0''")):
             self.assertFalse(result.get("draft", {}).get("level", {}).get("rooms"))
         self.assertIsNone(dimensions("10'-12'' X 8'-0''"))
+
+
+class MeasuredConnections(unittest.TestCase):
+    def test_narrow_partition_needs_both_jamb_and_threshold(self):
+        part = Strip(0, 100, 0, 250, [], 200)
+        rails = [Rail(0, 0, 0, 1000, ["threshold"]), Rail(1, 250, 0, 200, ["jamb"])]
+        for subset in (rails[:1], rails[1:]):
+            self.assertIsNone(_side([part], 0, 1000, -100, 1100, subset, Budget()))
+        result = _side([part], 0, 1000, -100, 1100, rails, Budget())
+        self.assertEqual(result.inferred, [(250, 1000)])
+
+    def test_arch_requires_selected_annotation_two_faces_and_jambs(self):
+        def label(y):
+            return SimpleNamespace(anchor_mm=(1600, y), semantic=SimpleNamespace(role="annotation"),
+                                   source={"kind":"text","space":{"kind":"model"},"text":"ARCH."})
+        evidence = SimpleNamespace(records=[label(2050), label(7200)],
+                                   transform=SimpleNamespace(to_mm=lambda p: p),
+                                   region=SimpleNamespace(bounds_wcs={"min":(0,0),"max":(4000,4000)}))
+        walls = [Strip(0, 2000, 0, 1000, [], 200), Strip(0, 2000, 2400, 4000, [], 200)]
+        rails = [Rail(0, y, 0, 4000, []) for y in (1900,2100)]
+        rails.extend(Rail(1, x, 1900, 2100, []) for x in (1100,2300))
+        result = _arch_spans(walls, evidence, rails, Budget())
+        self.assertEqual(result[0].cuts[0][:3], (1100,2300,"opening"))
+        self.assertFalse(_arch_spans(walls, evidence, rails[:-1], Budget()))
+        evidence.records.pop(0)
+        self.assertFalse(_arch_spans(walls, evidence, rails, Budget()))
+
+    def test_corner_wc_needs_both_returns_inside_the_selected_option(self):
+        wc = SimpleNamespace(anchor_mm=(500, 600), source={"kind":"text", "space":{"kind":"model"},
+                                                          "text":"WC\n3'-0'' X 4'-0''"})
+        region = {"min":(0,0),"max":(4500,4500)}
+        evidence = SimpleNamespace(records=[wc], transform=SimpleNamespace(to_mm=lambda p:p),
+                                   region=SimpleNamespace(bounds_wcs=region))
+        room = [Strip(d,p,0,4000,[],200) for d in (1,0) for p in (0,4000)]
+        rails = [Rail(1,x,100,1300,[]) for x in (1000,1150)]
+        rails.extend(Rail(0,y,100,1000,[]) for y in (1300,1450))
+        self.assertFalse(_corner_partitions([room],evidence,rails[:-1],Budget()))
+        self.assertEqual(len(_corner_partitions([room],evidence,rails,Budget())),2)
+        region["min"] = (0, 3200)
+        self.assertFalse(_corner_partitions([room],evidence,rails,Budget()))
+
+    def test_stair_treads_cannot_close_a_missing_side(self):
+        arch = Strip(0, 4000, 1000, 3000, [], 200)
+        sides = [Strip(1, x, 1000, 4000, [], 200) for x in (1000,3000)]
+        rails = [Rail(0, y, 1100, 2900, []) for y in (500,1500,1750,2000,2250)]
+        rails.append(Rail(0, 350, 900, 3100, []))
+        rails.extend(Rail(1, x, 350, 3800, []) for x in (900,1100,2900,3100))
+        self.assertFalse(_stair_returns([arch], sides, rails[:-1], Budget()))
+        self.assertEqual([s.lo for s in sides], [1000,1000])
+        end, = _stair_returns([arch], sides, rails, Budget())
+        self.assertEqual((end.pos,end.width), (425,150))
+        self.assertEqual([s.lo for s in sides], [425,425])

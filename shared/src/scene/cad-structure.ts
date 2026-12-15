@@ -138,6 +138,126 @@ export function cadCeilingIssues(
   );
 }
 
+type CadLevel = CadEditableDraft["level"];
+
+/** Project the part of each footprint inside the wall onto its local axis.
+ * Unknown column heights reserve their footprint for placement only.
+ * The authoritative clearance check still requires known elevations.
+ */
+export function cadOpeningFit(
+  level: CadLevel,
+  opening: CadLevel["openings"][number],
+) {
+  const wall = level.walls.find((w) => w.id === opening.wallId);
+  const a = level.nodes.find((n) => n.id === wall?.startNodeId);
+  const b = level.nodes.find((n) => n.id === wall?.endNodeId);
+  if (!wall || !a || !b) return;
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  if (length < 1e-6) return;
+  const dir = unit(a, b);
+  const normal = left(dir);
+  const half = wall.thicknessMm / 2;
+  const strip = [
+    along(a, normal, -half),
+    along(b, normal, -half),
+    along(b, normal, half),
+    along(a, normal, half),
+  ];
+  const box = bounds(strip);
+  const mask = [closedRing(strip)];
+  const blocked: { start: number; end: number; id: string; kind: string }[] =
+    [];
+  for (const other of level.openings) {
+    if (other.id !== opening.id && other.wallId === wall.id)
+      blocked.push({
+        start: other.offsetMm,
+        end: other.offsetMm + other.widthMm,
+        id: other.id,
+        kind: "opening",
+      });
+  }
+  for (const item of level.structural) {
+    if (item.status === "dismissed") continue;
+    const v = item.vertical,
+      o = opening.vertical;
+    if (validRange(v) && validRange(o)) {
+      if (
+        Math.min(v.topMm, o.topMm) - Math.max(v.bottomMm, o.bottomMm) <=
+        clearanceToleranceMm
+      )
+        continue;
+    } else if (item.kind !== "column") continue;
+    const outline = structureOutline(item);
+    const candidate = bounds(outline);
+    if (
+      candidate.maxX <= box.minX ||
+      candidate.minX >= box.maxX ||
+      candidate.maxY <= box.minY ||
+      candidate.minY >= box.maxY
+    )
+      continue;
+    const holes = item.geometry.shape === "polygon" ? item.geometry.holes : [];
+    for (const [outer] of intersect(mask, [
+      closedRing(outline),
+      ...holes.map((h) => closedRing(h, true)),
+    ])) {
+      let start = length,
+        end = 0;
+      for (const [x, y] of outer!) {
+        const t = (x - a.x) * dir.x + (y - a.y) * dir.y;
+        start = Math.min(start, t);
+        end = Math.max(end, t);
+      }
+      if (end > start)
+        blocked.push({ start, end, id: item.id, kind: item.kind });
+    }
+  }
+  const { offsetMm, widthMm } = opening;
+  const conflicts = blocked.filter(
+    (c) => c.start < offsetMm + widthMm - 1e-6 && c.end > offsetMm + 1e-6,
+  );
+  const outside = offsetMm < 0 || offsetMm + widthMm > length + 1e-6;
+  const gaps: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const block of blocked.sort((x, y) => x.start - y.start)) {
+    if (block.start > cursor)
+      gaps.push({ start: cursor, end: Math.min(length, block.start) });
+    cursor = Math.max(cursor, block.end);
+    if (cursor >= length) break;
+  }
+  if (cursor < length) gaps.push({ start: cursor, end: length });
+  let maxWidth = 0,
+    atOffset = 0;
+  let fix: { offsetMm: number; widthMm: number } | undefined;
+  for (const gap of gaps) {
+    if (offsetMm >= gap.start - 1e-6 && offsetMm < gap.end)
+      atOffset = gap.end - offsetMm;
+    // Round inward to avoid placing a jamb inside a fractional footprint.
+    const start = Math.ceil((gap.start - 1e-7) * 100) / 100;
+    const end = Math.floor((gap.end + 1e-7) * 100) / 100;
+    const available = Math.round((end - start) * 100) / 100;
+    if (available <= 0) continue;
+    maxWidth = Math.max(maxWidth, available);
+    const width = Math.min(widthMm, available);
+    const offset = Math.max(start, Math.min(end - width, offsetMm));
+    if (
+      !fix ||
+      width > fix.widthMm ||
+      (width === fix.widthMm &&
+        Math.abs(offset - offsetMm) < Math.abs(fix.offsetMm - offsetMm))
+    )
+      fix = { offsetMm: Number(offset.toFixed(8)), widthMm: width };
+  }
+  return {
+    length,
+    conflicts,
+    outside,
+    maxWidth,
+    atOffset: Math.floor((atOffset + 1e-7) * 100) / 100,
+    fix,
+  };
+}
+
 function closedRing(points: Point[], hole = false): Pair[] {
   const ordered =
     signedArea(points) > 0 !== hole ? points : points.toReversed();

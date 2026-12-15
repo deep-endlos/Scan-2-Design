@@ -14,7 +14,9 @@ import type {
   Point,
   Underlay,
 } from "@scan-design/shared";
-import { memo } from "react";
+import { roomLabelPosition } from "./room-label";
+import { cadOpeningFit } from "@scan-design/shared/scene";
+import { memo, useMemo } from "react";
 import {
   boundsOf,
   dimensionLabel,
@@ -98,6 +100,8 @@ interface PlanDrawingProps {
   onNodeMove: (id: string, point: Point) => void;
   canDrag: boolean;
   showNodes: boolean;
+  dimensions: boolean;
+  labels: boolean;
 }
 
 export const PlanDrawing = memo(function PlanDrawing({
@@ -110,8 +114,21 @@ export const PlanDrawing = memo(function PlanDrawing({
   onNodeMove,
   canDrag,
   showNodes,
+  dimensions,
+  labels,
 }: PlanDrawingProps) {
   const nodes = new Map(level.nodes.map((node) => [node.id, node]));
+  const clashes = useMemo(() => {
+    const ids = new Set<string>();
+    if (cadLevel)
+      for (const opening of cadLevel.openings) {
+        const fit = cadOpeningFit(cadLevel, opening);
+        if (!fit) continue;
+        if (fit.outside || fit.conflicts.length) ids.add(opening.id);
+        for (const conflict of fit.conflicts) ids.add(conflict.id);
+      }
+    return ids;
+  }, [cadLevel]);
   const byWall = new Map<
     string,
     (Level["openings"][number] | CadLevel["openings"][number])[]
@@ -124,18 +141,81 @@ export const PlanDrawing = memo(function PlanDrawing({
   const selected = (type: PlanSelection["type"], id: string) =>
     selection?.type === type && selection.id === id;
 
+  const positions = level.rooms.map((room) => {
+    const bounds = boundsOf(room.polygon);
+    if (!labels || !bounds || (bounds.max.y - bounds.min.y) * scale < 34)
+      return;
+    const point = roomLabelPosition(room, bounds.min.y, bounds.max.y);
+    return point && point.width * scale >= 42 ? point : undefined;
+  });
+  // Reserve screen space for room names before placing dimensions.
+  const taken = positions.flatMap((point) =>
+    point
+      ? [
+          {
+            x: point.x,
+            y: -point.y,
+            w: Math.min(110, point.width * scale),
+            h: 32,
+          },
+        ]
+      : [],
+  );
+  const extent =
+    dimensions && cadLevel && level.walls.length
+      ? levelBounds(level, undefined, cadLevel)
+      : null;
   return (
     <>
-      {level.rooms.map((room) => {
-        const bounds = boundsOf(room.polygon);
-        if (!bounds) return null;
-        const center = {
-          x: (bounds.min.x + bounds.max.x) / 2,
-          y: -(bounds.min.y + bounds.max.y) / 2,
-        };
+      {extent &&
+        (["x", "y"] as const).map((axis) => {
+          const span = extent.max[axis] - extent.min[axis];
+          if (span * scale < 100) return null;
+          const vertical = axis === "y";
+          return (
+            <Group
+              key={axis}
+              listening={false}
+              x={extent.min.x - (vertical ? 30 : 0) / scale}
+              y={-extent.max.y - (vertical ? 0 : 30) / scale}
+              rotation={vertical ? 90 : 0}
+            >
+              <Line
+                points={[0, 0, span, 0]}
+                stroke="#536cb7"
+                strokeWidth={1 / scale}
+              />
+              {[0, span].map((x) => (
+                <Line
+                  key={x}
+                  points={[x, -5 / scale, x, 5 / scale]}
+                  stroke="#536cb7"
+                  strokeWidth={1 / scale}
+                />
+              ))}
+              <Text
+                x={span / 2 - 45 / scale}
+                y={-6 / scale}
+                width={90 / scale}
+                align="center"
+                text={Math.round(span) + " mm"}
+                fill="#384e93"
+                stroke="white"
+                strokeWidth={3 / scale}
+                fillAfterStrokeEnabled
+                fontStyle="bold"
+                fontSize={12 / scale}
+              />
+            </Group>
+          );
+        })}
+      {level.rooms.map((room, index) => {
+        const center = positions[index];
         const label =
-          room.label || room.type?.replaceAll("_", " ") || "Unassigned room";
-        const width = Math.max(0, bounds.max.x - bounds.min.x);
+          room.label ||
+          room.type?.replaceAll("_", " ") ||
+          "Room " + (index + 1);
+        const width = center ? center.width : 0;
         return (
           <Group
             key={room.id}
@@ -143,7 +223,7 @@ export const PlanDrawing = memo(function PlanDrawing({
             onTap={() => onPick({ type: "room", id: room.id })}
           >
             <Shape
-              fill={selected("room", room.id) ? "#9ad8d3aa" : "#d5ece47d"}
+              fill={selected("room", room.id) ? "#9ad8d3aa" : "#fffdf7b8"}
               fillRule="evenodd"
               sceneFunc={(context, shape) => {
                 context.beginPath();
@@ -156,19 +236,27 @@ export const PlanDrawing = memo(function PlanDrawing({
                 context.fillStrokeShape(shape);
               }}
             />
-            <Text
-              x={center.x - width / 2}
-              y={center.y - 8 / scale}
-              width={width}
-              align="center"
-              wrap="none"
-              ellipsis
-              text={label}
-              fontSize={13 / scale}
-              fontStyle="bold"
-              fill="#325451"
-              listening={false}
-            />
+            {center && (
+              <Text
+                x={center.x - width / 2}
+                y={-center.y - 14 / scale}
+                width={width}
+                align="center"
+                wrap="none"
+                ellipsis
+                text={
+                  label + "\n" + (room.areaSqMm / 1e6).toFixed(2) + " m\u00b2"
+                }
+                lineHeight={1.25}
+                fontSize={12 / scale}
+                fontStyle="bold"
+                fill="#192637"
+                stroke="white"
+                strokeWidth={2 / scale}
+                fillAfterStrokeEnabled
+                listening={false}
+              />
+            )}
           </Group>
         );
       })}
@@ -206,26 +294,69 @@ export const PlanDrawing = memo(function PlanDrawing({
         const angle = Math.atan2(a.y - b.y, b.x - a.x);
         const labelOffset = wall.thicknessMm / 2 + 13 / scale;
         const labelWidth = 90 / scale;
-        const dimLabel = dimensionLabel(length);
+        const dimLabel = cadLevel
+          ? Math.round(length) + " mm"
+          : dimensionLabel(length);
+        const vertical = Math.abs(Math.sin(angle)) > 0.7;
+        const box = {
+          x: center.x + Math.sin(angle) * labelOffset,
+          y: center.y - Math.cos(angle) * labelOffset,
+          w: vertical ? 16 : 65,
+          h: vertical ? 65 : 16,
+        };
+        const showDimension =
+          dimensions &&
+          (active ||
+            (length * scale >= 86 &&
+              taken.length < 512 &&
+              !taken.some(
+                (other) =>
+                  Math.abs(box.x - other.x) * scale < (box.w + other.w) / 2 &&
+                  Math.abs(box.y - other.y) * scale < (box.h + other.h) / 2,
+              )));
+        if (showDimension) taken.push(box);
         const pickWall = () => onPick({ type: "wall", id: wall.id });
 
         return (
           <Group key={wall.id} name={`wall-${index + 1}`}>
             {segments.map(([from, to]) => (
-              <Line
-                key={from}
-                points={points([pointAlong(a, b, from), pointAlong(a, b, to)])}
-                stroke={active ? selectedColor : wallColor}
-                strokeWidth={wall.thicknessMm}
-                hitStrokeWidth={Math.max(wall.thicknessMm, 12 / scale)}
-                onClick={pickWall}
-                onTap={pickWall}
-              />
+              <Group key={from}>
+                <Line
+                  points={points([
+                    pointAlong(a, b, from),
+                    pointAlong(a, b, to),
+                  ])}
+                  stroke={active ? selectedColor : "#283344"}
+                  strokeWidth={wall.thicknessMm + 2 / scale}
+                  listening={false}
+                />
+                <Line
+                  points={points([
+                    pointAlong(a, b, from),
+                    pointAlong(a, b, to),
+                  ])}
+                  stroke={active ? selectedColor : "#adb5be"}
+                  strokeWidth={wall.thicknessMm}
+                  hitStrokeWidth={Math.max(wall.thicknessMm, 12 / scale)}
+                  onClick={pickWall}
+                  onTap={pickWall}
+                />
+              </Group>
             ))}
-            {(active || length * scale >= 86) && (
+            {showDimension && (
               <Text
-                x={center.x + Math.sin(angle) * labelOffset - labelWidth / 2}
-                y={center.y - Math.cos(angle) * labelOffset - 6 / scale}
+                x={box.x}
+                y={box.y}
+                offsetX={labelWidth / 2}
+                offsetY={6 / scale}
+                rotation={
+                  (angle * 180) / Math.PI +
+                  (Math.abs(angle) > Math.PI / 2 ? 180 : 0)
+                }
+                fontStyle="bold"
+                stroke="white"
+                strokeWidth={2 / scale}
+                fillAfterStrokeEnabled
                 width={labelWidth}
                 text={dimLabel}
                 fontSize={11 / scale}
@@ -266,8 +397,20 @@ export const PlanDrawing = memo(function PlanDrawing({
                 }
                 context.fillStrokeShape(shape);
               }}
-              fill={item.status === "suggested" ? "#ffd88d" : "#91a5b5"}
-              stroke={active ? selectedColor : "#8b5a22"}
+              fill={
+                clashes.has(item.id)
+                  ? "#ff9898"
+                  : item.status === "suggested"
+                    ? "#ffd88d"
+                    : "#91a5b5"
+              }
+              stroke={
+                clashes.has(item.id)
+                  ? "#c11928"
+                  : active
+                    ? selectedColor
+                    : "#8b5a22"
+              }
               strokeWidth={(active ? 3 : 1) / scale}
               dash={item.status === "suggested" ? [4 / scale, 3 / scale] : []}
               onClick={pick}
@@ -289,9 +432,11 @@ export const PlanDrawing = memo(function PlanDrawing({
           const from = pointAlong(a, b, opening.offsetMm);
           const to = pointAlong(a, b, opening.offsetMm + opening.widthMm);
           const pick = () => onPick({ type: "opening", id: opening.id });
-          const stroke = selected("opening", opening.id)
-            ? selectedColor
-            : "#527a95";
+          const stroke = clashes.has(opening.id)
+            ? "#c11928"
+            : selected("opening", opening.id)
+              ? selectedColor
+              : "#527a95";
           const tick = (point: Point) => {
             const half = wall.thicknessMm / 2;
             const dx = -Math.sin(angle) * half;
@@ -308,10 +453,63 @@ export const PlanDrawing = memo(function PlanDrawing({
               onClick={pick}
               onTap={pick}
             >
+              <Group
+                {...flipY(from)}
+                rotation={(angle * 180) / Math.PI}
+                listening={false}
+              >
+                {opening.kind === "window" && (
+                  <Rect
+                    y={-wall.thicknessMm * 0.36}
+                    width={opening.widthMm}
+                    height={wall.thicknessMm * 0.72}
+                    fill="#e0f2ff"
+                    stroke={stroke}
+                    strokeWidth={1 / scale}
+                  />
+                )}
+                {opening.kind === "door" &&
+                  opening.swing &&
+                  ["left", "right"].includes(opening.swing) && (
+                    <Group
+                      x={opening.swing === "right" ? opening.widthMm : 0}
+                      scaleX={opening.swing === "right" ? -1 : 1}
+                    >
+                      <Line
+                        points={[0, 0, 0, -opening.widthMm]}
+                        stroke={stroke}
+                        strokeWidth={2 / scale}
+                      />
+                      <Line
+                        points={Array.from({ length: 25 }, (_, i) => [
+                          Math.cos((i * Math.PI) / 48) * opening.widthMm,
+                          -Math.sin((i * Math.PI) / 48) * opening.widthMm,
+                        ]).flat()}
+                        stroke={stroke}
+                        strokeWidth={1 / scale}
+                      />
+                    </Group>
+                  )}
+                {opening.kind === "door" &&
+                  dimensions &&
+                  opening.widthMm * scale > 32 && (
+                    <Text
+                      y={-6 / scale}
+                      width={opening.widthMm}
+                      text="D"
+                      align="center"
+                      fontSize={11 / scale}
+                      fill={stroke}
+                      stroke="white"
+                      strokeWidth={3 / scale}
+                      fillAfterStrokeEnabled
+                    />
+                  )}
+              </Group>
               <Line
                 points={points([from, to])}
                 stroke={stroke}
-                strokeWidth={2 / scale}
+                strokeWidth={(clashes.has(opening.id) ? 4 : 2) / scale}
                 hitStrokeWidth={Math.max(wall.thicknessMm, 14 / scale)}
                 dash={opening.kind === "window" ? [] : [5 / scale, 3 / scale]}
               />
@@ -380,7 +578,7 @@ export function Grid({
   return (
     <Shape
       listening={false}
-      stroke="#dce5e9"
+      stroke="#ffffffac"
       strokeWidth={1}
       sceneFunc={(context, shape) => {
         context.beginPath();

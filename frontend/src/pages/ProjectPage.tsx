@@ -42,6 +42,19 @@ import { useSource } from "../state/useSource";
 const ModelPreview = lazy(() => import("../flow/ModelPreview"));
 const geometry = { detectRooms, suggestStructural };
 const cadGeometry = { detectRooms };
+const importAdvice = {
+  scale: "Scale was inferred. Verify a known length before tracing.",
+  faces: "Use two faces or a closed outline for each wall.",
+  thickness: "Check walls outside the supported 75 to 400 mm range.",
+  alignment:
+    "Check diagonal segments. Automatic recognition expects axis-aligned walls.",
+  closure: "Check loose wall ends and gaps. Use Repair area or Trace over CAD.",
+  rooms:
+    "Some room labels or dimensions do not match enclosed spaces. Check the boundaries.",
+  openings: "Check unresolved doors and windows against the original symbols.",
+  inferred:
+    "Some wall runs or thicknesses were estimated. Verify them against the drawing.",
+};
 type ReviewStep = "layout" | "model" | "validation";
 
 function JobStatus({
@@ -247,7 +260,9 @@ function ProjectFlow({
     status === "ready_for_design";
   const directCad = !!cadDraft && status === "layout_review" && isCad;
   const defaultStep = directCad
-    ? "model"
+    ? publishedCad?.importChecks?.length === 0 && !!cadDraft?.level.rooms.length
+      ? "model"
+      : "layout"
     : final && status === "model_review"
       ? "validation"
       : normalizing
@@ -507,7 +522,9 @@ function ProjectFlow({
             const canOpen =
               (stage === "layout" && !!save.base) ||
               (stage === "model" &&
-                (mayInspectModel || approved || directCad)) ||
+                (mayInspectModel ||
+                  approved ||
+                  (directCad && !!cadDraft?.level.rooms.length))) ||
               (stage === "validation" && mayInspectModel);
             const content = (
               <>
@@ -740,9 +757,57 @@ function ProjectFlow({
                 aria-labelledby="layout-heading"
               >
                 <h2 id="layout-heading">Review the 2D layout</h2>
-                {publishedCad && <p role="status">CAD V3 draft</p>}
+                {publishedCad && (
+                  <div className="cad-check" role="status">
+                    <div className="section-heading">
+                      <strong>
+                        {publishedCad.importChecks?.length === 0
+                          ? "CAD checks passed"
+                          : "CAD import needs review"}
+                      </strong>
+                      {directCad && (
+                        <button
+                          type="button"
+                          disabled={!cadDraft?.level.rooms.length}
+                          onClick={() => navigate("model")}
+                        >
+                          Preview in 3D
+                        </button>
+                      )}
+                    </div>
+                    {!cadDraft?.level.rooms.length && (
+                      <p>
+                        No closed room was found. Trace a loop or join the wall
+                        ends to enable the preview.
+                      </p>
+                    )}
+                    <p>
+                      {cadDraft?.level.rooms.length} enclosed spaces /{" "}
+                      {cadDraft?.level.walls.length} walls /{" "}
+                      {cadDraft?.level.openings.length} openings
+                    </p>
+                    {!!publishedCad.importChecks?.length && (
+                      <details
+                        open={
+                          save.base?.id ===
+                          publishedCad.traceRef.floorplanVersionId
+                        }
+                      >
+                        <summary>
+                          Original drawing checks (
+                          {publishedCad.importChecks.length})
+                        </summary>
+                        <ul>
+                          {publishedCad.importChecks.map((key) => (
+                            <li key={key}>{importAdvice[key]}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
                 {cad && <p role="status">CAD V2 layout</p>}
-                {(publishedCad || cad?.importedForRepair) &&
+                {(cad?.importedForRepair || draftJunctions.length > 0) &&
                   !review?.report.passed && (
                     <div className="notice">
                       <p role="status">
@@ -751,7 +816,7 @@ function ProjectFlow({
                         the layout, and pass validation to generate 3D.
                       </p>
                       {draftJunctions.length > 0 && (
-                        <details open>
+                        <details>
                           <summary>
                             Required wall corrections ({draftJunctions.length})
                           </summary>
@@ -832,6 +897,9 @@ function ProjectFlow({
                     {...(save.acknowledgedDraft
                       ? { acknowledgedDraft: save.acknowledgedDraft }
                       : {})}
+                    {...(isCad
+                      ? { height: 620, wallSource: "trace" as const }
+                      : {})}
                     geometry={isCad ? cadGeometry : geometry}
                     drawingLayer={
                       matchingDrawing && modelSpace && cameraLink
@@ -859,6 +927,11 @@ function ProjectFlow({
                     projectId={id}
                     sourceId={publishedCad.traceRef.sourceId}
                     originVersionId={publishedCad.traceRef.floorplanVersionId}
+                    view={
+                      modelSpace && cameraLink
+                        ? matchingDrawing?.view
+                        : undefined
+                    }
                     draft={cadDraft}
                     onSelect={select}
                     onLocate={(point) => {

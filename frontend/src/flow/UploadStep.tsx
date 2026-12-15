@@ -118,23 +118,26 @@ export function UploadStep({
     <section className="panel upload-panel" aria-labelledby="upload-heading">
       <h2 id="upload-heading">Upload a floor plan</h2>
       <p>
-        Upload one floor as an ASCII DXF for a direct 3D preview with editable
-        heights. Images and PDFs open for calibrated tracing.
+        Upload a single floor in model space as an ASCII DXF. We check the
+        scale, wall outlines and enclosed rooms before opening a preview. If
+        recognition is incomplete, repair the draft or trace over the original
+        CAD drawing. Images and PDFs open for calibrated tracing.
       </p>
       <details className="notice">
-        <summary>How to prepare a DXF for 3D</summary>
+        <summary>CAD requirements and drawing examples</summary>
         <ol>
           <li>
             Keep one floor plan in model space, drawn at real size with the
-            units set. Save it as an ASCII DXF.
+            units set (mm, cm, m, inches or feet). Bind external references.
+            Save as ASCII DXF.
           </li>
           <li>
             Put walls on a layer called <strong>WALLS</strong> and windows on a
             layer called <strong>WINDOWS</strong>.
           </li>
           <li>
-            Draw each wall as a closed outline, 75–400 mm thick, with no gaps at
-            the corners.
+            Use straight, axis-aligned walls. Draw each wall as a closed
+            outline, 75–400 mm thick, with no gaps at the corners.
           </li>
           <li>
             Draw a swing arc on every door. Fill each window gap with two to

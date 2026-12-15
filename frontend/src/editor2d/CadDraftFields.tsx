@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { cadOpeningFit } from "@scan-design/shared/scene";
+import { useEffect, useMemo, useState } from "react";
 import {
   CAD_V3_LEVEL_DATUM,
   type CadEditableDraft,
@@ -214,10 +215,12 @@ function OriginMarker({
 export function CadDraftFields({
   level,
   selection,
+  onPreview,
   onChange,
 }: {
   level: Level;
   selection: PlanSelection | null;
+  onPreview?: (opening?: Opening) => void;
   onChange: (level: Level) => void;
 }) {
   const opening =
@@ -227,6 +230,7 @@ export function CadDraftFields({
     return (
       <CadFeatureFields
         key={JSON.stringify(opening)}
+        onPreview={onPreview}
         feature={opening}
         level={level}
         onChange={onChange}
@@ -253,11 +257,13 @@ export function CadDraftFields({
 }
 
 function CadFeatureFields({
+  onPreview,
   feature,
   level,
   onChange,
 }: {
   feature: Opening | Structure;
+  onPreview?: ((opening?: Opening) => void) | undefined;
   level: Level;
   onChange: (level: Level) => void;
 }) {
@@ -273,8 +279,61 @@ function CadFeatureFields({
   );
   const initial = known ? vertical : suggested;
   const [error, setError] = useState<string>();
+  const [preview, setPreview] = useState<Opening>();
+  useEffect(() => () => onPreview?.(), [onPreview]);
+  const candidate = preview ?? opening;
+  const fit = useMemo(
+    () => candidate && cadOpeningFit(level, candidate),
+    [level, candidate],
+  );
+  const conflict = fit && (fit.outside || fit.conflicts.length > 0);
+  function updatePreview(form: HTMLFormElement, snap = false) {
+    if (!opening) return;
+    setError(undefined);
+    const data = new FormData(form);
+    const offsetMm = Number(data.get(snap ? "position" : "offset"));
+    const widthMm = Number(data.get("width"));
+    const nextKind =
+      openingKinds.find((k) => k === data.get("kind")) ?? opening.kind;
+    if (
+      !Number.isFinite(offsetMm) ||
+      !(widthMm > 0) ||
+      !Number.isFinite(widthMm)
+    ) {
+      setPreview(undefined);
+      onPreview?.();
+      return;
+    }
+    const bottomMm =
+      nextKind === "window"
+        ? Number(data.get("sill") ?? cadDesignDefaults.windowSillMm)
+        : known && nextKind === opening.kind
+          ? vertical.bottomMm
+          : 0;
+    const height = Number(data.get("height"));
+    const next = {
+      ...opening,
+      kind: nextKind,
+      offsetMm,
+      widthMm,
+      vertical:
+        height > 0 && Number.isFinite(bottomMm + height)
+          ? enteredRange({ bottomMm, topMm: bottomMm + height }, [])
+          : unknownCadElevation,
+    };
+    if (snap) {
+      const fix = cadOpeningFit(level, next)?.fix;
+      if (fix && fix.widthMm === widthMm) next.offsetMm = fix.offsetMm;
+      const input = form.elements.namedItem("offset");
+      if (input instanceof HTMLInputElement)
+        input.value = String(next.offsetMm);
+    }
+    setPreview(next);
+    onPreview?.(next);
+  }
   return (
     <form
+      onChange={(event) => updatePreview(event.currentTarget)}
       onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -320,6 +379,21 @@ function CadFeatureFields({
         if (opening && kind) {
           const offsetMm = number("offset")!;
           const widthMm = number("width")!;
+          const clearance = cadOpeningFit(level, {
+            ...opening,
+            offsetMm,
+            widthMm,
+            vertical:
+              bottomMm !== undefined && topMm !== undefined
+                ? enteredRange({ bottomMm, topMm }, [])
+                : vertical,
+          });
+          if (clearance?.conflicts.length) {
+            setError(
+              "Move the opening clear of the highlighted elements or apply the suggested fix.",
+            );
+            return;
+          }
           const wall = level.walls.find(({ id }) => id === opening.wallId)!;
           const a = level.nodes.find(({ id }) => id === wall.startNodeId)!;
           const b = level.nodes.find(({ id }) => id === wall.endNodeId)!;
@@ -527,6 +601,70 @@ function CadFeatureFields({
             </>
           )}
         </div>
+        {opening && fit && candidate && (
+          <div className="sd2d-clearance" data-conflict={!!conflict}>
+            <label>
+              Position along wall
+              <input
+                type="range"
+                name="position"
+                min={0}
+                max={Math.max(0, fit.length - candidate.widthMm)}
+                step="any"
+                value={candidate.offsetMm}
+                onChange={(event) => {
+                  event.stopPropagation();
+                  updatePreview(event.currentTarget.form!, true);
+                }}
+                disabled={candidate.widthMm > fit.maxWidth}
+              />
+            </label>
+            <div role="status">
+              <strong>Maximum width {fit.maxWidth} mm</strong> on this wall
+              <div>{fit.atOffset} mm available at this offset</div>
+              {conflict && (
+                <p>
+                  {fit.outside ? "Extends past the wall. " : ""}
+                  {fit.conflicts.length > 0 &&
+                    "Overlaps " +
+                      [...new Set(fit.conflicts.map((c) => c.kind))].join(
+                        ", ",
+                      ) +
+                      ". "}{" "}
+                  {fit.fix
+                    ? "Suggested offset " +
+                      fit.fix.offsetMm +
+                      " mm and width " +
+                      fit.fix.widthMm +
+                      " mm."
+                    : "No clear span remains. Choose a different wall."}
+                </p>
+              )}
+            </div>
+            {conflict && fit.fix && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  const form = event.currentTarget.form!;
+                  const offset = form.elements.namedItem("offset");
+                  const width = form.elements.namedItem("width");
+                  if (
+                    !fit.fix ||
+                    !(offset instanceof HTMLInputElement) ||
+                    !(width instanceof HTMLInputElement)
+                  )
+                    return;
+                  offset.value = String(fit.fix.offsetMm);
+                  width.value = String(fit.fix.widthMm);
+                  updatePreview(form);
+                  form.requestSubmit();
+                }}
+              >
+                Apply fix
+              </button>
+            )}
+          </div>
+        )}
         {error && <p role="alert">{error}</p>}
         <button type="submit">Apply dimensions</button>
         {"geometry" in feature && (

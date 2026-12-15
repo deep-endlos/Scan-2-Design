@@ -1,10 +1,12 @@
 import {
   useCallback,
+  useMemo,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent,
 } from "react";
+import { cadOpeningFit } from "@scan-design/shared/scene";
 import {
   DEFAULT_SNAP_TOLERANCE_MM,
   cadEditableDraftSchema,
@@ -83,7 +85,7 @@ export function PlanEditor(props: PlanEditorProps) {
 }
 
 function LevelEditor({
-  document,
+  document: sourceDocument,
   onChange,
   acknowledgedDraft,
   geometry,
@@ -98,10 +100,32 @@ function LevelEditor({
   cadCamera,
   onCadCameraChange,
   cadDimensions,
-  cadDraft,
+  cadDraft: sourceDraft,
   onCadChange,
 }: PlanEditorProps & { levelId: string }) {
+  // The first completed wall replaces the layout atomically. Until then
+  // the saved draft and the undo snapshot both retain all source geometry.
+  const [traceOrigin, setTraceOrigin] = useState<CadEditableDraft>();
+  const replacing = !!traceOrigin && traceOrigin === sourceDraft;
+  const blank = {
+    nodes: [],
+    walls: [],
+    openings: [],
+    rooms: [],
+    structural: [],
+  };
+  const document = replacing
+    ? {
+        ...sourceDocument,
+        levels: sourceDocument.levels.map((l) => ({ ...l, ...blank })),
+      }
+    : sourceDocument;
+  const cadDraft = replacing
+    ? { ...traceOrigin, level: { ...traceOrigin.level, ...blank } }
+    : sourceDraft;
   const level = document.levels.find(({ id }) => id === levelId)!;
+  const [overlay, setOverlay] = useState(true);
+  const [repairActive, setRepairActive] = useState(false);
   const [mode, setMode] = useState<EditorMode>("select");
   const [localSelection, setSelection] = useState<PlanSelection | null>(null);
   const [orthogonal, setOrthogonal] = useState(true);
@@ -111,7 +135,19 @@ function LevelEditor({
   const [error, setError] = useState<string>();
   const [openingDraft, setOpeningDraft] = useState<Opening | null>(null);
   const [preview, setPreview] = useState<Opening | null>(null);
-  const editable = cadDraft ?? document;
+  const [cadPreview, setCadPreview] =
+    useState<CadEditableDraft["level"]["openings"][number]>();
+  const drawingLevel = useMemo(() => {
+    const current = cadDraft?.level;
+    if (!current || !cadPreview) return current;
+    return {
+      ...current,
+      openings: current.openings.map((o) =>
+        o.id === cadPreview.id ? cadPreview : o,
+      ),
+    };
+  }, [cadDraft, cadPreview]);
+  const editable = sourceDraft ?? sourceDocument;
   const [history, setHistory] = useState<{
     undo: EditorSnapshot[];
     redo: EditorSnapshot[];
@@ -266,6 +302,10 @@ function LevelEditor({
   );
 
   function restore(direction: "undo" | "redo") {
+    if (replacing) {
+      changeMode("select");
+      return;
+    }
     const stack = history[direction];
     const next = stack.at(-1);
     if (!next) return;
@@ -283,6 +323,7 @@ function LevelEditor({
   }
 
   function changeMode(next: EditorMode) {
+    if (next !== "wall") setTraceOrigin(undefined);
     setMode(next);
     setStart(null);
     setPointer(undefined);
@@ -347,6 +388,7 @@ function LevelEditor({
         endIds: [`node_${crypto.randomUUID()}`, `node_${crypto.randomUUID()}`],
       })
     ) {
+      setTraceOrigin(undefined);
       setStart(null);
       setPointer(undefined);
     }
@@ -363,17 +405,23 @@ function LevelEditor({
       const placement =
         line && openingPlacement(line.length, wall.id, cadDraft.level.openings);
       if (!placement) return noSpace();
+      const candidate = {
+        id,
+        kind: "door" as const,
+        wallId,
+        ...placement,
+        vertical: unknownCadElevation,
+      };
+      const fit = cadOpeningFit(cadDraft.level, candidate);
+      if (!fit?.fix) return noSpace();
       setError(undefined);
       changeCad({
         ...cadDraft.level,
         openings: [
           ...cadDraft.level.openings,
           {
-            id,
-            kind: "door",
-            wallId,
-            ...placement,
-            vertical: unknownCadElevation,
+            ...candidate,
+            ...fit.fix,
           },
         ],
       });
@@ -439,14 +487,43 @@ function LevelEditor({
       onKeyDown={keyboard}
     >
       <div className="sd2d-actions" role="group" aria-label="Edit tools">
-        {drawingLayer && cadCamera && !openingDraft && (
-          <CadRepair
-            issuePoint={issuePoint}
-            layer={drawingLayer}
-            camera={cadCamera}
-            level={level}
-            dispatch={dispatch}
-          />
+        {drawingLayer && cadCamera && !openingDraft && !replacing && (
+          <>
+            <button
+              type="button"
+              aria-pressed={overlay}
+              onClick={() => setOverlay(!overlay)}
+            >
+              Overlay CAD
+            </button>
+            {cadDraft && !repairActive && cadDraft.level.walls.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      "Start a blank trace? Drawing the first wall replaces the layout in a new version. The original CAD and earlier versions are kept.",
+                    )
+                  )
+                    return;
+                  setTraceOrigin(cadDraft);
+                  select(null);
+                  setOverlay(true);
+                  changeMode("wall");
+                }}
+              >
+                Trace from scratch
+              </button>
+            )}
+            <CadRepair
+              onActive={setRepairActive}
+              issuePoint={issuePoint}
+              layer={drawingLayer}
+              camera={cadCamera}
+              level={level}
+              dispatch={dispatch}
+            />
+          </>
         )}
         <button
           type="button"
@@ -497,6 +574,14 @@ function LevelEditor({
           Delete selected
         </button>
       </div>
+      {replacing && (
+        <div role="status">
+          The first wall will replace the current layout.{" "}
+          <button type="button" onClick={() => changeMode("select")}>
+            Cancel blank trace
+          </button>
+        </div>
+      )}
       {mode === "wall" && (
         <div className="sd2d-wall-tools">
           <div className="sd2d-actions">
@@ -540,7 +625,12 @@ function LevelEditor({
       <div className="sd2d-editor-layout">
         <PlanCanvas
           level={displayLevel}
-          cadLevel={cadDraft?.level}
+          overlay={
+            overlay && !repairActive && !openingDraft && cadCamera
+              ? drawingLayer
+              : null
+          }
+          cadLevel={drawingLevel}
           mode={mode}
           height={height}
           underlayUrl={underlayUrl}
@@ -559,7 +649,11 @@ function LevelEditor({
           cadCamera={cadCamera}
           onCadCameraChange={onCadCameraChange}
         />
-        <aside className="sd2d-inspector" aria-label="Plan properties">
+        <aside
+          hidden={replacing}
+          className="sd2d-inspector"
+          aria-label="Plan properties"
+        >
           {cadDraft && onCadChange && (
             <>
               <CadDimensionSuggestions
@@ -629,6 +723,7 @@ function LevelEditor({
           />
           {cadDraft && onCadChange ? (
             <CadDraftFields
+              onPreview={setCadPreview}
               level={cadDraft.level}
               selection={selection}
               onChange={changeCad}

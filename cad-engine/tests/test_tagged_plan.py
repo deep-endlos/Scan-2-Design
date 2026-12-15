@@ -9,7 +9,7 @@ from shapely import box
 
 from cad_engine.extraction.integration_v3 import _matches_room_dimensions
 from cad_engine.extraction.model import Budget
-from cad_engine.extraction.tagged_plan import Rail, Strip, _continue_returns, _gate, _perimeter, tagged_graph
+from cad_engine.extraction.tagged_plan import Rail, Strip, _clean_junctions, _windows, _continue_returns, _gate, _perimeter, tagged_graph
 from cad_engine.ingest import read_dxf
 from cad_engine.ingest.normalization import normalize_drawing
 from cad_engine.publication_v3 import extract_publication
@@ -115,6 +115,40 @@ class WallContinuations(unittest.TestCase):
             strips.append(Strip(strips[0].dim, 2300, 0, 2000, [], 200))
             self.assertTrue(_gate(edges, strips, rails, tag))
             self.assertEqual(strips[2].cuts[0][:3], (200, 2200, "opening"))
+
+    def test_disconnected_schedule_ignored_but_keep_standalone_wall(self):
+        wall = Strip(0, 2000, 0, 3000, [], 150)
+        strips = [Strip(0, pos, 100, 1800, [], 200) for pos in (0, 200)] + [wall]
+        _clean_junctions(strips, [])
+        self.assertEqual(strips, [wall])
+
+    def test_schedule_row_needs_three_rules_and_multiple_detached_cells(self):
+        cells = [Strip(0, 300, x, x+1200, [], 200) for x in (0, 2200)]
+        rails = [Rail(0, y, 0, 3400, []) for y in (0, 200, 400)]
+        _clean_junctions(cells, rails[1:])
+        self.assertEqual(len(cells), 2)
+        _clean_junctions(cells, rails)
+        self.assertEqual(cells, [])
+
+    def test_thickness_change_needs_a_continuous_outer_face(self):
+        left = Strip(0, 1900, 0, 900, [], 200)
+        right = Strip(0, 1925, 1100, 2600, [], 150)
+        cross = Strip(1, 1000, 0, 1800, [], 200)
+        rails = [Rail(1, 900, 0, 1800, [])]
+        _clean_junctions([left, right, cross], rails)
+        self.assertEqual(cross.hi, 1800)
+        rails.append(Rail(0, 2000, 0, 2600, []))
+        _clean_junctions([left, right, cross], rails)
+        self.assertEqual((left.hi, right.lo, cross.hi), (1000, 1000, 1900))
+        self.assertTrue(cross.inferred and right.inferred)
+
+    def test_window_against_longer_countertop_needs_authored_jamb(self):
+        tag = SimpleNamespace(anchor_mm=(500, 100))
+        a, b = Rail(1, 100, 0, 200, []), Rail(1, 900, 0, 200, [])
+        rails = [a, Rail(1, 900, 0, 700, []), Rail(0, 100, 100, 900, [])]
+        self.assertFalse(_windows(rails, [("window", tag)])[0])
+        self.assertTrue(_windows(rails, [("window", tag)], [a,b])[0])
+        self.assertFalse(_windows(rails[:2], [("window", tag)], [a,b])[0])
 
     def test_broken_or_ambiguous_outline_is_not_closed(self):
         for case in ("gap", "short", "duplicate"):

@@ -380,6 +380,22 @@ export const cadPublishedDraftSchema = z
   .strictObject({
     registration: cadRegistrationSchema,
     traceRef: cadTraceRefSchema,
+    // Captured at publication. Later edits retain the original import findings.
+    importChecks: z
+      .array(
+        z.enum([
+          "scale",
+          "faces",
+          "thickness",
+          "alignment",
+          "closure",
+          "rooms",
+          "openings",
+          "inferred",
+        ]),
+      )
+      .max(8)
+      .optional(),
     draft: cadEditableDraftSchema,
   })
   .refine(

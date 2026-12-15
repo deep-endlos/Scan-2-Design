@@ -24,6 +24,7 @@ import { DEFAULT_CEILING_HEIGHT_MM } from "./source.js";
 import {
   cadCeilingIssues,
   cadOpeningClearanceIssues,
+  cadOpeningFit,
   cadSceneDependencies,
 } from "../scene/index.js";
 
@@ -139,6 +140,46 @@ function draft(
     },
   });
 }
+
+describe("CAD opening placement", () => {
+  it("keeps width when moving and offers a smaller span only when necessary", () => {
+    const level = draft(assumed(0, 2100), assumed(0, 2700)).level;
+    const column = level.structural[0]!;
+    if (column.geometry.shape !== "rect") throw new Error("Expected rect");
+    column.geometry.center.y = 0;
+    const door = level.openings[0]!;
+    door.offsetMm = 1650;
+    const placement = cadOpeningFit(level, door)!;
+    expect(placement.conflicts.map((c) => c.id)).toEqual([column.id]);
+    expect(placement.fix).toEqual({ offsetMm: 2150, widthMm: 900 });
+    expect(placement.atOffset).toBe(200);
+    expect(placement.maxWidth).toBe(1850);
+    door.widthMm = 3200;
+    Object.assign(door, cadOpeningFit(level, door)?.fix);
+    expect(door.widthMm).toBe(1850);
+    expect(cadOpeningClearanceIssues(level)).toEqual([]);
+    column.status = "dismissed";
+    expect(cadOpeningFit(level, door)?.maxWidth).toBe(4000);
+  });
+  it("handles reversed walls, neighbours, and a completely blocked span", () => {
+    const level = draft(unknown, unknown).level;
+    const wall = level.walls[0]!;
+    [wall.startNodeId, wall.endNodeId] = [wall.endNodeId, wall.startNodeId];
+    const column = level.structural[0]!;
+    if (column.geometry.shape !== "rect") throw new Error("Expected rect");
+    column.geometry.center = { x: 3900, y: 0 };
+    const door = level.openings[0]!;
+    level.openings.push({
+      ...door,
+      id: "open_other",
+      offsetMm: 250,
+      widthMm: 3750,
+    });
+    expect(cadOpeningFit(level, door)?.fix).toBeUndefined();
+    level.openings.pop();
+    expect(cadOpeningFit(level, door)?.maxWidth).toBe(3750);
+  });
+});
 
 describe("CAD design defaults policy", () => {
   it("names a versioned policy holding the product-owner defaults", () => {

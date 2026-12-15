@@ -419,3 +419,30 @@ test("pans and wheel-zooms the 60-wall drawing over consecutive animation frames
   console.log(`60-wall pan p95 in this run: ${p95.toFixed(1)} ms`);
   expect(browserErrors).toEqual([]);
 });
+
+test("previews column conflicts, snaps and applies a reversible opening fix", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft&column");
+  const picker = page.getByLabel("Plan element");
+  await picker.selectOption({ label: "Door 1" });
+  const offset = page.getByLabel("Offset (mm)", { exact: true });
+  const before = await page.getByTestId("cad-draft").textContent();
+  await offset.fill("100");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Overlaps column" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("cad-draft")).toHaveText(before!);
+  await page.getByLabel("Position along wall").press("Home");
+  await expect(offset).toHaveValue("300");
+  await offset.fill("100");
+  await page.getByRole("button", { name: "Apply fix" }).click();
+  await expect(offset).toHaveValue("300");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(offset).toHaveValue("350");
+  await picker.selectOption({ label: "Window 1" });
+  await offset.fill("100");
+  await expect(page.getByText(/Overlaps opening, column/)).toBeVisible();
+  await page.getByRole("button", { name: "Apply fix" }).click();
+  await expect(offset).toHaveValue("1300");
+});

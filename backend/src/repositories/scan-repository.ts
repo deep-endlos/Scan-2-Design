@@ -51,6 +51,7 @@ import type {
 import {
   assertCad3DDependencies,
   buildCadEvidence,
+  cadImportChecks,
   prepareCadDraftEdit,
   validateCadPublication,
 } from "./cad-publication.js";
@@ -1312,6 +1313,7 @@ export class ScanRepository
               const cad: CadPublishedDraft = {
                 registration: extracted.registration,
                 draft: extracted.draft,
+                importChecks: cadImportChecks(extracted),
                 traceRef: {
                   schemaVersion: 1,
                   projectId: project.id,

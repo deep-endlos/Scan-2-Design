@@ -93,14 +93,14 @@ def _pairs(rails):
                     a.rows + b.rows, width)
 
 
-def _windows(rails, tags):
+def _windows(rails, tags, jambs=None):
     # Jamb strokes bound the entire wall width and enclose glazing lines.
     windows, glazing = [], set()
     for kind, tag in tags:
         if kind != "window":
             continue
         choices = []
-        for a, b in combinations(rails, 2):
+        for a, b in combinations(jambs or rails, 2):
             if a.dim != b.dim or not 300 <= b.pos - a.pos <= 3200:
                 continue
             if not MIN_WIDTH <= a.hi - a.lo <= MAX_WIDTH:
@@ -160,6 +160,84 @@ def _strips(rails, glazing):
                 continue
         strips.append(s)
     return strips
+
+
+def _clean_junctions(strips, rails):
+    # A disconnected table has parallel bands sharing a face but no
+    # perpendicular return. Never discard a band with an opening.
+    def isolated(s):
+        return not s.cuts and not any(
+            r.dim != s.dim and s.lo-r.width <= r.pos <= s.hi+r.width
+            and r.lo-s.width <= s.pos <= r.hi+s.width for r in strips
+        )
+
+    tables = {id(s) for s in strips if isolated(s) and any(
+        r.dim == s.dim and abs(r.lo-s.lo) <= TOL and abs(r.hi-s.hi) <= TOL
+        and abs(abs(r.pos-s.pos) - (r.width+s.width)/2) <= TOL and isolated(r)
+        for r in strips if r is not s
+    )}
+    # A sheet edge can suppress one of the repeated bands. Two
+    # isolated cells on the same row with matching end strokes still
+    # identify a schedule when a third parallel rule spans each cell.
+    def ruled(s):
+        return isolated(s) and sum(
+            r.dim == s.dim and abs(r.pos-s.pos) <= 2*s.width
+            and r.spans(s.lo, s.hi) for r in rails
+        ) >= 3
+
+    cells = [s for s in strips if ruled(s)]
+    tables.update(id(s) for s in cells if any(
+        r.dim == s.dim and abs(r.pos-s.pos) <= TOL and abs(r.width-s.width) <= TOL
+        and (r.lo > s.hi or r.hi < s.lo) for r in cells
+    ))
+    strips[:] = [s for s in strips if id(s) not in tables]
+
+    # Where a return masks one face, continue only to a drawn end cap
+    # on the other face. This can expose the jamb of a tagged doorway.
+    for s in strips:
+        for sign, end in ((-1, s.lo), (1, s.hi)):
+            caps = [r for r in rails if r.dim != s.dim and TOL < sign*(r.pos-end) <= 2*s.width + TOL
+                    and abs(r.lo-s.pos+s.width/2) <= TOL and abs(r.hi-s.pos-s.width/2) <= TOL]
+            if len(caps) != 1:
+                continue
+            cap = caps[0]
+            faces = [r for r in rails if r.dim == s.dim and abs(abs(r.pos-s.pos)-s.width/2) <= TOL
+                     and r.spans(*sorted((end, cap.pos)))]
+            if len(faces) == 1 and any(r.dim != s.dim and abs(r.pos-end) <= r.width/2+TOL
+                                       and min(abs(r.lo-s.pos), abs(r.hi-s.pos)) <= s.width/2+TOL
+                                       for r in strips):
+                _extend(s, sign, cap.pos, [*cap.rows, *faces[0].rows])
+
+    # A change in exterior wall thickness at a T can leave a gap in
+    # the inside face. Require the unbroken outside face and both jambs.
+    for cross in strips:
+        for left, right in combinations(strips, 2):
+            if left.dim != right.dim or cross.dim == left.dim:
+                continue
+            if right.lo < left.lo:
+                left, right = right, left
+            if (abs(left.hi-cross.pos+cross.width/2) > TOL
+                    or abs(right.lo-cross.pos-cross.width/2) > TOL):
+                continue
+            for sign in (-1, 1):
+                face = left.pos + sign*left.width/2
+                end = cross.hi if sign > 0 else cross.lo
+                if (abs(face-right.pos-sign*right.width/2) > TOL
+                        or abs(end-face+sign*max(left.width, right.width)) > cross.width/2 + TOL
+                        or not any(r.dim == cross.dim and abs(abs(r.pos-cross.pos)-cross.width/2) <= TOL
+                                   and r.spans(*sorted((end, face-sign*max(left.width, right.width))))
+                                   for r in rails)
+                        or not any(r.dim == left.dim and abs(r.pos-face) <= TOL
+                                   and r.spans(left.lo, right.hi) for r in rails)):
+                    continue
+                # Align on the thicker wall and mark the adjustment for review.
+                axis = left.pos if left.width >= right.width else right.pos
+                for s in (left, right):
+                    if abs(s.pos-axis) > TOL:
+                        s.inferred.append((s.lo, s.hi))
+                    s.pos = axis
+                left.hi = right.lo = cross.pos
+                _extend(cross, sign, axis, [*left.rows, *right.rows])
 
 
 def _doors(strips, rails, tags):
@@ -297,6 +375,8 @@ def _perimeter(strips, rails):
             face = s.pos + sign * s.width / 2
             if sum(abs(other.pos + sign * other.width / 2 - face) <= TOL for other in parallel) != 1:
                 return []
+            if any(other is not s and abs(other.pos-s.pos) <= TOL for other in parallel):
+                return []
             edges.append((s, face))
     proposals = []
     for s, face in edges:
@@ -385,6 +465,28 @@ def _graph(strips):
     return hosts, tuple(attachments)
 
 
+def _glazed_spans(rails, glazing, budget):
+    windows = []
+    # Two full glazing bars between equal jambs can be unlabelled.
+    # Ignore the bars for face pairing and require a matching wall below.
+    short = [r for r in rails if MIN_WIDTH <= r.hi-r.lo <= MAX_WIDTH]
+    if len(short)**2 * len(rails) < budget.remaining // 2:
+        budget.spend(len(short)**2 * len(rails))
+    else:
+        short = []
+    for a, b in combinations(short, 2):
+        if (a.dim != b.dim or not 300 <= b.pos - a.pos <= 3200
+                or not MIN_WIDTH <= a.hi-a.lo <= MAX_WIDTH
+                or max(abs(a.lo-b.lo), abs(a.hi-b.hi)) > TOL):
+            continue
+        bars = [c for c in rails if c.dim != a.dim and a.lo + TOL < c.pos < a.hi - TOL
+                and abs(c.lo-a.pos) <= TOL and abs(c.hi-b.pos) <= TOL]
+        if len(bars) == 2 and all(id(c) not in glazing for c in bars):
+            windows.append((None, a, b, bars))
+            glazing.update(id(c) for c in bars)
+    return windows
+
+
 def tagged_graph(evidence, budget, unmatched=None):
     if len(evidence.records) > 5000:
         return None
@@ -397,10 +499,16 @@ def tagged_graph(evidence, budget, unmatched=None):
         return None
     budget.spend(cost)
     windows, glazing = [], set()
+    # A jamb can coincide with a longer countertop or partition. Retain
+    # individual authored spans for a second, still bar-supported match.
+    jambs = sorted((r for r in strokes if MIN_WIDTH <= r.hi-r.lo <= MAX_WIDTH), key=lambda r: (r.dim, r.pos))
     for kind, tag in tags:
         if kind != "window":
             continue
         result, bars = _windows(rails, [(kind, tag)])
+        if not result and len(jambs)**2 * len(rails) < budget.remaining // 2:
+            budget.spend(len(jambs)**2 * len(rails))
+            result, bars = _windows(rails, [(kind, tag)], jambs)
         if not result:
             if unmatched is None:
                 return None
@@ -408,25 +516,34 @@ def tagged_graph(evidence, budget, unmatched=None):
             continue
         windows.extend(result)
         glazing.update(bars)
+    windows.extend(_glazed_spans(rails, glazing, budget))
     strips = _strips(rails, glazing)
     if len(strips) > 60 or len(strips)**2 * len(tags) > budget.remaining // 2:
         return None
     budget.spend(len(strips)**2 * len(tags))
+    if len(strips)**3 > budget.remaining // 2:
+        return None
+    budget.spend(len(strips)**3)
+    _clean_junctions(strips, rails)
     for kind, tag in tags:
         if kind == "door" and not _doors(strips, rails, [(kind, tag)]):
             if unmatched is None:
                 return None
             unmatched.append(tag)
+    unlabelled = 0
     for tag, a, b, bars in windows:
         hosts = [s for s in strips if s.dim != a.dim and s.spans(a.pos, b.pos)
                  and abs(s.pos - (a.lo + a.hi)/2) <= TOL and abs(s.width - (a.hi - a.lo)) <= TOL]
         if len(hosts) != 1 or any(lo < b.pos and hi > a.pos for lo, hi, *_ in hosts[0].cuts):
+            if tag is None:
+                continue
             if unmatched is None:
                 return None
             unmatched.append(tag)
             continue
+        unlabelled += int(tag is None)
         hosts[0].cuts.append((a.pos, b.pos, "window",
-                              [tag, *a.rows, *b.rows, *(r for bar in bars for r in bar.rows)]))
+                              [*([tag] if tag else []), *a.rows, *b.rows, *(r for bar in bars for r in bar.rows)]))
     model = [r for r in evidence.records if r.source["space"]["kind"] == "model"
              and not r.source["ref"]["insertPath"]]
     caps = [r for r in model if r.source["entityType"] in ("LWPOLYLINE", "POLYLINE")
@@ -439,6 +556,6 @@ def tagged_graph(evidence, budget, unmatched=None):
     gate = len(gates) == 1 and _gate(edges, strips, rails, gates[0])
     graph = _graph(strips)
     matched = len(tags) - len(unmatched or ())
-    if graph and matched and len(graph[1]) == matched + int(gate):
+    if graph and matched and len(graph[1]) == matched + int(gate) + unlabelled:
         return graph
     return None

@@ -6,7 +6,8 @@ import re
 
 from shapely import Point, Polygon, box
 
-from .tagged_plan import TOL, Strip, _graph, _lines, _merge, _pairs, _strips
+from .rooms import semantic_label
+from .tagged_plan import TOL, Strip, _glazed_spans, _graph, _lines, _merge, _pairs, _strips
 from .wall_opening_contract import GeometryIssue, support_for
 
 
@@ -62,7 +63,7 @@ def score(run, labels, budget):
     return len(used), missing
 
 
-def _side(parts, lo, hi, a, b):
+def _side(parts, lo, hi, a, b, rails, budget):
     # Bound every unpaired interval. Preserve gaps as review evidence, never
     # classify a door or window from its width alone.
     runs = [p for p in parts if p.hi > lo and p.lo < hi]
@@ -76,9 +77,24 @@ def _side(parts, lo, hi, a, b):
         rows.extend(part.rows)
     if end < hi - TOL:
         gaps.append((end, hi))
-    if any(y-x > 1350 for x, y in gaps) or sum(y-x for x, y in gaps) > 0.6*(hi-lo):
-        return None
     p = runs[0]
+    if any(y-x > 1350 for x, y in gaps):
+        return None
+    if sum(y-x for x, y in gaps) > 0.6*(hi-lo):
+        # In a narrow WC a doorway can occupy most of a partition.
+        # Require a threshold and a full-depth jamb on the measured stub.
+        if len(gaps) != 1 or len(runs) != 1 or hi-lo > 1600:
+            return None
+        x, y = gaps[0]
+        cap = x if abs(y-hi) <= TOL else y
+        budget.spend(2*len(rails))
+        faces = [r for r in rails if r.dim == p.dim and abs(abs(r.pos-p.pos)-p.width/2) <= TOL
+                 and r.spans(lo, hi)]
+        jambs = [r for r in rails if r.dim != p.dim and abs(r.pos-cap) <= TOL
+                 and abs(r.lo-p.pos+p.width/2) <= TOL and abs(r.hi-p.pos-p.width/2) <= TOL]
+        if len(faces) != 1 or len(jambs) != 1 or y-x < 550:
+            return None
+        rows.extend([*faces[0].rows, *jambs[0].rows])
     return Strip(p.dim, p.pos, a, b, rows, p.width, inferred=gaps)
 
 
@@ -102,9 +118,28 @@ def room_graph(evidence, labels, budget):
     pairs = sum(1 for _ in _pairs(rails))
     budget.spend(4 * len(rails) * pairs + pairs**2)
     groups = [defaultdict(list), defaultdict(list)]
-    for strip in _strips(rails, set()):
+    glazing = set()
+    windows = _glazed_spans(rails, glazing, budget)
+    for strip in _strips(rails, glazing):
         groups[strip.dim][strip.pos, strip.width].append(strip)
-    axes = [list(g.values()) for g in groups]
+    # Short wall returns beside a full-depth jamb are useful for
+    # dimension-constrained rooms, but are too short for general pairing.
+    budget.spend(len(rails)**2)
+    for a, b in combinations(rails, 2):
+        width = b.pos-a.pos
+        if a.dim != b.dim or not 75 <= width <= 400:
+            continue
+        lo, hi = max(a.lo, b.lo), min(a.hi, b.hi)
+        if not width-TOL <= hi-lo < max(160, 1.5*width):
+            continue
+        budget.spend(len(rails))
+        caps = [r for r in rails if r.dim != a.dim and min(abs(r.pos-lo), abs(r.pos-hi)) <= TOL
+                and abs(r.lo-a.pos) <= TOL and abs(r.hi-b.pos) <= TOL]
+        if len(caps) == 1:
+            pos = round((a.pos+b.pos)/2, 4)
+            groups[a.dim][pos, width].append(Strip(a.dim, pos, lo, hi, a.rows+b.rows+caps[0].rows, width))
+    axes = [sorted((sorted(rows, key=lambda s: s.lo) for rows in g.values()),
+                   key=lambda rows: rows[0].pos) for g in groups]
     budget.spend(len(labels) * sum(len(g)**2 for g in axes))
     accepted, footprints = [], []
     for row, size in labels:
@@ -115,8 +150,8 @@ def room_graph(evidence, labels, budget):
             shape = box(x, y, u, v)
             if not matches(shape, size) or any(shape.intersection(p).area > 1 for p in footprints):
                 continue
-            sides = [_side(parts, y, v, bottom[0].pos, top[0].pos) for parts in (left, right)]
-            sides += [_side(parts, x, u, left[0].pos, right[0].pos) for parts in (bottom, top)]
+            sides = [_side(parts, y, v, bottom[0].pos, top[0].pos, rails, budget) for parts in (left, right)]
+            sides += [_side(parts, x, u, left[0].pos, right[0].pos, rails, budget) for parts in (bottom, top)]
             if all(sides):
                 choices.append((shape, sides))
         if len(choices) == 1:
@@ -125,23 +160,165 @@ def room_graph(evidence, labels, budget):
             accepted.append(sides)
     if not accepted:
         return None
-    graph = _assemble(accepted, evidence, tags, rails, budget)
+    graph = _assemble(accepted, evidence, tags, rails, budget, windows)
     if graph or len(accepted) == 1:
         return graph
     # A short seam or a conflicting return should only quarantine the room
     # introducing it. Rebuild from untouched segments because snapping mutates.
     retained = []
     for sides in accepted:
-        candidate = _assemble([*retained, sides], evidence, tags, rails, budget)
+        candidate = _assemble([*retained, sides], evidence, tags, rails, budget, windows)
         if candidate:
             retained.append(sides)
             graph = candidate
     return graph
 
 
-def _assemble(rooms, evidence, tags, rails, budget):
+def _arch_spans(strips, evidence, rails, budget):
+    """Join measured runs only at an annotated arch with two full jambs."""
+    budget.spend(len(evidence.records))
+    bounds = evidence.region.bounds_wcs
+    lower, upper = (evidence.transform.to_mm(bounds[key]) for key in ("min","max"))
+    labels = [r for r in evidence.records if r.anchor_mm and r.source["kind"] == "text"
+              and r.source["space"]["kind"] == "model" and r.semantic.role in ("annotation", "dimension")
+              and all(x <= v <= y for x, v, y in zip(lower, r.anchor_mm, upper))
+              and r.source["text"].strip().rstrip(".").upper() in ("ARCH", "ARCHWAY")]
+    if not labels or len(labels) > 32:
+        return []
+    spans = []
+    for a, b in combinations(strips, 2):
+        if (a.dim != b.dim or a.pos != b.pos or a.width != b.width
+                or not 600 <= b.lo-a.hi <= 4000):
+            continue
+        d = a.dim
+        budget.spend(len(labels)+len(rails))
+        names = [r for r in labels if a.hi < r.anchor_mm[d] < b.lo
+                 and abs(r.anchor_mm[1-d]-a.pos) <= 450]
+        if len(names) != 1:
+            continue
+        faces = [r for r in rails if r.dim == d and abs(abs(r.pos-a.pos)-a.width/2) <= TOL
+                 and r.spans(a.hi, b.lo)]
+        if len(faces) != 2:
+            continue
+        jambs = [r for r in rails if r.dim != d and abs(r.lo-a.pos+a.width/2) <= TOL
+                 and abs(r.hi-a.pos-a.width/2) <= TOL
+                 and a.hi-TOL <= r.pos <= b.lo+b.width/2+TOL]
+        if len(jambs) != 2:
+            continue
+        left, right = jambs
+        if (abs(left.pos-a.hi-a.width/2) > TOL or abs(right.pos-b.lo+b.width/2) > TOL
+                or not left.pos < names[0].anchor_mm[d] < right.pos):
+            continue
+        rows = [*names, *(row for rail in faces+jambs for row in rail.rows)]
+        spans.append(Strip(d, a.pos, a.hi, b.lo, rows, a.width,
+                           cuts=[(left.pos, right.pos, "opening", rows)]))
+    return spans
+
+
+def _stair_returns(arches, joined, rails, budget):
+    """Follow paired sides beyond a room to a drawn stair-bay end wall.
+
+    Treads corroborate the bay, never become walls. An isolated outline,
+    an arch label alone or a row of treads alone cannot close the bay.
+    """
+    extra = []
+    for arch in arches:
+        d = arch.dim
+        budget.spend(2*len(joined))
+        sides = [[s for s in joined if s.dim != d and abs(s.pos-x) <= TOL
+                  and s.lo <= arch.pos <= s.hi] for x in (arch.lo, arch.hi)]
+        if any(len(group) != 1 for group in sides):
+            continue
+        left, right = (group[0] for group in sides)
+        lo, hi = left.pos+left.width/2, right.pos-right.width/2
+        budget.spend(4*len(rails))
+        across = [r for r in rails if r.dim == d and abs(r.lo-lo) <= TOL and abs(r.hi-hi) <= TOL]
+        for sign in (-1, 1):
+            start = left.lo if sign < 0 else left.hi
+            if abs(start-(right.lo if sign < 0 else right.hi)) > TOL:
+                continue
+            treads = [r.pos for r in across if min(start, arch.pos) < r.pos < max(start, arch.pos)]
+            if len(treads) < 4 or sum(180 <= b-a <= 360 for a,b in zip(treads,treads[1:])) < 3:
+                continue
+            ends = [r for r in rails if r.dim == d and abs(r.lo-lo+left.width) <= TOL
+                    and abs(r.hi-hi-right.width) <= TOL and 200 <= sign*(r.pos-start) <= 2000]
+            if len(ends) != 1:
+                continue
+            end = ends[0]
+            budget.spend(5*len(rails))
+            inner = [r for r in across if 75 <= sign*(end.pos-r.pos) <= 400]
+            if not inner or max(r.pos for r in inner)-min(r.pos for r in inner) >= 75:
+                continue
+            face = max(inner, key=lambda r: abs(end.pos-r.pos))
+            width = abs(end.pos-face.pos)
+            pos = (end.pos+face.pos)/2
+            faces = [[r for r in rails if r.dim != d and abs(r.pos-x) <= TOL
+                      and r.spans(*sorted((end.pos,start+sign*side.width/2)))]
+                     for side in (left,right) for x in (side.pos-side.width/2,side.pos+side.width/2)]
+            if not all(faces):
+                continue
+            for side, a, b in ((left,faces[0],faces[1]),(right,faces[2],faces[3])):
+                side.rows.extend([*a[0].rows,*b[0].rows])
+                if sign < 0:
+                    side.lo = pos
+                else:
+                    side.hi = pos
+            extra.append(Strip(d,pos,left.pos,right.pos,end.rows+face.rows,width))
+    return extra
+
+
+def _corner_partitions(rooms, evidence, rails, budget):
+    """A labelled recess can lie inside the nominal dimensions of a room.
+
+    Require two independently measured partitions meeting each other and
+    both outside walls. Printed sizes only corroborate the corner.
+    """
+    budget.spend(len(evidence.records))
+    labels = [(row,size) for row,size in size_labels(evidence)
+              if (value := semantic_label(row.source["text"])) and value[1] in ("toilet", "store")]
+    if not labels:
+        return []
+    budget.spend(len(rails)**2)
+    pairs = list(_pairs(rails))
+    found = []
+    budget.spend(len(rooms)*len(labels))
+    for row, size in labels:
+        x,y = row.anchor_mm
+        choices = []
+        for left,right,bottom,top in rooms:
+            if not (left.pos <= x <= right.pos and bottom.pos <= y <= top.pos):
+                continue
+            if min(right.pos-left.pos, top.pos-bottom.pos) <= max(size)+400:
+                continue
+            for side, sx in ((left,1),(right,-1)):
+                for base, sy in ((bottom,1),(top,-1)):
+                    ox,oy = side.pos+sx*side.width/2,base.pos+sy*base.width/2
+                    if abs(x-ox)>max(size)+75 or abs(y-oy)>max(size)+75:
+                        continue
+                    budget.spend(2*len(pairs))
+                    xs = [p for p in pairs if p.dim == 1 and abs((p.lo if sy>0 else p.hi)-oy)<=TOL
+                          and left.pos < p.pos < right.pos and sx*(p.pos-x)>0]
+                    ys = [p for p in pairs if p.dim == 0 and abs((p.lo if sx>0 else p.hi)-ox)<=TOL
+                          and bottom.pos < p.pos < top.pos and sy*(p.pos-y)>0]
+                    budget.spend(len(xs)*len(ys))
+                    for a,b in product(xs,ys):
+                        u,v = a.pos-sx*a.width/2,b.pos-sy*b.width/2
+                        if (abs((a.hi if sy>0 else a.lo)-v)>TOL or abs((b.hi if sx>0 else b.lo)-u)>TOL
+                                or min(sx*(u-ox),sy*(v-oy)) < 600):
+                            continue
+                        actual = sorted((abs(u-ox),abs(v-oy)))
+                        if all(abs(m-n)<=max(a.width,b.width)+TOL for m,n in zip(actual,size)):
+                            choices.append((replace(a,lo=min(base.pos,b.pos),hi=max(base.pos,b.pos)),
+                                            replace(b,lo=min(side.pos,a.pos),hi=max(side.pos,a.pos))))
+        if len(choices)==1:
+            found.extend(choices[0])
+    return found
+
+
+def _assemble(rooms, evidence, tags, rails, budget, windows):
     accepted = [replace(s, rows=s.rows.copy(), cuts=[], inferred=s.inferred.copy())
                 for sides in rooms for s in sides]
+    accepted.extend(_corner_partitions(rooms, evidence, rails, budget))
     # Shared walls are one physical span. Split only at actual junctions.
     joined = []
     for s in sorted(accepted, key=lambda p: (p.dim, p.pos, p.width, p.lo)):
@@ -155,7 +332,33 @@ def _assemble(rooms, evidence, tags, rails, budget):
     budget.spend(len(joined)**2)
     if any(len(s.rows) > 450 for s in joined):
         return None
+    # Co-linear walls may step in thickness at a T. Keep their measured
+    # widths and align only when a single outside face spans the seam.
+    for a, b in combinations(joined, 2):
+        if a.dim != b.dim or min(abs(a.lo-b.hi), abs(a.hi-b.lo)) > TOL:
+            continue
+        if not TOL < abs(a.pos-b.pos) <= 40:
+            continue
+        budget.spend(len(rails))
+        outer = [r for r in rails if r.dim == a.dim and r.spans(min(a.lo,b.lo), max(a.hi,b.hi))
+                 and abs(abs(r.pos-a.pos)-a.width/2) <= TOL
+                 and abs(abs(r.pos-b.pos)-b.width/2) <= TOL]
+        if len(outer) == 1:
+            thin, thick = sorted((a,b), key=lambda s: s.width)
+            thin.pos = thick.pos
+            thin.inferred.append((thin.lo, thin.hi))
+            thin.rows.extend(outer[0].rows)
+    arches = _arch_spans(joined, evidence, rails, budget)
+    joined.extend(_stair_returns(arches, joined, rails, budget))
+    joined.extend(arches)
     _supported_cuts(joined, evidence, tags, rails, budget)
+    budget.spend(len(windows)*len(joined))
+    for _, a, b, bars in windows:
+        hosts = [s for s in joined if s.dim != a.dim and s.lo <= a.pos < b.pos <= s.hi
+                 and abs(s.pos - (a.lo+a.hi)/2) <= TOL and abs(s.width - (a.hi-a.lo)) <= TOL]
+        if len(hosts) == 1 and not any(lo < b.pos and hi > a.pos for lo, hi, *_ in hosts[0].cuts):
+            hosts[0].cuts.append((a.pos, b.pos, "window",
+                                  [*a.rows, *b.rows, *(r for bar in bars for r in bar.rows)]))
     return _graph(joined)
 
 
@@ -175,6 +378,16 @@ def _supported_cuts(strips, evidence, tags, rails, budget):
             if hi-lo < 450 or any(a < hi and b > lo for a, b, *_ in s.cuts):
                 continue
             budget.spend(len(arcs) + len(tags) + 2*len(rails))
+            # A return may mask the true jamb by one wall thickness.
+            # Trim to its full cap before checking clear width and support.
+            budget.spend(len(rails))
+            caps = [r for r in rails if r.dim != d and lo+TOL < r.pos < hi-TOL
+                    and r.spans(s.pos-s.width/2, s.pos+s.width/2)]
+            if len(caps)==1 and min(caps[0].pos-lo,hi-caps[0].pos) <= 2*s.width+TOL:
+                if caps[0].pos-lo < hi-caps[0].pos:
+                    lo = caps[0].pos
+                else:
+                    hi = caps[0].pos
             candidates = defaultdict(list)
             for kind, row in tags:
                 anchor = row.anchor_mm
@@ -195,6 +408,22 @@ def _supported_cuts(strips, evidence, tags, rails, budget):
                                 and abs(abs(leaf[n]-center[n])-(hi-lo)) <= 35):
                             candidates["door"].append(row)
                             break
+            # A terminating partition can have an uncased passage. Require
+            # a measured end cap, a return at the other end and either a
+            # threshold or a full break in both faces. Never assign a door leaf.
+            if not candidates and 550 <= hi-lo <= 1250:
+                budget.spend(2*len(rails)+len(strips))
+                caps = [r for r in rails if r.dim != d and min(abs(r.pos-lo), abs(r.pos-hi)) <= TOL
+                        and r.spans(s.pos-s.width/2, s.pos+s.width/2)]
+                returns = [r for r in strips if r.dim != d and r.lo-TOL <= s.pos <= r.hi+TOL
+                           and min(abs(r.pos+r.width/2-lo), abs(r.pos-r.width/2-hi)) <= TOL]
+                faces = [r for r in rails if r.dim == d and abs(abs(r.pos-s.pos)-s.width/2) <= TOL
+                         and min(hi,r.hi)-max(lo,r.lo) > 35]
+                paired = any(abs(c.pos-lo) <= TOL and abs(r.pos-r.width/2-hi) <= TOL
+                             or abs(c.pos-hi) <= TOL and abs(r.pos+r.width/2-lo) <= TOL
+                             for c in caps for r in returns)
+                if paired and (not faces or len(faces) == 1 and faces[0].spans(lo,hi)):
+                    candidates["opening"].extend(row for rail in caps+faces for row in rail.rows)
             if len(candidates) == 1:
                 kind, rows = next(iter(candidates.items()))
                 if kind == "door" and hi-lo < 550:

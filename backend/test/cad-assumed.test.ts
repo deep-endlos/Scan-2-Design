@@ -11,6 +11,7 @@ import {
 import { ApiError } from "../src/api/errors.js";
 import {
   assertCad3DDependencies,
+  cadImportChecks,
   prepareCadDraftEdit,
 } from "../src/repositories/cad-publication.js";
 import { completeCadValidation } from "../src/repositories/cad-validation.js";
@@ -129,6 +130,67 @@ function draft({
     },
   });
 }
+
+describe("automatic CAD preview eligibility", () => {
+  function sample(): Parameters<typeof cadImportChecks>[0] {
+    return {
+      draft: draft(),
+      trace: {
+        schemaVersion: 1,
+        sourceSha256: "a".repeat(64),
+        configSha256: "b".repeat(64),
+        overrides: {},
+        selected: {
+          unit: "mm",
+          unitEvidence: "header",
+          wallMode: "double_line",
+          wallModeDecision: "automatic",
+          regionDecision: "automatic",
+          regionWcs: { min: { x: 0, y: 0 }, max: { x: 6000, y: 4000 } },
+        },
+        elements: [],
+        unresolved: [],
+        stages: [],
+        openingAssociations: [],
+      },
+    };
+  }
+  it("keeps geometry concerns separate from unknown vertical dimensions", () => {
+    const input = sample();
+    expect(cadImportChecks(input)).toEqual(["closure"]);
+    input.trace.selected.unitEvidence = "geometry";
+    input.trace.selected.wallMode = "centerline";
+    input.draft.level.nodes[1]!.y = 100;
+    input.draft.level.walls[0]!.thicknessMm = 401;
+    expect(cadImportChecks(input)).toEqual([
+      "scale",
+      "faces",
+      "thickness",
+      "alignment",
+      "closure",
+    ]);
+  });
+  it("preserves room, opening and wall evidence for guided review", () => {
+    const input = sample();
+    input.trace.unresolved = [
+      "REVIEW_ROOM_SIZE",
+      "REVIEW_OPENING_TAG",
+      "REVIEW_INFERRED_WALL",
+    ].map((code) => ({
+      code,
+      messageKey: code,
+      sourceRefs: [],
+      candidateIds: [],
+      state: "unresolved",
+    }));
+    expect(cadImportChecks(input)).toEqual([
+      "closure",
+      "rooms",
+      "openings",
+      "inferred",
+    ]);
+  });
+});
 
 const published = (value: CadEditableDraft) =>
   ({ draft: value }) as unknown as CadPublishedDraft;

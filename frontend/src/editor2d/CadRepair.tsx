@@ -10,8 +10,10 @@ export function CadRepair({
   camera,
   level,
   dispatch,
+  onActive,
   issuePoint,
 }: {
+  onActive: (active: boolean) => void;
   issuePoint: Point | undefined;
   layer: HTMLElement;
   camera: CadPlanCamera;
@@ -19,6 +21,10 @@ export function CadRepair({
   dispatch: (command: EditorCommand) => boolean;
 }) {
   const [mode, setMode] = useState<"trace" | "box">();
+  useLayoutEffect(() => {
+    onActive(Boolean(mode));
+    return () => onActive(false);
+  }, [mode, onActive]);
   const [start, setStart] = useState<Point>();
   const [cursor, setCursor] = useState<Point>();
   const [box, setBox] = useState<[Point, Point]>();

@@ -339,6 +339,24 @@ function CadDraftStory() {
           openings[1],
         ],
         structural: [
+          ...(new URLSearchParams(location.search).has("column")
+            ? [
+                {
+                  id: "column_test",
+                  kind: "column",
+                  detectedBy: "heuristic",
+                  status: "confirmed",
+                  vertical,
+                  geometry: {
+                    shape: "rect",
+                    center: { x: 150, y: 0 },
+                    widthMm: 300,
+                    depthMm: 300,
+                    rotationDeg: 0,
+                  },
+                },
+              ]
+            : []),
           {
             id: "beam_polygon",
             kind: "beam",

@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import type { CadSourceView } from "../cad-source";
 import { isDerivedSourceRef } from "@scan-design/shared";
 import type {
   CadEditableDraft,
@@ -67,6 +68,7 @@ export function CadDraftReview({
   projectId,
   sourceId,
   originVersionId,
+  view,
   draft,
   onSelect,
   onLocate,
@@ -75,6 +77,7 @@ export function CadDraftReview({
   projectId: string;
   sourceId: string;
   originVersionId: string;
+  view?: CadSourceView | undefined;
   draft: CadEditableDraft;
   onSelect: (selection: PlanSelection) => void;
   onLocate: (point: Point) => void;
@@ -107,6 +110,35 @@ export function CadDraftReview({
     },
   ] as const;
   const trace = state && "trace" in state ? state.trace.trace : undefined;
+  // Keep the selected option centered on first open and on resume.
+  // Repeated autosaves and subsequent manual camera changes must not refit.
+  const fitted = useRef<CadSourceView | null>(null);
+  useEffect(() => {
+    if (
+      !view?.modelViewport ||
+      trace?.selected.regionDecision !== "user" ||
+      fitted.current === view
+    )
+      return;
+    // The CAD viewer can restore the full-sheet camera during overlay setup.
+    // Fit once after camera changes settle, then leave navigation to the user.
+    let timer: number;
+    const scheduleFit = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        unsubscribe();
+        if (!view.modelViewport) return;
+        view.fitRegion(trace.selected.regionWcs);
+        fitted.current = view;
+      }, 250);
+    };
+    const unsubscribe = view.modelViewport.onCameraChange(scheduleFit);
+    scheduleFit();
+    return () => {
+      unsubscribe();
+      window.clearTimeout(timer);
+    };
+  }, [view, trace]);
   const unresolvedAreas =
     trace?.unresolved.filter(
       (f) =>

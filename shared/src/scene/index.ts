@@ -25,6 +25,7 @@ export { cadSceneDependencies };
 export {
   cadCeilingIssues,
   cadOpeningClearanceIssues,
+  cadOpeningFit,
 } from "./cad-structure.js";
 
 function toScenePoint({ x, y }: Point, elevationMm: number): ScenePoint {

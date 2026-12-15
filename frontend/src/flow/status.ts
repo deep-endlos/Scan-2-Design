@@ -17,7 +17,7 @@ export const jobLabel: Record<JobKind, string> = {
   "image-inspect": "Preparing the image",
   "pdf-rasterize": "Rendering the PDF page",
   "dxf-normalize": "Extracting the floor plan",
-  "cad-process": "Processing the CAD drawing",
+  "cad-process": "Checking CAD scale, walls and rooms",
   validate: "Validating the saved floor plan",
 };
 

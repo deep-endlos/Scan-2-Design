@@ -69,6 +69,56 @@ export function validateCadPublication(
   return output;
 }
 
+/** Eligibility for automatic preview only. Final validation still runs on the saved version. */
+export function cadImportChecks({
+  draft,
+  trace,
+}: Pick<Extract<WorkerPublication, { status: "ok" }>, "draft" | "trace">) {
+  const { walls, nodes, rooms } = draft.level;
+  const points = new Map(nodes.map((node) => [node.id, node]));
+  const codes = new Set(trace.unresolved.map((item) => item.code));
+  const checks: NonNullable<CadPublishedDraft["importChecks"]> = [];
+  if (trace.selected.unitEvidence === "geometry") checks.push("scale");
+  if (trace.selected.wallMode !== "double_line") checks.push("faces");
+  if (walls.some((w) => w.thicknessMm < 75 || w.thicknessMm > 400))
+    checks.push("thickness");
+  if (
+    walls.some((w) => {
+      const a = points.get(w.startNodeId),
+        b = points.get(w.endNodeId);
+      return !a || !b || Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) > 6;
+    })
+  )
+    checks.push("alignment");
+  if (
+    !rooms.length ||
+    codes.has("INCOMPLETE_TOPOLOGY") ||
+    codes.has("UNEXPLAINED_WALL_GAP")
+  )
+    checks.push("closure");
+  if (
+    ["REVIEW_PARTIAL_PLAN", "REVIEW_ROOM_LABEL", "REVIEW_ROOM_SIZE"].some(
+      (code) => codes.has(code),
+    )
+  )
+    checks.push("rooms");
+  if (
+    codes.has("REVIEW_OPENING_TAG") ||
+    trace.openingAssociations.some(
+      (o) => o.state === "unresolved" || o.state === "unsupported",
+    )
+  )
+    checks.push("openings");
+  if (
+    codes.has("REVIEW_INFERRED_WALL") ||
+    trace.elements.some(
+      (e) => e.kind === "wall" && e.thicknessBasis === "nominal",
+    )
+  )
+    checks.push("inferred");
+  return checks;
+}
+
 function invalidPublication() {
   return new ApiError(
     422,

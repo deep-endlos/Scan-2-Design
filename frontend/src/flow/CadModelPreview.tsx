@@ -174,6 +174,12 @@ export function CadModelPreview({
           {otherOpenings > 0 &&
             ` · ${otherOpenings} other opening${otherOpenings === 1 ? "" : "s"}`}
         </p>
+        {partial && (
+          <p className="notice">
+            This preview includes only recovered geometry. Compare the room
+            boundaries in 2D before continuing.
+          </p>
+        )}
         {result.ok ? (
           <div className="model-panel">
             <Suspense fallback={<p role="status">Building the 3D preview…</p>}>
