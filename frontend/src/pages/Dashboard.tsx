@@ -25,6 +25,9 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
   const [listError, setListError] = useState<string>();
   const [form, setForm] = useState<Project | "new">();
   const [saving, setSaving] = useState(false);
+  const [starter, setStarter] = useState<
+    "rectangle" | "one-bedroom" | "upload"
+  >("upload");
   const [formError, setFormError] = useState<string>();
 
   useEffect(() => {
@@ -82,7 +85,9 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         setForm(undefined);
         refresh();
       } else {
-        const created = await request("createProject", { body });
+        const created = await request("createProject", {
+          body: starter === "upload" ? body : { ...body, starter },
+        });
         onOpen(created.id);
       }
     } catch (error) {
@@ -111,11 +116,24 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         <div>
           <p className="eyebrow">Scan To Design</p>
           <h1>Your projects</h1>
-          <p>
-            Bring a floor plan into 3D. Upload a drawing, refine the layout, and
-            review your model.
-          </p>
-          <button type="button" className="primary" onClick={() => edit("new")}>
+          <p>Draw your own home or import a floor plan to explore it in 3D.</p>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setStarter("rectangle");
+              edit("new");
+            }}
+          >
+            Draw floor plan
+          </button>{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setStarter("upload");
+              edit("new");
+            }}
+          >
             New project
           </button>
         </div>
@@ -138,6 +156,45 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
           <h2 id="project-form-title">
             {form === "new" ? "Create a project" : "Edit project details"}
           </h2>
+          {form === "new" && (
+            <div className="starter-options">
+              {(["upload", "rectangle", "one-bedroom"] as const).map(
+                (key, i) => (
+                  <button
+                    key={key}
+                    aria-pressed={key === starter}
+                    onClick={() => setStarter(key)}
+                  >
+                    <svg
+                      width="60"
+                      height="42"
+                      viewBox="0 0 60 42"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path
+                        d={
+                          [
+                            "M12 26v10h36V26M30 28V5m-9 10 9-10 9 10",
+                            "M6 4H54V38H6Z",
+                            "M6 4H54V38H6ZM32 4v12m0 6v16M32 24h22M6 17h10m8 0h8",
+                          ][i]
+                        }
+                      />
+                    </svg>
+                    {
+                      [
+                        "Upload CAD or image",
+                        "Rectangle · 8 × 6 m",
+                        "1 BHK · 8 × 6 m",
+                      ][i]
+                    }
+                  </button>
+                ),
+              )}
+            </div>
+          )}
           <form
             onSubmit={(event) => void submit(event)}
             key={form === "new" ? form : form.id}
@@ -210,7 +267,7 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         {result?.items.length === 0 && (
           <div className="panel empty">
             <h3>No projects yet</h3>
-            <p>Create a project to upload your first floor plan.</p>
+            <p>Start from a rectangle, a 1 BHK or an uploaded plan.</p>
           </div>
         )}
         {!!result?.items.length && (

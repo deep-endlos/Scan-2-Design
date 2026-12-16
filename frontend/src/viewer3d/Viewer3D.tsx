@@ -11,6 +11,8 @@ import { makeViewerRuntime } from "./runtime.js";
 import "./viewer3d.css";
 
 export interface Viewer3DProps {
+  studio?: boolean;
+  preset?: { mode: "orbit" | "top" };
   scene: SceneModel;
   selection?: SceneSelection | null;
   sectionMode?: SectionMode;
@@ -22,6 +24,8 @@ export interface Viewer3DProps {
 }
 
 export function Viewer3D({
+  studio = false,
+  preset,
   scene,
   selection,
   sectionMode,
@@ -61,8 +65,10 @@ export function Viewer3D({
     if (!element) return;
     let viewer: ReturnType<typeof makeViewerRuntime>;
     try {
-      viewer = makeViewerRuntime(element, (pick) =>
-        events.current.onPick?.(pick),
+      viewer = makeViewerRuntime(
+        element,
+        (pick) => events.current.onPick?.(pick),
+        studio,
       );
     } catch {
       setFailed(true);
@@ -78,7 +84,7 @@ export function Viewer3D({
       runtime.current = null;
       viewer.dispose();
     };
-  }, [attempt]);
+  }, [attempt, studio]);
 
   useEffect(() => {
     if (runtime.current)
@@ -101,6 +107,12 @@ export function Viewer3D({
     if (!fitted.current) fitted.current = runtime.current.fit();
   }, [attempt, scene, materials, selection, hideCeilings, maxLevelIndex]);
 
+  useEffect(() => {
+    if (!preset || !runtime.current) return;
+    if (preset.mode === "top") runtime.current.topDown();
+    else runtime.current.orbit();
+    runtime.current.fit();
+  }, [preset, attempt]);
   function toggleCeilings() {
     setLocalHideCeilings(!hideCeilings);
     onSectionModeChange?.({ ...sectionMode, hideCeilings: !hideCeilings });

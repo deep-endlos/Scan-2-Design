@@ -29,10 +29,9 @@
     "@mlightcad/mtext-renderer": "0.13.10",
     "@mlightcad/three-renderer": "1.8.2",
     "@scan-design/shared": "file:../shared",
-    "konva": "10.12.0",
+    "pixi.js": "8.23.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-konva": "19.3.2",
     "three": "0.186.1"
   },
   "devDependencies": {

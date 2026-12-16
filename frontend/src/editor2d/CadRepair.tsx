@@ -104,7 +104,7 @@ export function CadRepair({
         aria-pressed={mode === "trace"}
         onClick={() => reset(mode === "trace" ? undefined : "trace")}
       >
-        Trace over CAD
+        Trace segment
       </button>
       <button
         type="button"

@@ -28,7 +28,7 @@ export function useSource(project: ProjectDetails, enabled: boolean) {
   const expiresAt = source?.underlay?.expiresAt;
 
   useEffect(() => {
-    if (!sourceId || !enabled) return;
+    if (!sourceId || !enabled || project.source==="draw") return;
     const controller = new AbortController();
     setFailure(undefined);
     void request("getSource", {

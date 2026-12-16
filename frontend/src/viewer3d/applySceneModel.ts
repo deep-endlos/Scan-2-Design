@@ -26,6 +26,8 @@ const COLORS: Record<SceneMaterialRole, string> = {
   window: "#8499A3",
   glass: "#78B7CC",
   opening: "#C4B9AA",
+  lawn: "#7FA65A",
+  paving: "#CFC8BC",
 };
 
 interface ModelState {
@@ -50,13 +52,29 @@ function materialFor(
     `scan-design:${role}`,
     scene,
   );
-  material.baseColor = Color3.FromHexString(COLORS[role]).toLinearSpace();
+  const studio = scene.getMeshByName("studio-grid") !== null;
+  // One studio theme, as in Coohom: structure blends with the white walls,
+  // and doors and window frames share a single charcoal joinery finish.
+  const palette: Partial<Record<SceneMaterialRole, string>> = studio
+    ? {
+        wall: "#f2f2f1",
+        column: "#efefed",
+        beam: "#ededeb",
+        floor: "#d7c6af",
+        door: "#3a3f45",
+        window: "#3a3f45",
+        glass: "#d3e6ee",
+      }
+    : {};
+  material.baseColor = Color3.FromHexString(
+    palette[role] ?? COLORS[role],
+  ).toLinearSpace();
   material.metallic = 0;
   material.roughness = role === "window" ? 0.66 : 0.86;
   // Seen from above when enabled. Wall sides stay single-sided for picking.
   material.backFaceCulling = role !== "ceiling";
   if (role === "glass") {
-    material.alpha = 0.38;
+    material.alpha = studio ? 0.42 : 0.38;
     material.roughness = 0.18;
     material.transparencyMode = Material.MATERIAL_ALPHABLEND;
     material.doubleSided = true;

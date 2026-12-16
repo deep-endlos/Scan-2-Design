@@ -882,7 +882,7 @@ main.shell {
   }
   .cad-source-panel:has(.cad-trace-start) .cad-drawing-panel > :is(form,details,.cad-check) { grid-column:2; }
 }
-/* CAD drawing workspace. Keep the source iframe and Konva on a common viewport. */
+/* CAD drawing workspace. Keep the source iframe and PixiJS on a common viewport. */
 .draw-palette {
   background:#fff; color:#263143; font: 13px/1.4 system-ui,sans-serif;
   padding:16px 12px; border:1px solid #dde3eb; border-radius:8px;
@@ -933,3 +933,6 @@ main.shell {
   .cad-tool-dock .draw-palette h3,.cad-tool-dock small {display:none;}
   .cad-tool-dock button {min-width:72px;}
 }
+.starter-options{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}
+.starter-options button{display:flex;gap:12px;align-items:center;background:#f7f9fc;border:1px solid #dce3ec;padding:14px}
+.starter-options button[aria-pressed=true]{background:#eaf3ff;color:#195fc0;border-color:#2477ea}

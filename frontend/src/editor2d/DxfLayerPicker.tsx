@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Circle, Group, Layer, Line, Stage } from "./canvasPrimitives";
+import { PreviewCanvas } from "./canvasPrimitives";
 import {
   dxfUnitsSchema,
   layerRoleSchema,
@@ -12,7 +12,7 @@ import {
   type Point,
 } from "@scan-design/shared";
 import { boundsOf, fitPlan } from "./coordinates";
-import { useViewportWidth } from "./PlanCanvas";
+import { useViewportWidth } from "./viewport";
 import "./editor.css";
 
 export interface DxfLayerPickerProps {
@@ -89,51 +89,31 @@ export function DxfLayerPicker({
         aria-label="DXF layer preview"
       >
         {width > 0 && primitives?.length ? (
-          <Stage width={width} height={height}>
-            <Layer listening={false}>
-              <Group
-                x={camera.x}
-                y={camera.y}
-                scaleX={camera.scale}
-                scaleY={camera.scale}
-              >
-                {primitives.map((primitive, index) => {
-                  if (hidden.has(primitive.layer)) return null;
-                  const stroke = colors.get(primitive.layer) ?? palette[0];
-                  const style = { stroke, strokeWidth: 1.4 / camera.scale };
-                  switch (primitive.kind) {
-                    case "segment":
-                      return (
-                        <Line
-                          key={index}
-                          {...style}
-                          points={pointsFor([primitive.a, primitive.b])}
-                        />
-                      );
-                    case "polyline":
-                      return (
-                        <Line
-                          key={index}
-                          {...style}
-                          points={pointsFor(primitive.points)}
-                          closed={primitive.closed}
-                        />
-                      );
-                    case "circle":
-                      return (
-                        <Circle
-                          key={index}
-                          {...style}
-                          x={primitive.center.x}
-                          y={-primitive.center.y}
-                          radius={primitive.radius}
-                        />
-                      );
-                  }
-                })}
-              </Group>
-            </Layer>
-          </Stage>
+          <PreviewCanvas
+            width={width}
+            height={height}
+            paint={(ctx) => {
+              ctx.translate(camera.x, camera.y);
+              ctx.scale(camera.scale, camera.scale);
+              ctx.lineWidth = 1.4 / camera.scale;
+              for (const p of primitives) {
+                if (hidden.has(p.layer)) continue;
+                ctx.strokeStyle = colors.get(p.layer) ?? palette[0];
+                ctx.beginPath();
+                if (p.kind === "circle")
+                  ctx.arc(p.center.x, -p.center.y, p.radius, 0, 2 * Math.PI);
+                else {
+                  const coords = pointsFor(
+                    p.kind === "segment" ? [p.a, p.b] : p.points,
+                  );
+                  for (let i = 0; i < coords.length; i += 2)
+                    ctx.lineTo(coords[i]!, coords[i + 1]!);
+                  if (p.kind === "polyline" && p.closed) ctx.closePath();
+                }
+                ctx.stroke();
+              }
+            }}
+          />
         ) : (
           <p>
             {preview

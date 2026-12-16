@@ -9,6 +9,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Rendering/edgesRenderer.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import { CreateLineSystem } from "@babylonjs/core/Meshes/Builders/linesBuilder.js";
 import type { ScenePick, SceneSelection } from "@scan-design/shared/contracts";
 
 const NORTH_UP_ALPHA = -Math.PI / 2;
@@ -43,16 +44,39 @@ function isSelected(
 export function makeViewerRuntime(
   canvas: HTMLCanvasElement,
   onPick: (pick: ScenePick) => void,
+  studio = false,
 ) {
   const engine = new Engine(canvas, true);
   let disposeResize: (() => void) | undefined;
   try {
     const scene = new Scene(engine);
-    scene.clearColor = new Color4(0.91, 0.93, 0.94, 1);
+    scene.clearColor = studio
+      ? new Color4(0.955, 0.964, 0.975, 1)
+      : new Color4(0.91, 0.93, 0.94, 1);
+    const grid = studio
+      ? CreateLineSystem(
+          "studio-grid",
+          {
+            lines: Array.from({ length: 121 }, (_, i) => {
+              const x = (i - 60) / 2;
+              return [
+                [new Vector3(x, -0.12, -30), new Vector3(x, -0.12, 30)],
+                [new Vector3(-30, -0.12, x), new Vector3(30, -0.12, x)],
+              ];
+            }).flat(),
+          },
+          scene,
+        )
+      : undefined;
+    if (grid) {
+      grid.isPickable = false;
+      grid.color = new Color3(0.882, 0.905, 0.93);
+      grid.alpha = 0.65;
+    }
     const camera = new ArcRotateCamera(
       "scan-design:camera",
       -Math.PI * 0.67,
-      Math.PI * 0.29,
+      Math.PI * (studio ? 0.19 : 0.29),
       12,
       Vector3.Zero(),
       scene,
@@ -183,6 +207,10 @@ export function makeViewerRuntime(
         const verticalFov = camera.fov / 2;
         const horizontalFov = Math.atan(Math.tan(verticalFov) * aspect);
         camera.setTarget(min.add(max).scale(0.5), false, false, true);
+        if (grid) {
+          grid.position.x = Math.round(camera.target.x);
+          grid.position.z = Math.round(camera.target.z);
+        }
         camera.radius =
           (radius / Math.sin(Math.min(verticalFov, horizontalFov))) * 1.07;
         camera.lowerRadiusLimit = 0.1;
@@ -190,6 +218,12 @@ export function makeViewerRuntime(
         camera.minZ = Math.max(0.01, radius / 2500);
         camera.maxZ = Math.max(100, camera.upperRadiusLimit + radius * 4);
         return true;
+      },
+      orbit() {
+        camera.inertialAlphaOffset = 0;
+        camera.inertialBetaOffset = 0;
+        camera.alpha = -Math.PI * 0.67;
+        camera.beta = Math.PI * 0.19;
       },
       topDown() {
         camera.inertialAlphaOffset = 0;

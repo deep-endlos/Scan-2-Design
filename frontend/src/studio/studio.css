@@ -1,0 +1,804 @@
+body:has(.fp-studio) {
+  overflow: hidden;
+}
+.fp-studio {
+  --accent: #1672fa;
+  --edge: #e7ebf1;
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-columns: clamp(245px, 20vw, 308px) 1fr clamp(232px, 17vw, 294px);
+  grid-template-rows: 58px clamp(174px, 25vh, 285px) minmax(0, 1fr);
+  gap: 1px;
+  background: var(--edge);
+  font:
+    13px/1.4 "Segoe UI",
+    sans-serif;
+  color: #263042;
+  text-align: left;
+  letter-spacing: normal;
+  isolation: isolate;
+}
+.fp-studio * {
+  box-sizing: border-box;
+}
+.fp-studio button,
+.fp-studio a {
+  font: inherit;
+  border: 0;
+  background: white;
+  color: #394559;
+  border-radius: 5px;
+  padding: 8px 12px;
+  min-height: 0;
+  box-shadow: none;
+  text-decoration: none;
+  transition: background 0.12s;
+}
+.fp-studio button:disabled {
+  opacity: 0.42;
+}
+.fp-studio button:hover:not(:disabled),
+.fp-studio button[aria-pressed="true"] {
+  background: #e3efff;
+  color: #1268ec;
+  transform: none;
+}
+.fp-studio > header {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  background: white;
+  padding: 0 16px;
+  box-shadow: 0 2px 12px #18273b09;
+  z-index: 4;
+}
+.fp-studio > header a {
+  font-size: 18px;
+  font-weight: 750;
+  padding: 0;
+}
+.fp-studio > header a span {
+  color: #118570;
+}
+.fp-studio > header strong {
+  max-width: 23vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-studio > header div {
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fp-studio > header small {
+  color: #708097;
+  font-size: 12px;
+  margin-left: 8px;
+}
+.fp-studio button.fp-review {
+  color: white;
+  background: var(--accent);
+  font-weight: 600;
+}
+.fp-library,
+.fp-side {
+  background: white;
+  overflow: auto;
+  scrollbar-width: thin;
+  z-index: 2;
+}
+.fp-library {
+  grid-column: 1;
+  grid-row: 2/4;
+  box-shadow: 3px 0 15px #26344508;
+  z-index: 5;
+}
+.fp-studio h2 {
+  font:
+    650 17px "Segoe UI",
+    sans-serif;
+  letter-spacing: 0;
+  text-transform: capitalize;
+  padding: 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--edge);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.fp-library details {
+  border: 0;
+  padding: 0 12px 10px;
+  margin: 0;
+}
+.fp-library summary {
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+  padding: 15px 0 9px;
+}
+.fp-library summary:after {
+  content: "⌄";
+  float: right;
+  color: #8391a4;
+}
+.fp-library details[open] summary:after {
+  transform: rotate(180deg);
+}
+.fp-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.fp-tiles > div > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  height: clamp(78px, 10vh, 98px);
+  font-size: 11.5px;
+  line-height: 1.18;
+  padding: 5px 1px;
+  background: #f6f7f9;
+  gap: 7px;
+  border-radius: 3px;
+}
+.fp-tiles svg {
+  width: 46px;
+  height: 46px;
+}
+.fp-tiles i {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  border: 3px solid transparent;
+  border-bottom-color: #8c99ab;
+  border-right-color: #8c99ab;
+}
+.fp-menu {
+  position: fixed;
+  z-index: 9;
+  background: white;
+  border-radius: 6px;
+  box-shadow: 0 7px 30px #20304b29;
+  min-width: 195px;
+  padding: 4px;
+}
+.fp-menu button {
+  width: 100%;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fp-menu svg {
+  width: 22px;
+  height: 22px;
+}
+.fp-side {
+  grid-row: 3;
+  grid-column: 3;
+}
+.fp-properties label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 400;
+  color: #5c6776;
+  margin: 14px 15px;
+  gap: 4px;
+  font-size: 12px;
+}
+.fp-properties strong {
+  font-weight: 600;
+  color: #364257;
+}
+.fp-properties label span {
+  border: 1px solid #dce2ea;
+  border-radius: 4px;
+  padding-right: 6px;
+  font-size: 11px;
+  color: #8994a3;
+}
+.fp-properties input,
+.fp-properties select {
+  border: 1px solid #dce2ea;
+  color: #35445b;
+  font:
+    13px "Segoe UI",
+    sans-serif;
+  max-width: 113px;
+  min-width: 0;
+  padding: 7px;
+  width: auto;
+  min-height: 0;
+  border-radius: 4px;
+  text-transform: capitalize;
+}
+.fp-properties span input {
+  width: 77px;
+  border: 0;
+  text-align: right;
+  appearance: textfield;
+}
+.fp-properties h3 {
+  margin: 20px 0 0;
+  font-size: 14px;
+  letter-spacing: normal;
+  border-top: 1px solid var(--edge);
+  padding: 16px 15px 0;
+}
+.fp-side p {
+  font-size: 12px;
+  margin: 15px;
+  color: #63758e;
+}
+.fp-properties button.fp-delete {
+  background: #fff0ed;
+  color: #bf422f;
+  margin: 14px;
+}
+.fp-center,
+.fp-main {
+  grid-area: 2/2/4/3;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.fp-center {
+  z-index: 2;
+  pointer-events: none;
+}
+.fp-center > * {
+  pointer-events: auto;
+}
+.fp-view {
+  position: relative;
+  overflow: hidden;
+  background: #f6f8fa;
+}
+.fp-mini {
+  grid-area: 2/3;
+  min-width: 0;
+  min-height: 0;
+  border-bottom: 4px solid var(--edge);
+}
+.fp-mini .fp-label {
+  font-size: 9px;
+}
+.fp-mini .fp-label small,
+.fp-mini .sd-viewer3d__toolbar {
+  display: none;
+}
+.fp-studio button.fp-expand {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  color: var(--accent);
+  font-weight: bold;
+  background: #ffffffd9;
+  box-shadow: 0 1px 3px #1b2a4026;
+}
+.fp-studio button.fp-expand:hover:not(:disabled) {
+  background: white;
+}
+.fp-view .sd-viewer3d {
+  height: 100%;
+  min-height: 0;
+}
+.fp-view .sd-viewer3d__toolbar,
+.fp-controls,
+.fp-zoom,
+.fp-switch,
+.fp-error {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  background: white;
+  padding: 4px;
+  gap: 3px;
+  border-radius: 7px;
+  box-shadow: 0 3px 16px #25375716;
+}
+.fp-view .sd-viewer3d__toolbar,
+.fp-zoom {
+  bottom: 18px;
+  right: 16px;
+}
+.fp-switch {
+  bottom: 18px;
+  left: 16px;
+  font-weight: 650;
+}
+.fp-switch span {
+  padding: 0 12px;
+  border-right: 1px solid var(--edge);
+}
+.fp-controls {
+  left: 16px;
+  top: 15px;
+}
+.fp-controls span {
+  padding: 0 9px;
+  color: #425772;
+}
+.fp-error {
+  top: 76px;
+  left: 16px;
+  max-width: 90%;
+  color: #a33d22;
+  padding: 12px;
+}
+.fp-plane,
+.fp-pixi,
+.fp-pixi canvas,
+.fp-source {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.fp-plane {
+  background-image:
+    linear-gradient(#d3deea6b 1px, transparent 1px),
+    linear-gradient(90deg, #d3deea6b 1px, transparent 1px);
+}
+.fp-pixi span {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+.fp-label {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+  text-transform: capitalize;
+  color: #28364a;
+}
+.fp-label small {
+  display: block;
+  font-weight: 400;
+  color: #526178;
+  margin-top: 2px;
+  text-transform: none;
+}
+.fp-dim {
+  display: flex;
+  justify-content: center;
+  height: 7px;
+  align-items: center;
+  border-inline: 1px solid #636970;
+  color: #394049;
+  font-size: 11px;
+  text-shadow: 0 0 3px white;
+}
+.fp-dim b {
+  padding: 0 6px;
+}
+.fp-dim:before,
+.fp-dim:after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid #69707a7a;
+}
+.fp-length {
+  color: #1559c4;
+  font-weight: 650;
+  text-shadow:
+    0 0 2px white,
+    0 0 3px white;
+}
+.fp-view > p {
+  margin: 64px 16px;
+}
+.fp-source .cad-drawing-panel,
+.fp-source .cad-drawing-viewport,
+.fp-source .cad-source {
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.fp-source .cad-drawing-panel > :not(.cad-drawing-viewport, p),
+.fp-source .cad-source > :not(.cad-source__drawing) {
+  display: none;
+}
+.fp-source {
+  background: #e9edf0;
+}
+/* Same treatment as the Konva overlay: dark-blue CAD linework on a light
+   field at full strength, under an adjustable wash drawn by the plan layer. */
+.fp-source .cad-source__drawing {
+  background: #e9edf0;
+}
+
+.fp-view.fp-mini .sd-viewer3d__toolbar {
+  display: none;
+}
+.fp-studio .fp-properties label span {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.fp-studio .fp-properties label span input[type="number"] {
+  min-height: 0;
+  width: 78px;
+  border: 0;
+  padding: 7px;
+}
+.fp-studio .fp-properties label > input:not([type]) {
+  width: 100px;
+  min-height: 0;
+  padding: 7px;
+  border-color: #dce2ea;
+}
+.fp-studio button.fp-expand {
+  justify-content: flex-start;
+  z-index: 2;
+}
+.fp-label {
+  background: none;
+  padding: 0;
+  text-shadow:
+    0 0 2px white,
+    0 0 3px white,
+    0 0 4px white;
+}
+@media (max-width: 1000px) {
+  .fp-studio {
+    grid-template-columns: 186px 1fr 207px;
+  }
+  .fp-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fp-studio > header {
+    gap: 8px;
+  }
+  .fp-studio > header strong {
+    display: none;
+  }
+  .fp-properties label {
+    margin: 10px 6px;
+  }
+  .fp-studio button {
+    padding: 7px;
+  }
+  .fp-controls span {
+    max-width: 165px;
+  }
+}
+@media (max-width: 740px) {
+  .fp-studio {
+    grid-template-columns: 98px 1fr;
+    grid-template-rows: 54px 1fr 180px;
+  }
+  .fp-tiles {
+    grid-template-columns: 1fr;
+  }
+  .fp-main,
+  .fp-center {
+    grid-area: 2/2;
+  }
+  .fp-mini {
+    grid-area: 3/1;
+  }
+  .fp-side {
+    grid-area: 3/2;
+  }
+  .fp-library {
+    grid-row: 2;
+  }
+  .fp-studio > header small,
+  .fp-studio > header a span,
+  .fp-studio > header div button:nth-child(3) {
+    display: none;
+  }
+  .fp-studio > header {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .fp-studio > header a {
+    font-size: 12px;
+  }
+  .fp-studio h2 {
+    font-size: 13px;
+    padding: 6px;
+  }
+  .fp-zoom,
+  .fp-view .sd-viewer3d__toolbar {
+    bottom: 60px;
+  }
+  .fp-label {
+    font-size: 10px;
+  }
+}
+.fp-switch details {
+  position: relative;
+}
+.fp-switch summary {
+  list-style: none;
+  padding: 6px;
+  cursor: pointer;
+  color: #69809c;
+}
+.fp-switch details > div {
+  position: absolute;
+  bottom: 42px;
+  left: -70px;
+  width: 152px;
+  display: grid;
+  background: white;
+  box-shadow: 0 4px 22px #192f541c;
+  border-radius: 6px;
+  padding: 6px;
+}
+.fp-switch details label {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  padding: 7px;
+  font-weight: 500;
+}
+.fp-switch details input {
+  accent-color: #1672fa;
+}
+.fp-no-names .fp-label,
+.fp-no-dims .fp-dim {
+  display: none;
+}
+
+.fp-studio:has(.fp-checks) {
+  grid-template-columns: clamp(232px, 19vw, 298px) minmax(0, 1fr) clamp(
+      290px,
+      23vw,
+      365px
+    );
+}
+.fp-studio .fp-checks,
+.fp-tool {
+  padding: 14px;
+  border-bottom: 1px solid var(--edge);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fp-studio .fp-checks h2,
+.fp-tool h3 {
+  font-size: 15px;
+  margin: 0 0 12px;
+  padding: 0 0 10px;
+}
+.fp-studio .fp-checks h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.fp-studio .fp-checks fieldset,
+.fp-studio .fp-checks .panel,
+.fp-studio .fp-checks .notice {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 10px;
+  box-shadow: none;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.fp-checks .section-heading,
+.fp-checks .sd2d-actions,
+.fp-checks .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fp-studio .fp-checks p,
+.fp-tool p {
+  margin: 6px 0;
+}
+.fp-studio .fp-checks label,
+.fp-studio .fp-tool label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin: 8px 0;
+  font-weight: 500;
+}
+.fp-studio .fp-tool input,
+.fp-studio .fp-tool select,
+.fp-studio .fp-checks input,
+.fp-studio .fp-checks select {
+  max-width: 55%;
+  min-width: 0;
+  min-height: 0;
+  accent-color: var(--accent);
+  font-size: 12px;
+}
+.fp-studio .fp-checks button:not(.fp-review),
+.fp-studio .fp-tool button {
+  color: #1b60be;
+  background: #f0f5ff;
+  padding: 7px 9px;
+  margin: 3px 3px 3px 0;
+  font-weight: 550;
+  font-size: 12px;
+}
+.fp-studio .fp-checks button:hover,
+.fp-studio .fp-tool button:hover {
+  background: #d7e9ff;
+}
+.fp-studio .fp-checks button.fp-review {
+  margin: 10px 0;
+  width: 100%;
+}
+.fp-studio .fp-checks summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.fp-studio .fp-checks [role="alert"] {
+  color: #ac3018;
+}
+.fp-source .cad-source__drawing {
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+/* Same blueprint treatment the Konva overlay used: the dark CAD canvas
+   becomes a light-blue field with deep-blue linework. */
+.fp-view:not(.fp-source-only):not(.fp-repairing) .cad-source__frame {
+  filter: grayscale(1) invert(1) sepia(0.4) hue-rotate(175deg) saturate(3);
+}
+.fp-repairing .fp-plane,
+.fp-source-only .fp-plane {
+  visibility: hidden;
+}
+.fp-source-only .cad-source > :not(.cad-source__drawing) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.fp-source-only .fp-source {
+  top: 64px;
+}
+.fp-source .cad-source__status {
+  pointer-events: auto;
+  z-index: 4;
+}
+.fp-controls {
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+}
+.fp-studio .fp-controls button {
+  padding: 7px 9px;
+}
+.fp-pixi .fp-marker {
+  background: #c13324;
+  color: white;
+  border: 2px solid white;
+  box-shadow: 0 0 0 7px #ea594444;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font: bold 16px/20px sans-serif;
+  text-align: center;
+}
+.fp-plane:focus-within .fp-pixi {
+  outline: none;
+}
+.fp-view .fp-pixi:focus-visible {
+  outline: 2px solid #4686ef;
+  outline-offset: -2px;
+}
+@media (max-width: 740px) {
+  .fp-studio:has(.fp-checks) {
+    grid-template-columns: 98px 1fr;
+  }
+}
+
+.fp-steps svg {
+  display: block;
+  width: 120px;
+  margin: 4px 15px 0;
+}
+.fp-steps ol {
+  margin: 8px 15px 0 32px;
+  padding: 0;
+  font-size: 12px;
+  color: #3d4b5f;
+}
+.fp-steps li + li {
+  margin-top: 4px;
+}
+.fp-steps > div {
+  display: flex;
+  gap: 8px;
+  margin: 0 15px 8px;
+}
+.fp-pixi span.fp-hint {
+  font-size: 12px;
+  transform: translate(0, 0);
+  color: #2f6a16;
+}
+
+/* Grouped dimension fields in the narrow side panel: label above a
+   full-width input, two per row, one per row when the panel is tight. */
+.fp-studio .fp-side .sd2d-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px 12px;
+  margin: 8px 0;
+}
+.fp-studio .fp-side .sd2d-fields > label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  color: #4b5a6e;
+  line-height: 1.25;
+  overflow-wrap: normal;
+}
+.fp-studio .fp-side .sd2d-fields > label > :is(input, select) {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.fp-studio .fp-side .sd2d-clearance {
+  margin: 10px 0;
+  border-radius: 0 6px 6px 0;
+  overflow-wrap: normal;
+}
+.fp-studio .fp-side .sd2d-clearance label {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.fp-studio .fp-side .sd2d-clearance input[type="range"] {
+  max-width: none;
+  width: 100%;
+}
+.fp-studio .fp-side .sd2d-clearance strong {
+  display: block;
+}
+.fp-studio .fp-side fieldset legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+/* Room names can be dragged within their room. */
+.fp-pixi span.fp-label.fp-drag {
+  pointer-events: auto;
+  cursor: move;
+  border-radius: 4px;
+  padding: 1px 4px;
+  touch-action: none;
+}
+.fp-pixi span.fp-label.fp-drag:hover {
+  outline: 1px dashed #1672fa80;
+}
+/* Overall plan width and depth, outside the walls. */
+.fp-dim.fp-extent {
+  color: #384e93;
+  border-color: #536cb7;
+  font-weight: 650;
+}
+.fp-dim.fp-extent:before,
+.fp-dim.fp-extent:after {
+  border-color: #536cb7;
+}
