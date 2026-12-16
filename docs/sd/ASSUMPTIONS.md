@@ -68,3 +68,10 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - Reviewable geometry is saved as a draft. Its registration and extraction trace remain pinned across immutable edits. A preview is provisional and the existing review and final validation gates still apply. Visual settings are local to the editor session.
 - Measured wall returns can bound a stair bay or a corner WC. A stair bay describes floor space only. Inferred passages and arch spans stay generic openings until reviewed. Printed size matches measure dimensional agreement only.
 - A drawing tool with reusable fixtures is the planned step before Design Studio. This release retains the current validated route until that tool is scoped.
+
+## Integrated CAD drawing workspace
+
+- Extraction v3.9 and the drawing palette use the same CAD draft or registered manual floor plan. Geometry stays in absolute millimetres. CAD guides are temporary viewer data. Changing the visible layers or zoom never changes saved geometry.
+- The room type enum adds outdoor. A room of that type keeps its floor and omits its ceiling. The API, worker and frontend must use the updated shared package together. Existing v3.8 records retain their producer version. A fresh extraction is required to apply new recognition.
+- An outdoor space still needs a closed boundary. The engine treats a labelled open yard and veranda with no paired divider as one space. Generic openings do not imply door swings. Segmented arcs, square columns, straight beams and standard openings use the existing geometry contracts.
+- The CAD wall tool measures 75 to 400 mm parallel faces. Thicker measured masonry in an assisted import requires review. Restricted drawing tools do not confer an automatic import pass. The provisional 3D sketch does not change validation status.

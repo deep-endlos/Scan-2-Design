@@ -422,7 +422,7 @@ def _gate(edges, strips, rails, tag):
     return False
 
 
-def _graph(strips):
+def _graph(strips, *, preserve_stagger=False):
     # Snap to the return axis only within the thickness of its drawn faces.
     joints = [[] for _ in strips]
     for i, s in enumerate(strips):
@@ -432,6 +432,9 @@ def _graph(strips):
             if (s.lo - other.width/2 - TOL <= other.pos <= s.hi + other.width/2 + TOL
                     and other.lo - s.width/2 - TOL <= s.pos <= other.hi + s.width/2 + TOL):
                 joints[i].append(other.pos)
+                if preserve_stagger:
+                    s.lo, s.hi = min(s.lo, other.pos), max(s.hi, other.pos)
+                    continue
                 if abs(s.lo - other.pos) <= other.width/2 + TOL:
                     s.lo = other.pos
                 if abs(s.hi - other.pos) <= other.width/2 + TOL:

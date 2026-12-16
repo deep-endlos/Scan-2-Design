@@ -244,13 +244,14 @@ function ProjectFlow({
       persistedCadDraft && !review
         ? validateFloorplan(persistedCadDraft, {
             stage: "review",
+            cadStructures: publishedCad?.draft.level.structural,
             requireRoomAgreement: true,
           }).issues.filter(
             (issue) =>
               issue.code === "OPEN_ROOM_LOOP" && issue.severity === "error",
           )
         : [],
-    [persistedCadDraft, review],
+    [persistedCadDraft, publishedCad, review],
   );
   const final = saved?.validation?.final;
   const approved = status === "ready_for_design" && !!final?.report.passed;
@@ -493,6 +494,28 @@ function ProjectFlow({
     );
   }
 
+  const [snapLines, setSnapLines] = useState<{ a: Point; b: Point }[]>([]);
+  useEffect(() => {
+    const view = matchingDrawing?.view;
+    const factor = registration?.measurement.mmPerDrawingUnit;
+    if (!modelSpace || !view?.modelViewport || !factor || !cameraLink) {
+      setSnapLines([]);
+      return;
+    }
+    const scale = ({ x, y }: Point) => ({ x: x * factor, y: y * factor });
+    const update = () =>
+      setSnapLines(
+        view.modelViewport
+          ? (view.getSnapLines?.() ?? []).map(({ a, b }) => ({
+              a: scale(a),
+              b: scale(b),
+            }))
+          : [],
+      );
+    update();
+    return view.onLayersChange(update);
+  }, [matchingDrawing, registration, modelSpace, cameraLink]);
+  const [toolDock, setToolDock] = useState<HTMLDivElement | null>(null);
   const modelVisible =
     (step === "model" && (!!review?.report.passed || approved)) ||
     (step === "studio" && approved);
@@ -640,6 +663,9 @@ function ProjectFlow({
         </button>
       )}
       <div className={isCad ? "cad-comparison" : undefined}>
+        {editorVisible && isCad && (
+          <div className="cad-tool-dock" ref={setToolDock} />
+        )}
         {showCadSource && sourceId && (
           <section
             className="panel cad-source-panel"
@@ -893,6 +919,8 @@ function ProjectFlow({
                   <PlanEditor
                     key={`${id}:${save.base?.sourceId}`}
                     document={editorDocument}
+                    snapLines={snapLines}
+                    toolDock={toolDock}
                     onChange={save.edit}
                     {...(save.acknowledgedDraft
                       ? { acknowledgedDraft: save.acknowledgedDraft }

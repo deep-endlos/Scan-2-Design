@@ -90,6 +90,49 @@ const fixture = (name: keyof typeof floorplanFixtures) =>
 const codes = (plan: FloorplanDocument, stage: "review" | "final" = "review") =>
   validate(plan, { stage }).issues.map(({ code }) => code);
 
+describe("Column junctions",()=>{
+ it("connects perpendicular ends inside a full-height column without changing hosts",()=>{
+ const pairs=rectangle(0,0,5000,4000);
+ pairs[0]![1]=point(4885,0);
+ pairs[1]![0]=point(5000,190);
+ const level=levelFromPairs(pairs);
+ const column:Level["structural"][number]={id:"column_test",kind:"column",detectedBy:"user",status:"confirmed",confidence:1,geometry:{shape:"rect",center:point(5000,0),widthMm:230,depthMm:380,rotationDeg:0},elevation:{bottomMm:0,topMm:2700}};
+ level.structural=[column];
+ const original=structuredClone(level);
+ expect(roomsFor(level)).toHaveLength(1);
+ expect(codes(document(level))).not.toContain("OPEN_ROOM_LOOP");
+ expect(level).toEqual(original);
+ column.elevation.topMm=900;
+ expect(roomsFor(level)).toHaveLength(0);
+ column.elevation.topMm=2700;
+ column.status="dismissed";
+ expect(codes(document(level))).toContain("OPEN_ROOM_LOOP");
+ });
+ it("joins collinear walls that stop on opposite faces of a column",()=>{
+ const pairs=rectangle(0,0,6000,4000);
+ const left=pairs.pop()!;
+ pairs.push([left[0],point(0,2200)],[point(0,1800),left[1]]);
+ const level=levelFromPairs(pairs);
+ level.structural=[{id:"column_inline",kind:"column",detectedBy:"user",status:"confirmed",confidence:1,geometry:{shape:"rect",center:point(0,2000),widthMm:230,depthMm:400,rotationDeg:0},elevation:{bottomMm:0,topMm:2700}}];
+ const original=structuredClone(level);
+ expect(roomsFor(level)).toHaveLength(1);
+ const found=codes(document(level));
+ expect(found).not.toContain("OPEN_ROOM_LOOP");
+ expect(found).not.toContain("DANGLING_WALL");
+ expect(level).toEqual(original);
+ level.structural[0]!.status="suggested";
+ expect(codes(document(level))).toContain("OPEN_ROOM_LOOP");
+ });
+ it("handles three ends on a CAD polygon and refuses a real gap",()=>{
+ const level=levelFromPairs([...rectangle(0,0,6000,4000).slice(1),[point(0,0),point(2885,0)],[point(3115,0),point(6000,0)],[point(3000,190),point(3000,4000)]]);
+ const column={id:"column_polygon",kind:"column",detectedBy:"heuristic",status:"confirmed",geometry:{shape:"polygon",outline:rectangle(2885,-190,230,380).map(([p])=>p),holes:[]},vertical:{status:"user_confirmed",datum:"level_floor",confirmationId:"confirm_test",bottomMm:0,topMm:2700,sourceRefs:[]}} as const;
+ const options={cadStructures:[{...column, geometry:{...column.geometry,holes:[]},vertical:{...column.vertical,sourceRefs:[]}}]};
+ expect(roomsFor(level,options)).toHaveLength(2);
+ level.nodes.find(n=>n.y===190)!.y=300;
+ expect(roomsFor(level,options)).toHaveLength(1);
+ });
+});
+
 describe("wall graph", () => {
   const segment = (wallId: string, a: Point, b: Point, thicknessMm = 150) => ({
     a,

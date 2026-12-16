@@ -882,3 +882,54 @@ main.shell {
   }
   .cad-source-panel:has(.cad-trace-start) .cad-drawing-panel > :is(form,details,.cad-check) { grid-column:2; }
 }
+/* CAD drawing workspace. Keep the source iframe and Konva on a common viewport. */
+.draw-palette {
+  background:#fff; color:#263143; font: 13px/1.4 system-ui,sans-serif;
+  padding:16px 12px; border:1px solid #dde3eb; border-radius:8px;
+}
+.draw-palette h2 { font-size:17px; margin:0 0 12px; }
+.draw-palette h3 { font-size:13px; margin:14px 0 8px; }
+.draw-palette section {border-top:1px solid #e9edf3; margin:14px 0;}
+.draw-palette section > div {display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:5px;}
+.draw-palette button {
+  display:grid;justify-items:center;gap:6px;align-content:center;min-height:76px;
+  padding:6px 2px;background:#f5f7fa;color:#374252;border:1px solid transparent;
+  border-radius:4px;font:500 11px/1.25 system-ui,sans-serif;
+}
+.draw-palette button:hover:not(:disabled),.draw-palette button[aria-pressed=true] {
+  background:#e6f1ff;color:#1459bd;border-color:#8ebcff;
+}
+.draw-palette label {display:flex;align-items:center;gap:6px;font-size:13px;}
+.draw-palette small {color:#59667a;}
+.draw-live .sd-viewer3d {min-height:230px;height:265px;}
+.draw-live .sd-viewer3d__canvas {min-height:140px;}
+.draw-live .sd-viewer3d__toolbar {padding:4px;gap:4px;}
+.draw-live .sd-viewer3d__toolbar button {min-height:26px;font-size:11px;padding:4px;}
+.cad-comparison:has(.cad-tool-dock) .panel {border-radius:6px;padding:10px;border-color:#dfe5ec;}
+.cad-comparison:has(.cad-tool-dock) .editor-panel h2 {font-size:16px;}
+.cad-comparison:has(.cad-tool-dock) .sd2d-actions button[aria-pressed=true] {background:#196bdd;border-color:#196bdd;}
+.cad-comparison:has(.cad-tool-dock) .cad-source__controls {font-size:12px;gap:5px;}
+.cad-comparison:has(.cad-tool-dock) .cad-source__controls :is(button,select) {font-size:12px;min-height:30px;padding:5px 8px;}
+.cad-comparison:has(.cad-tool-dock) :is(.sd2d-actions button,.sd2d-inspector button) {border-radius:4px;font-size:12px;}
+.cad-comparison:has(.cad-tool-dock) .sd2d-inspector {border-radius:5px;background:white;}
+.cad-comparison:has(.cad-tool-dock) .sd2d-fields {grid-template-columns:repeat(2,minmax(0,1fr));}
+@media(min-width:1100px) {
+  .cad-comparison:has(.cad-tool-dock):has(.cad-source-panel:not([hidden])):has(.editor-panel:not([hidden])) {
+    grid-template-columns:clamp(198px,16vw,266px) minmax(0,1fr) minmax(0,1fr);
+    gap:8px; background:#edf1f6; padding:8px;
+  }
+  .cad-comparison:has(.cad-tool-dock):has(.cad-source-panel:not([hidden])):has(.sd2d-canvas[data-overlay]):has(.editor-panel:not([hidden])) {
+    grid-template-columns:clamp(198px,16vw,266px) minmax(0,1fr) clamp(326px,23vw,400px);
+  }
+  .cad-tool-dock {position:sticky;top:8px;max-height:calc(100dvh - 16px);overflow:auto;}
+  .cad-comparison:has(.cad-tool-dock) .cad-drawing-viewport {height:calc(100dvh - 125px);}
+  .cad-comparison:has(.cad-tool-dock) .cad-plan-pane {max-height:calc(100dvh - 16px);overflow:auto;position:sticky;top:8px;}
+}
+@media(max-width:1099px){
+  .cad-tool-dock {grid-column:1/-1;}
+  .cad-tool-dock .draw-palette {display:flex;overflow-x:auto;align-items:center;gap:12px;padding:6px;}
+  .cad-tool-dock .draw-palette section {margin:0;flex:none;border:0;}
+  .cad-tool-dock .draw-palette section>div {display:flex;}
+  .cad-tool-dock .draw-palette h3,.cad-tool-dock small {display:none;}
+  .cad-tool-dock button {min-width:72px;}
+}

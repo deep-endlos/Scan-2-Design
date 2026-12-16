@@ -21,7 +21,7 @@ import type {
   SourceRecord,
   WorkerResult,
 } from "@scan-design/shared";
-import { detectRooms } from "@scan-design/shared/geometry";
+import { columnJunctions, detectRooms } from "@scan-design/shared/geometry";
 import { ApiError } from "../api/errors.js";
 
 type WorkerPublication = Extract<
@@ -286,14 +286,17 @@ export function prepareCadDraftEdit(
       throw protectedEvidence(structure.id, "structural.confidence");
   }
   const planar = projectCadDraft(draft).levels[0]!;
+  const options = {cadStructures:level.structural};
   const sameWalls =
+    !columnJunctions(planar,options).joins.length &&
+    isDeepStrictEqual(level.structural,previous.structural) &&
     isDeepStrictEqual(level.nodes, previous.nodes) &&
     isDeepStrictEqual(level.walls, previous.walls);
   const edits = new Map(level.rooms.map((room) => [room.id, room]));
   const rooms = (
     sameWalls
       ? previous.rooms
-      : detectRooms({ ...planar, rooms: previous.rooms })
+      : detectRooms({ ...planar, rooms: previous.rooms }, options)
   ).map((room) => {
     const edit = edits.get(room.id);
     // The shared geometry engine omits optional holes on a simple polygon.

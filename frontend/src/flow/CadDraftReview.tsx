@@ -116,7 +116,7 @@ export function CadDraftReview({
   useEffect(() => {
     if (
       !view?.modelViewport ||
-      trace?.selected.regionDecision !== "user" ||
+      !trace?.selected.regionWcs ||
       fitted.current === view
     )
       return;
@@ -128,7 +128,12 @@ export function CadDraftReview({
       timer = window.setTimeout(() => {
         unsubscribe();
         if (!view.modelViewport) return;
-        view.fitRegion(trace.selected.regionWcs);
+        const { min, max } = trace.selected.regionWcs;
+        const gutter = Math.max(max.x - min.x, max.y - min.y) * 0.045;
+        view.fitRegion({
+          min: { x: min.x - gutter, y: min.y - gutter },
+          max: { x: max.x + gutter, y: max.y + gutter },
+        });
         fitted.current = view;
       }, 250);
     };

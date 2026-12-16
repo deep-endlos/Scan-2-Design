@@ -9,6 +9,8 @@ import {
 } from "@mlightcad/cad-simple-viewer";
 import {
   AcDbLayout,
+  AcDbLine,
+  AcDbPolyline,
   AcGeBox2d,
   acdbHostApplicationServices,
 } from "@mlightcad/data-model";
@@ -278,6 +280,58 @@ async function open(
       return (
         view.getLayers().find((row) => row.name === name)?.visible === visible
       );
+    },
+    getSnapLines() {
+      assertModel();
+      const visible = new Set(
+        view
+          .getLayers()
+          .filter((l) => l.visible)
+          .map((l) => l.name),
+      );
+      const lines: {
+        a: { x: number; y: number };
+        b: { x: number; y: number };
+      }[] = [];
+      const add = (
+        a: { x: number; y: number } | undefined,
+        b: { x: number; y: number } | undefined,
+      ) => {
+        if (
+          a &&
+          b &&
+          isFinitePoint(a) &&
+          isFinitePoint(b) &&
+          (a.x !== b.x || a.y !== b.y)
+        )
+          lines.push({ a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } });
+      };
+      let remaining = 50000;
+      for (const entity of db.tables.blockTable.modelSpace.newIterator()) {
+        if (--remaining < 0) break;
+        if (
+          !visible.has(entity.layer) ||
+          /(?:^|[-_ ])(?:dim|dims|dimensions|text|furn|furniture|hatch|anno)(?:$|[-_ ])/i.test(
+            entity.layer,
+          )
+        )
+          continue;
+        if (entity instanceof AcDbLine) add(entity.startPoint, entity.endPoint);
+        if (entity instanceof AcDbPolyline) {
+          const count = entity.numberOfVertices;
+          for (
+            let i = 0;
+            i < count - (entity.closed ? 0 : 1) && --remaining >= 0;
+            i++
+          )
+            if (!entity.getBulgeAt(i))
+              add(
+                entity.getPointAtParam(i),
+                entity.getPointAtParam((i + 1) % count),
+              );
+        }
+      }
+      return lines;
     },
     fitDrawing() {
       assertActive();

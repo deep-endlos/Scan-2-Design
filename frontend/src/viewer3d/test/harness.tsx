@@ -245,6 +245,35 @@ export const viewerTest = {
       ? { metadata: hit.pickedMesh?.metadata, y: hit.pickedPoint?.y }
       : null;
   },
+  arcNormals() {
+    const doc = structuredClone(singleWall);
+    const level = doc.levels[0]!;
+    level.openings = [];
+    level.nodes = Array.from({ length: 7 }, (_, i) => ({
+      id: "node_" + i,
+      x: 3000 * Math.cos((i * Math.PI) / 6),
+      y: 3000 * Math.sin((i * Math.PI) / 6),
+    }));
+    level.walls = level.nodes.slice(1).map((node, i) => ({
+      ...level.walls[0]!,
+      id: "wall_" + i,
+      startNodeId: level.nodes[i]!.id,
+      endNodeId: node.id,
+    }));
+    const meshes = applySceneModel(active(), buildSceneModel(doc));
+    return ["A", "B"].map((side) => {
+      const mesh = meshes.get("wall:wall_0:" + side)!;
+      const points = mesh.getVerticesData("position")!;
+      const normals = mesh.getVerticesData("normal")!;
+      let minimum = 1;
+      for (let i = 0; i < points.length; i += 3) {
+        const x = points[i]!, z = points[i + 2]!;
+        const dot = (x * normals[i]! + z * normals[i + 2]!) / Math.hypot(x, z);
+        minimum = Math.min(minimum, side === "A" ? -dot : dot);
+      }
+      return { minimum, vertices: points.length / 3 };
+    });
+  },
   pickCount: () => reports.length,
   lookAtBothSides(fromNorth: boolean, glass = false) {
     const view = camera();

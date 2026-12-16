@@ -446,3 +446,236 @@ test("previews column conflicts, snaps and applies a reversible opening fix", as
   await page.getByRole("button", { name: "Apply fix" }).click();
   await expect(offset).toHaveValue("1300");
 });
+
+test("draws paired CAD faces, hosts a window, adds fixtures and undoes a rectangle together", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft");
+  const tool = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const click = async (x: number, y: number) => {
+    const view = page.locator("[data-plan-viewport]");
+    await view.scrollIntoViewIfNeeded();
+    const box = (await view.boundingBox())!;
+    await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+  };
+  const read = async () =>
+    JSON.parse((await page.getByTestId("cad-draft").textContent())!).level;
+  await tool("CAD wall");
+  await click(0.5, 0.5);
+  expect((await read()).walls.at(-1).thicknessMm).toBe(200);
+  await tool("Window");
+  await click(0.5, 0.5);
+  expect((await read()).openings.at(-1).wallId).toBe(
+    (await read()).walls.at(-1).id,
+  );
+  await tool("Column");
+  await click(0.4, 0.3);
+  expect((await read()).structural.at(-1).kind).toBe("column");
+  await tool("Beam");
+  await click(0.4, 0.3);
+  await click(0.6, 0.3);
+  expect((await read()).structural.at(-1).kind).toBe("beam");
+  await tool("Room");
+  await click(0.43, 0.62);
+  await click(0.61, 0.84);
+  expect((await read()).walls.length).toBe(6);
+  await tool("Outdoor area");
+  await click(0.5, 0.72);
+  expect((await read()).rooms[0].type).toBe("outdoor");
+  await tool("Undo");
+  await tool("Undo");
+  expect((await read()).walls.length).toBe(2);
+  const beforeArc = await read();
+  await tool("Arc wall");
+  await click(0.4, 0.7);
+  await click(0.6, 0.7);
+  await click(0.5, 0.79);
+  expect((await read()).walls.length).toBeGreaterThan(4);
+  const drawn = await read();
+  // The curve is one object: dragging its handle reshapes every chord in a
+  // single edit, and no wall is added or removed.
+  await tool("Select");
+  const view = page.locator("[data-plan-viewport]");
+  const box = (await view.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.79);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.74, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  const bent = await read();
+  expect(bent.walls).toEqual(drawn.walls);
+  expect(bent.nodes).not.toEqual(drawn.nodes);
+  await tool("Undo");
+  expect((await read()).nodes).toEqual(drawn.nodes);
+  // Click the body away from the handle and remove the entire arc.
+  await click(0.55, 0.773);
+  await page.keyboard.press("Delete");
+  expect((await read()).walls).toEqual(beforeArc.walls);
+  expect((await read()).nodes).toEqual(beforeArc.nodes);
+  await tool("Undo");
+  expect((await read()).walls).toEqual(drawn.walls);
+  expect((await read()).nodes).toEqual(drawn.nodes);
+  await click(0.5, 0.79);
+  await tool("Delete selected");
+  expect((await read()).walls).toEqual(beforeArc.walls);
+  await tool("Undo");
+  await tool("Undo");
+  expect((await read()).walls.length).toBe(2);
+});
+
+test("auto-pans while a wall end is held at the edge of the view", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft");
+  const view = page.locator("[data-plan-viewport]");
+  const read = async () =>
+    JSON.parse((await page.getByTestId("cad-draft").textContent())!).level;
+  const draw = async (hold: number) => {
+    await page
+      .getByRole("button", { name: "Straight wall", exact: true })
+      .click();
+    // Without CAD snapping the wall end follows the pointer exactly.
+    const snap = page.getByRole("checkbox", { name: "Snap to CAD" });
+    if (await snap.isChecked()) await snap.uncheck();
+    await view.scrollIntoViewIfNeeded();
+    // Measure after choosing the tool: its controls shift the canvas.
+    const box = (await view.boundingBox())!;
+    const at = (x: number) =>
+      [box.x + box.width * x, box.y + box.height * 0.5] as const;
+    const before = (await read()).walls.length;
+    await page.mouse.click(...at(0.3));
+    await page.mouse.move(...at(0.995), { steps: 4 });
+    await page.waitForTimeout(hold);
+    await page.mouse.click(...at(0.995));
+    const level = await read();
+    expect(level.walls.length).toBe(before + 1);
+    const wall = level.walls.at(-1);
+    const [a, b] = [wall.startNodeId, wall.endNodeId].map((id: string) =>
+      level.nodes.find((node: { id: string }) => node.id === id),
+    );
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  };
+  const quick = await draw(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const held = await draw(700);
+  expect(held).toBeGreaterThan(quick * 1.5);
+});
+
+test("pans the linked CAD camera with the Pan tool and the middle button", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft&linked");
+  const camera = async () =>
+    JSON.parse((await page.getByTestId("cad-camera").textContent())!) as {
+      centerMm: { x: number; y: number };
+    };
+  const view = page.locator("[data-plan-viewport]");
+  // Measure right before dragging: toolbar clicks can scroll the page.
+  const drag = async (
+    dx: number,
+    dy: number,
+    button: "left" | "middle" = "left",
+  ) => {
+    await view.scrollIntoViewIfNeeded();
+    const box = (await view.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button });
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.mouse.up({ button });
+  };
+
+  await page.getByRole("button", { name: "Pan", exact: true }).click();
+  const start = await camera();
+  await drag(200, 100);
+  const panned = await camera();
+  // Dragging right and down moves the view centre left and up in plan mm.
+  expect(panned.centerMm.x).toBeLessThan(start.centerMm.x - 1000);
+  expect(panned.centerMm.y).toBeGreaterThan(start.centerMm.y + 500);
+
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await drag(-150, 0, "middle");
+  expect((await camera()).centerMm.x).toBeGreaterThan(panned.centerMm.x + 1000);
+
+  // Drag blank space in Select mode without changing the drawing.
+  await page.getByRole("button", { name: "Fit to view", exact: true }).click();
+  await view.scrollIntoViewIfNeeded();
+  const blank = (await view.boundingBox())!;
+  const before = await camera();
+  const draft = await page.getByTestId("cad-draft").textContent();
+  await page.mouse.move(blank.x + 12, blank.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(blank.x + 132, blank.y + 92, { steps: 6 });
+  await page.mouse.up();
+  expect((await camera()).centerMm.x).toBeLessThan(before.centerMm.x - 500);
+  expect(await page.getByTestId("cad-draft").textContent()).toBe(draft);
+
+  // Auto-pan while a node is dragged against the edge of the linked view.
+  await page.getByRole("button", { name: "Fit to view", exact: true }).click();
+  await view.scrollIntoViewIfNeeded();
+  const box = (await view.boundingBox())!;
+  const read = async () =>
+    JSON.parse((await page.getByTestId("cad-draft").textContent())!).level;
+  const level = await read();
+  const node = level.nodes[0];
+  const fitted = await camera();
+  const scale = 1 / (fitted as unknown as { mmPerCssPixel: number }).mmPerCssPixel;
+  const at = {
+    x: box.x + box.width / 2 + (node.x - fitted.centerMm.x) * scale,
+    y: box.y + box.height / 2 - (node.y - fitted.centerMm.y) * scale,
+  };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 4, at.y, { steps: 8 });
+  await page.waitForTimeout(600);
+  const during = await camera();
+  await page.mouse.up();
+  expect(during.centerMm.x).toBeGreaterThan(fitted.centerMm.x + 500);
+  const moved = (await read()).nodes.find((n: { id: string }) => n.id === node.id);
+  // The node lands under the pointer, beyond the original right edge.
+  expect(moved.x).toBeGreaterThan(node.x + (box.width / 2) / scale);
+});
+
+test("auto-pans at the window edge when the canvas continues below the fold", async ({
+  page,
+}) => {
+  await page.goto("/?story=cad-draft&linked");
+  const camera = async () =>
+    JSON.parse((await page.getByTestId("cad-camera").textContent())!) as {
+      centerMm: { x: number; y: number };
+      mmPerCssPixel: number;
+    };
+  await page.getByRole("button", { name: "Fit to view", exact: true }).click();
+  const view = page.locator("[data-plan-viewport]");
+  const read = async () =>
+    JSON.parse((await page.getByTestId("cad-draft").textContent())!).level;
+  // The topmost node stays in sight in the short window.
+  const node = (await read()).nodes.reduce(
+    (a: { y: number }, b: { y: number }) => (b.y > a.y ? b : a),
+  );
+  const fitted = await camera();
+  // Scroll so the node sits near the top of a short window and the canvas
+  // bottom is out of sight.
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await view.evaluate((element) =>
+    window.scrollBy(0, element.getBoundingClientRect().top - 10),
+  );
+  const box = (await view.boundingBox())!;
+  expect(box.y + box.height).toBeGreaterThan(420);
+  const scale = 1 / fitted.mmPerCssPixel;
+  const at = {
+    x: box.x + box.width / 2 + (node.x - fitted.centerMm.x) * scale,
+    y: box.y + box.height / 2 - (node.y - fitted.centerMm.y) * scale,
+  };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x, 416, { steps: 8 });
+  await page.waitForTimeout(600);
+  const during = await camera();
+  await page.mouse.up();
+  // Dragging down past the visible edge scrolls the plan up (centre y falls).
+  expect(during.centerMm.y).toBeLessThan(fitted.centerMm.y - 500);
+});

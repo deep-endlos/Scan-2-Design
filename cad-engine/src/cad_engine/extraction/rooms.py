@@ -13,6 +13,8 @@ from .model import Axis, Budget, Diagnostics, SpatialIndex, XY, cross, dot, poin
 from .walls import Run
 
 _ROOM_TERMS = {
+    "BED RM": "bedroom", "SIT OUT": "balcony", "DRAWING": "living", "WASH": "utility",
+    "DRESS": "other", "CHOWK": "other", "LIV DIN": "living", "VER": "balcony",
     "LIVING": "living", "LIVING HALL": "living", "LOBBY": "passage", "LIVING ROOM": "living", "LOUNGE": "living",
     "BEDROOM": "bedroom", "BED ROOM": "bedroom", "BED": "bedroom", "GUEST BEDROOM": "bedroom",
     "MASTER BEDROOM": "master_bedroom", "MASTER BED ROOM": "master_bedroom",
@@ -55,7 +57,7 @@ def semantic_label(text: str) -> tuple[str, str] | None:
             continue
         normalized = " ".join(re.findall(r"[A-Z0-9]+", _fold(value).upper()))
         normalized = re.sub(r" (?:NO )?\d{1,3}$", "", normalized)
-        if normalized in _ROOM_TERMS and not re.search(r"[=×'\"/]|\d\s*[-xX]\s*\d", value):
+        if normalized in _ROOM_TERMS and (normalized == "LIV DIN" or not re.search(r"[=×'\"/]|\d\s*[-xX]\s*\d", value)):
             found.append((value, _ROOM_TERMS[normalized]))
     return found[0] if found and len(set(found)) == 1 else None
 

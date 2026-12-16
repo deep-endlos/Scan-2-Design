@@ -1,4 +1,4 @@
-import { structureOutline } from "@scan-design/shared/geometry";
+import { structureOutline, type ArcChain } from "@scan-design/shared/geometry";
 import {
   Circle,
   Group,
@@ -26,6 +26,7 @@ import {
   pointAlong,
 } from "./coordinates";
 import type { PlanSelection } from "./commands";
+import type { Node as KonvaNode } from "konva/lib/Node";
 
 export const selectedColor = "#087e85";
 const wallColor = "#263b4a";
@@ -90,14 +91,33 @@ export function RasterImage({
   );
 }
 
+function solidSpans(length: number, gaps: [number, number][]) {
+  const spans: [number, number][] = [];
+  let start = 0;
+  for (const [from, to] of gaps.sort(([a], [b]) => a - b)) {
+    if (from > start) spans.push([start, Math.min(length, from)]);
+    start = Math.max(start, to);
+    if (start >= length) break;
+  }
+  if (start < length) spans.push([start, length]);
+  return spans;
+}
+
 interface PlanDrawingProps {
   level: Level;
   cadLevel?: CadLevel | undefined;
   scale: number;
   selection: PlanSelection | null;
   onPick: (selection: PlanSelection) => void;
-  onNodePreview: (id: string, point: Point) => void;
+  onNodePreview: (id: string, point: Point, target: KonvaNode) => void;
   onNodeMove: (id: string, point: Point) => void;
+  arcs: readonly ArcChain[];
+  /** Inner nodes of curved walls. They move only with the whole curve. */
+  hiddenNodes?: ReadonlySet<string> | undefined;
+  /** One curvature handle per curved wall, keyed by the curve's first wall. */
+  arcHandles?: readonly { key: string; point: Point }[] | undefined;
+  onArcPreview?: (key: string, point: Point, target: KonvaNode) => void;
+  onArcMove?: (key: string, point: Point) => void;
   canDrag: boolean;
   showNodes: boolean;
   dimensions: boolean;
@@ -112,6 +132,11 @@ export const PlanDrawing = memo(function PlanDrawing({
   onPick,
   onNodePreview,
   onNodeMove,
+  arcs,
+  hiddenNodes,
+  arcHandles,
+  onArcPreview,
+  onArcMove,
   canDrag,
   showNodes,
   dimensions,
@@ -138,6 +163,11 @@ export const PlanDrawing = memo(function PlanDrawing({
     group.push(opening);
     byWall.set(opening.wallId, group);
   }
+  const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
+  const arcByWall = new Map<string, ArcChain>();
+  for (const arc of arcs) for (const id of arc.wallIds) arcByWall.set(id, arc);
+  const selectedArc =
+    selection?.type === "wall" ? arcByWall.get(selection.id) : undefined;
   const selected = (type: PlanSelection["type"], id: string) =>
     selection?.type === type && selection.id === id;
 
@@ -223,7 +253,21 @@ export const PlanDrawing = memo(function PlanDrawing({
             onTap={() => onPick({ type: "room", id: room.id })}
           >
             <Shape
-              fill={selected("room", room.id) ? "#9ad8d3aa" : "#fffdf7b8"}
+              fill={
+                selected("room", room.id)
+                  ? "#a2d7ffbb"
+                  : !cadLevel
+                    ? "#fffdf7b8"
+                    : room.type === "balcony" || room.type === "outdoor"
+                      ? "#dee8d6b8"
+                      : room.type === "bathroom" ||
+                          room.type === "toilet" ||
+                          room.type === "utility"
+                        ? "#ecf6fbc4"
+                        : room.type === "bedroom"
+                          ? "#f4e6d5bf"
+                          : "#fffdf8bd"
+              }
               fillRule="evenodd"
               sceneFunc={(context, shape) => {
                 context.beginPath();
@@ -265,7 +309,109 @@ export const PlanDrawing = memo(function PlanDrawing({
         const b = nodes.get(wall.endNodeId);
         if (!a || !b) return null;
         const length = distance(a, b);
-        const active = selected("wall", wall.id);
+        const arc = arcByWall.get(wall.id);
+        const active = arc ? selectedArc === arc : selected("wall", wall.id);
+        if (arc) {
+          if (arc.wallIds[0] !== wall.id) return null;
+          // Canvas y points down. The midpoint determines which sweep to
+          // draw, including major arcs that cross the angle discontinuity.
+          const center = flipY(arc.center);
+          const angle = (p: Point) =>
+            Math.atan2(arc.center.y - p.y, p.x - arc.center.x);
+          const start = angle(nodes.get(arc.nodeIds[0]!)!);
+          const middle = angle(arc.mid);
+          const half = Math.atan2(
+            Math.sin(middle - start),
+            Math.cos(middle - start),
+          );
+          const length = 2 * Math.abs(half) * arc.radius;
+          // Project each opening's chord stations onto the curve, keeping
+          // its original host and direction for independent opening edits.
+          const gaps: [number, number][] = [];
+          const sign = Math.sign(half);
+          const tau = 2 * Math.PI;
+          const station = (point: Point) =>
+            ((sign * (angle(point) - start) + tau) % tau) * arc.radius;
+          for (const id of arc.wallIds) {
+            const host = walls.get(id)!;
+            const from = nodes.get(host.startNodeId)!;
+            const to = nodes.get(host.endNodeId)!;
+            const chord = distance(from, to);
+            const at = (offset: number) =>
+              station(
+                offset <= 0
+                  ? from
+                  : offset >= chord
+                    ? to
+                    : pointAlong(from, to, offset),
+              );
+            for (const opening of byWall.get(id) ?? []) {
+              const near = at(opening.offsetMm);
+              const far = at(opening.offsetMm + opening.widthMm);
+              gaps.push([Math.min(near, far), Math.max(near, far)]);
+            }
+          }
+          const spans = solidSpans(length, gaps);
+          const pick = () => onPick({ type: "wall", id: wall.id });
+          const labelRadius = arc.radius + wall.thicknessMm / 2 + 14 / scale;
+          return (
+            <Group key={wall.id} name="arc-wall" onClick={pick} onTap={pick}>
+              {[true, false].map((outline) => (
+                <Shape
+                  key={String(outline)}
+                  listening={!outline}
+                  stroke={
+                    active ? selectedColor : outline ? "#283344" : "#adb5be"
+                  }
+                  strokeWidth={wall.thicknessMm + (outline ? 2 / scale : 0)}
+                  hitStrokeWidth={Math.max(wall.thicknessMm, 12 / scale)}
+                  sceneFunc={(context, shape) => {
+                    context.beginPath();
+                    for (const [from, to] of spans) {
+                      const a = start + (sign * from) / arc.radius;
+                      const b = start + (sign * to) / arc.radius;
+                      context.moveTo(
+                        center.x + arc.radius * Math.cos(a),
+                        center.y + arc.radius * Math.sin(a),
+                      );
+                      context.arc(
+                        center.x,
+                        center.y,
+                        arc.radius,
+                        a,
+                        b,
+                        half < 0,
+                      );
+                    }
+                    context.strokeShape(shape);
+                  }}
+                />
+              ))}
+              {dimensions && (active || length * scale >= 86) && (
+                <Text
+                  x={center.x + labelRadius * Math.cos(middle)}
+                  y={center.y + labelRadius * Math.sin(middle)}
+                  offsetX={50 / scale}
+                  offsetY={6 / scale}
+                  width={100 / scale}
+                  text={
+                    cadLevel
+                      ? Math.round(length) + " mm"
+                      : dimensionLabel(length)
+                  }
+                  fontSize={11 / scale}
+                  fontStyle="bold"
+                  align="center"
+                  fill="#455968"
+                  stroke="white"
+                  strokeWidth={2 / scale}
+                  fillAfterStrokeEnabled
+                  listening={false}
+                />
+              )}
+            </Group>
+          );
+        }
         if (!length)
           return (
             <Circle
@@ -278,18 +424,13 @@ export const PlanDrawing = memo(function PlanDrawing({
             />
           );
         const openings = byWall.get(wall.id) ?? [];
-        openings.sort((first, second) => first.offsetMm - second.offsetMm);
-        let start = 0;
-        const segments: [number, number][] = [];
-        for (const opening of openings) {
-          const offset = Math.min(length, opening.offsetMm);
-          if (offset > start) segments.push([start, offset]);
-          start = Math.max(
-            start,
-            Math.min(length, opening.offsetMm + opening.widthMm),
-          );
-        }
-        if (start < length) segments.push([start, length]);
+        const segments = solidSpans(
+          length,
+          openings.map(({ offsetMm, widthMm }) => [
+            offsetMm,
+            offsetMm + widthMm,
+          ]),
+        );
         const center = flipY(pointAlong(a, b, length / 2));
         const angle = Math.atan2(a.y - b.y, b.x - a.x);
         const labelOffset = wall.thicknessMm / 2 + 13 / scale;
@@ -525,12 +666,20 @@ export const PlanDrawing = memo(function PlanDrawing({
       })}
       {showNodes &&
         level.nodes.map((node) => {
+          if (hiddenNodes?.has(node.id) && !selected("node", node.id))
+            return null;
           const pick = () => onPick({ type: "node", id: node.id });
           return (
             <Circle
               key={node.id}
               {...flipY(node)}
-              radius={(selected("node", node.id) ? 5.5 : 3.5) / scale}
+              radius={
+                (selected("node", node.id)
+                  ? 5.5
+                  : cadLevel && scale < 0.12
+                    ? 2
+                    : 3.5) / scale
+              }
               fill={selected("node", node.id) ? selectedColor : "#fff"}
               stroke={wallColor}
               strokeWidth={1.4 / scale}
@@ -540,12 +689,60 @@ export const PlanDrawing = memo(function PlanDrawing({
               onTap={pick}
               onDragStart={pick}
               onDragMove={(event) =>
-                onNodePreview(node.id, flipY(event.target.position()))
+                onNodePreview(
+                  node.id,
+                  flipY(event.target.position()),
+                  event.target,
+                )
               }
               onDragEnd={(event) => {
                 const point = flipY(event.target.position());
                 event.target.position(flipY(node));
                 onNodeMove(node.id, point);
+              }}
+            />
+          );
+        })}
+      {showNodes &&
+        canDrag &&
+        arcHandles?.map(({ key, point }) => {
+          const size = 7 / scale;
+          return (
+            <Rect
+              key={"arc:" + key}
+              {...flipY(point)}
+              width={size}
+              height={size}
+              offsetX={size / 2}
+              offsetY={size / 2}
+              rotation={45}
+              fill="#fff6e8"
+              stroke="#b95530"
+              strokeWidth={1.4 / scale}
+              hitStrokeWidth={10 / scale}
+              draggable
+              name="arc-handle"
+              onClick={() => onPick({ type: "wall", id: key })}
+              onTap={() => onPick({ type: "wall", id: key })}
+              onMouseEnter={(event) => {
+                const stage = event.target.getStage();
+                if (stage) stage.container().style.cursor = "move";
+              }}
+              onMouseLeave={(event) => {
+                const stage = event.target.getStage();
+                if (stage) stage.container().style.cursor = "";
+              }}
+              onDragMove={(event) =>
+                onArcPreview?.(
+                  key,
+                  flipY(event.target.position()),
+                  event.target,
+                )
+              }
+              onDragEnd={(event) => {
+                const next = flipY(event.target.position());
+                event.target.position(flipY(point));
+                onArcMove?.(key, next);
               }}
             />
           );

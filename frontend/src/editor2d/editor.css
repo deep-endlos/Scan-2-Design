@@ -158,11 +158,12 @@
 .sd2d-wall-instructions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 7rem;
-  align-items: baseline;
+  align-items: center;
   gap: 0.5rem;
 }
 
 .sd2d-wall-instructions output {
+  min-height: 3em;
   text-align: end;
 }
 

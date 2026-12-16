@@ -231,3 +231,14 @@ test("renders and orbits a 60-wall plan", async ({ page }, testInfo) => {
   });
   expect(metrics.frames).toBe(55);
 });
+
+test("shades both arc wall faces with smooth radial normals", async ({ page }) => {
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.mount("picking"));
+  await waitForReady(page);
+  const faces = await page.evaluate(() => window.viewerTest.arcNormals());
+  for (const face of faces) {
+    expect(face.vertices).toBeGreaterThan(180);
+    expect(face.minimum).toBeGreaterThan(0.9998);
+  }
+});

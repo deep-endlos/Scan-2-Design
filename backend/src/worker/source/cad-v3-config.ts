@@ -3,9 +3,9 @@ import type { CadExtractionOverrides } from "@scan-design/shared";
 
 /**
  * Identity of the CAD V3 producer this worker accepts for new extractions.
- * v3.8 checks paired walls against written room sizes.
+ * v3.9 recovers repeated paired faces, untagged jambs and outdoor areas.
  */
-export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.8";
+export const CAD_V3_ENGINE_VERSION = "0.1.0-v3.9";
 
 /**
  * Earlier producer identities whose stored drafts and traces remain readable.
@@ -19,6 +19,7 @@ export const CAD_V3_HISTORICAL_ENGINE_VERSIONS = [
   "0.1.0-v3.5",
   "0.1.0-v3.6",
   "0.1.0-v3.7",
+  "0.1.0-v3.8",
 ] as const;
 
 /** Matches publication_v3.config_sha256, independently of JSON key order. */

@@ -41,6 +41,7 @@ export function prepareCadPreview(
   draft: CadEditableDraft,
   values: PreviewDimensions,
   confirmationId = "preview_only",
+  sketch = false,
 ) {
   const { ceilingHeightMm, doorHeightMm, windowHeightMm, windowSillMm } =
     values;
@@ -93,7 +94,7 @@ export function prepareCadPreview(
     },
   };
   const blocked = (message: string) => ({ ok: false as const, message });
-  if (!level.rooms.length)
+  if (!level.rooms.length && !(sketch && level.walls.length))
     return blocked(
       "No closed room was found. Check the plan boundary and wall gaps in 2D.",
     );
@@ -108,6 +109,7 @@ export function prepareCadPreview(
   const document = projectCadDraft(projected);
   const review = validateFloorplan(document, {
     stage: "review",
+    cadStructures: projected.level.structural,
     requireRoomAgreement: true,
   });
   const issues = [
@@ -115,7 +117,9 @@ export function prepareCadPreview(
     ...cadCeilingIssues(projected.level),
     ...cadOpeningClearanceIssues(projected.level),
   ];
-  const errors = issues.filter((i) => i.severity === "error");
+  const errors = issues.filter(
+    (i) => i.severity === "error" && !(sketch && i.code === "OPEN_ROOM_LOOP"),
+  );
   if (errors.length) return blocked(errors[0]!.message);
   const changed =
     level.ceilingHeightMm !== ceilingHeightMm ||

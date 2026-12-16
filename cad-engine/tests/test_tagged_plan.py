@@ -17,6 +17,34 @@ from test_ingest_fixtures import request_for
 
 
 class TaggedDrawing(unittest.TestCase):
+    def test_untagged_jambs_and_glazing_with_repeated_faces(self):
+        from cad_engine.extraction.paired_plan import paired_graph
+        doc = ezdxf.new("R2010", units=4)
+        m = doc.modelspace()
+        for x in range(0, 21001, 3000):
+            for dx in [0, 120]:
+                m.add_line((x+dx, 0), (x+dx, 6120))
+        for y in (0, 120, 3000, 3120, 6000, 6120):
+            if y == 120:
+                m.add_line((1050, y), (21120, y))
+            else:
+                m.add_line((0, y), (21120, y))
+        m.add_line((1050, 0), (1050, 120))
+        for x in (3800, 5200):
+            m.add_line((x, 6000), (x, 6120))
+        m.add_line((3800, 6060), (5200, 6060))
+        for i, label in enumerate(["Bath", "Kitchen", "Store", "Bed RM."]):
+            m.add_text(label, dxfattribs={"insert": (1000+i*3000, 1500), "height": 100})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"plan.dxf"
+            doc.saveas(path)
+            request = request_for(path, "AC1024", "extract")
+            from cad_engine.extraction.integration_v3 import qualify_drawing
+            evidence = qualify_drawing(read_dxf(path, request), request).evidence
+            hosts, _ = paired_graph(evidence, Budget())
+            self.assertEqual(sorted(o.kind for h in hosts for o in h.openings), ["opening", "window"])
+            self.assertIsNone(paired_graph(evidence, Budget(1)))
+
     def drawing(self, *, gap=True, glass=True, shift=0, duplicate=False, partial=False):
         doc = ezdxf.new("R2010", units=4)
         m = doc.modelspace()

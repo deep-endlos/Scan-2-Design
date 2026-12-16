@@ -15,6 +15,7 @@ export const DOUBLE_LINE_SPACING_MM = { min: 75, max: 450 } as const;
 
 export interface GeometryOptions {
   snapToleranceMm?: Mm;
+  cadStructures?: import("./cad-v3-draft.js").CadEditableDraft["level"]["structural"] | undefined;
 }
 
 export interface ValidateFloorplanOptions extends GeometryOptions {

@@ -49,6 +49,71 @@ function setup() {
 }
 
 describe("editor commands", () => {
+  it("edits a whole arc from any chord and retains shared ends on delete", () => {
+    const { level, execute, detectRooms } = setup();
+    const points = Array.from({ length: 25 }, (_, i) => ({
+      id: "arc_node_" + i,
+      x: 30000 + 10000 * Math.cos((i * Math.PI) / 24),
+      y: 30000 + 10000 * Math.sin((i * Math.PI) / 24),
+    }));
+    const straight = { id: "tail", x: 40000, y: 25000 };
+    const walls = [straight, ...points.slice(0, -1)].map((node, i) => ({
+      ...level().walls[0]!,
+      id: "arc_wall_" + i,
+      startNodeId: node.id,
+      endNodeId: points[i]!.id,
+    }));
+    const original = structuredClone(level());
+    level().nodes.push(straight, ...points);
+    level().walls.push(...walls);
+    level().openings.push({
+      id: "arc_door", wallId: "arc_wall_17", kind: "door",
+      offsetMm: 50, widthMm: 900, heightMm: 2000, sillHeightMm: 0,
+    });
+    execute({ type: "wall-thickness", id: "arc_wall_12", thicknessMm: 237 });
+    expect(level().walls.slice(-24).every((w) => w.thicknessMm === 237)).toBe(true);
+    execute({ type: "delete", selection: { type: "wall", id: "arc_wall_23" } });
+    expect(level().walls).toEqual([...original.walls, walls[0]]);
+    expect(level().nodes).toEqual([...original.nodes, straight, points[0]]);
+    expect(level().openings).toEqual(original.openings);
+    expect(detectRooms).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves a group of nodes as one edit checked on the final shape", () => {
+    const { level, execute, detectRooms } = setup();
+    const wall = level().walls.find(({ id }) =>
+      level().openings.some((opening) => opening.wallId === id),
+    )!;
+    const [a, b] = [wall.startNodeId, wall.endNodeId].map(
+      (id) => level().nodes.find((node) => node.id === id)!,
+    );
+    const shift = { x: 37, y: -21 };
+    const calls = detectRooms.mock.calls.length;
+    expect(
+      execute({
+        type: "move-nodes",
+        moves: [a!, b!].map(({ id, x, y }) => ({
+          id,
+          point: { x: x + shift.x, y: y + shift.y },
+        })),
+      }).error,
+    ).toBeUndefined();
+    for (const [before, id] of [
+      [a!, a!.id],
+      [b!, b!.id],
+    ] as const) {
+      const after = level().nodes.find((node) => node.id === id)!;
+      expect(after.x).toBe(before.x + shift.x);
+      expect(after.y).toBe(before.y + shift.y);
+    }
+    expect(detectRooms.mock.calls.length).toBe(calls + 1);
+    // Collapsing the hosting wall is still refused as a whole.
+    const result = execute({
+      type: "move-nodes",
+      moves: [{ id: b!.id, point: { x: a!.x + shift.x, y: a!.y + shift.y } }],
+    });
+    expect(result.error).toBeDefined();
+  });
   it("snaps walls to existing nodes, follows node motion, changes thickness, and removes dependent geometry", () => {
     const { level, execute, detectRooms } = setup();
     const start = level().nodes[0]!;

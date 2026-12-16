@@ -23,7 +23,7 @@ export function completeCadValidation(
   ];
   if (validation.report.passed) {
     const supported = new Set(
-      detectRooms(version.document.levels[0]!).map(({ id }) => id),
+      detectRooms(version.document.levels[0]!, {cadStructures:draft.structural}).map(({ id }) => id),
     );
     if (!draft.rooms.length)
       extra.push({

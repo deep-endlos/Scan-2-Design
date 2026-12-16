@@ -39,6 +39,7 @@ export const roomTypeSchema = z.enum([
   "bathroom",
   "toilet",
   "balcony",
+  "outdoor",
   "utility",
   "study",
   "pooja",

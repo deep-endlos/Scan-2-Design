@@ -13,6 +13,7 @@ import type {
 import { sceneModelSchema } from "../contracts/scene.js";
 import { alignWallEndpoints, buildWallFootprints } from "../geometry/index.js";
 import { buildSceneModel } from "./index.js";
+import { archCurve } from "./walls.js";
 
 function wall(
   id: string,
@@ -87,7 +88,82 @@ function projectionHits(
     });
 }
 
+describe("arch openings", () => {
+  const opening = {
+    id: "open_arch",
+    wallId: "wall_a",
+    kind: "arch" as const,
+    offsetMm: 500,
+    widthMm: 1000,
+    heightMm: 2100,
+    sillHeightMm: 0,
+  };
+  it("follows a smooth semicircle from both springing points over the crown", () => {
+    const curve = archCurve({ opening, start: 500, end: 1500, bottom: 0, top: 2100 })!;
+    expect(curve.length).toBeGreaterThanOrEqual(48);
+    expect(curve[0]).toEqual([500, 1600]);
+    expect(curve.at(-1)).toEqual([1500, 1600]);
+    const crown = curve[Math.floor(curve.length / 2)]!;
+    expect(crown[0]).toBeCloseTo(1000);
+    expect(crown[1]).toBeCloseTo(2100);
+    for (const [along, height] of curve)
+      expect(Math.hypot(along - 1000, height - 1600)).toBeCloseTo(500);
+  });
+  it("uses a segmental arc when the opening is lower than half its width", () => {
+    const curve = archCurve({ opening, start: 0, end: 2000, bottom: 0, top: 600 })!;
+    expect(curve[0]).toEqual([0, 0]);
+    expect(Math.max(...curve.map(([, height]) => height))).toBeCloseTo(600);
+  });
+  it("leaves doors and windows rectangular", () => {
+    expect(
+      archCurve({ opening: { ...opening, kind: "door" }, start: 0, end: 900, bottom: 0, top: 2100 }),
+    ).toBeUndefined();
+  });
+  it("builds a valid scene with a smooth curved underside", () => {
+    const doc = structuredClone(floorplanFixtures["simple-1bhk"]);
+    const target = doc.levels[0]!.openings[0]!;
+    target.kind = "arch";
+    const model = buildSceneModel(doc);
+    expect(sceneModelSchema.safeParse(model).success).toBe(true);
+    const reveal = model.meshes.filter(
+      (mesh): mesh is SceneSurface =>
+        mesh.name === "opening:" + target.id && mesh.geometry === "surface",
+    );
+    // The underside is one strip: many distinct heights, shared vertices.
+    const strip = reveal.find(
+      (mesh) => new Set(mesh.outer.map(({ y }) => y.toFixed(3))).size > 20,
+    );
+    expect(strip).toBeDefined();
+    expect(strip!.triangles.length / 3).toBe(strip!.outer.length - 2);
+    // Every triangle of the strip faces down into the opening.
+    const top = Math.max(...strip!.outer.map(({ y }) => y));
+    const t = strip!.triangles;
+    for (let i = 0; i < t.length; i += 3) {
+      const [a, b, c] = [t[i]!, t[i + 1]!, t[i + 2]!].map((k) => strip!.outer[k]!);
+      const u = { x: b!.x - a!.x, y: b!.y - a!.y, z: b!.z - a!.z };
+      const v = { x: c!.x - a!.x, y: c!.y - a!.y, z: c!.z - a!.z };
+      const ny = u.z * v.x - u.x * v.z;
+      if (Math.max(a!.y, b!.y, c!.y) > top - 1) expect(ny).toBeLessThan(0);
+    }
+    // Both faces get two corner fills above the curve.
+    const faces = model.meshes.filter(
+      (mesh) =>
+        mesh.name === "wall:" + target.wallId + ":A" ||
+        mesh.name === "wall:" + target.wallId + ":B",
+    );
+    expect(faces.length).toBeGreaterThanOrEqual(6);
+  });
+});
+
 describe("buildSceneModel", () => {
+  it("keeps an outdoor floor open above", () => {
+    const doc = structuredClone(floorplanFixtures["with-columns"]);
+    const room = doc.levels[0]!.rooms[0]!;
+    room.type = "outdoor";
+    const names = buildSceneModel(doc).meshes.map((mesh) => mesh.name);
+    expect(names).toContain("floor:" + room.id);
+    expect(names).not.toContain("ceiling:" + room.id);
+  });
   it.each(Object.entries(floorplanFixtures))(
     "builds the %s fixture deterministically and preserves its input",
     (_, document) => {
@@ -540,5 +616,84 @@ describe("buildSceneModel", () => {
       levels: [],
       bounds: null,
     });
+  });
+});
+
+describe("continuous arc walls", () => {
+  function curve(direction: number) {
+    const nodes = Array.from({ length: 7 }, (_, i) => ({
+      id: "node_" + i,
+      x: 2000 * Math.cos((i * Math.PI) / 6),
+      y: direction * 2000 * Math.sin((i * Math.PI) / 6),
+    }));
+    const walls = nodes
+      .slice(1)
+      .map((node, i) => wall("wall_" + i, nodes[i]!.id, node.id));
+    return plan({ nodes, walls, elevationMm: 400 });
+  }
+
+  it.each([1, -1])(
+    "shares vertices across the full sweep in direction %i",
+    (direction) => {
+      const model = buildSceneModel(curve(direction));
+      sceneModelSchema.parse(model);
+      expect(model.meshes).toHaveLength(6);
+      for (const side of ["A", "B"]) {
+        const face = model.meshes.find(
+          (mesh) => mesh.name === "wall:wall_0:" + side,
+        ) as SceneSurface;
+        const radius = 2000 + (side === "A" ? -direction : direction) * 100;
+        expect(face.outer.length).toBeGreaterThan(180);
+        expect(face.triangles.length).toBe(3 * (face.outer.length - 2));
+        for (const { x, y, z } of face.outer) {
+          expect(Math.hypot(x, z)).toBeCloseTo(radius, 4);
+          expect([400, 3100]).toContain(y);
+        }
+        for (const [a, b, c] of triangles(face)) {
+          const nx =
+            (b!.y - a!.y) * (c!.z - a!.z) - (b!.z - a!.z) * (c!.y - a!.y);
+          const nz =
+            (b!.x - a!.x) * (c!.y - a!.y) - (b!.y - a!.y) * (c!.x - a!.x);
+          expect(Math.sign(nx * a!.x + nz * a!.z)).toBe(
+            Math.sign(radius - 2000),
+          );
+        }
+      }
+    },
+  );
+
+  it("joins a straight wall without leaving a vertical cap at the tangent", () => {
+    const doc = curve(1);
+    const level = doc.levels[0]!;
+    level.nodes.push({ id: "tail", x: 2000, y: -3000 });
+    level.walls.push(wall("wall_tail", "node_0", "tail"));
+    const model = buildSceneModel(doc);
+    expect(model.meshes.some((mesh) => mesh.metadata.id === "wall_tail")).toBe(true);
+    const jointFaces = model.meshes.filter(
+      (mesh) =>
+        mesh.geometry === "surface" &&
+        mesh.outer.every((p) => p.x > 0 && Math.abs(p.z) < 0.001),
+    );
+    expect(jointFaces).toHaveLength(0);
+  });
+
+  it("preserves a door hosted on an intermediate chord", () => {
+    const doc = curve(1);
+    doc.levels[0]!.openings.push({
+      id: "open_arc",
+      wallId: "wall_2",
+      kind: "door",
+      offsetMm: 100,
+      widthMm: 800,
+      heightMm: 2100,
+      sillHeightMm: 0,
+    });
+    const model = buildSceneModel(doc);
+    expect(model.meshes.some((mesh) => mesh.metadata.id === "open_arc")).toBe(
+      true,
+    );
+    expect(model.meshes.some((mesh) => mesh.metadata.id === "wall_2")).toBe(
+      true,
+    );
   });
 });

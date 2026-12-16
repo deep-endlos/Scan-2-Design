@@ -1,3 +1,16 @@
+import {repairColumns} from "./column-repair";
+import { createPortal } from "react-dom";
+import { DrawPalette, LivePlan } from "./DrawPalette";
+import {
+  arcPoints,
+  nearestHost,
+  jambSpan,
+  tracePreview,
+  pairedWall,
+  snapPoint,
+  type Segment,
+  type DrawTool,
+} from "./cad-tools";
 import {
   useCallback,
   useMemo,
@@ -63,6 +76,8 @@ export interface PlanEditorProps {
   issuePoint?: Point;
   height?: number;
   drawingLayer?: HTMLElement | null;
+  toolDock?: HTMLElement | null;
+  snapLines?: readonly Segment[];
   cadCamera?: PlanCanvasProps["cadCamera"];
   onCadCameraChange?: PlanCanvasProps["onCadCameraChange"];
   cadDimensions?: boolean;
@@ -97,6 +112,8 @@ function LevelEditor({
   issuePoint,
   height,
   drawingLayer,
+  toolDock,
+  snapLines = [],
   cadCamera,
   onCadCameraChange,
   cadDimensions,
@@ -124,10 +141,24 @@ function LevelEditor({
     ? { ...traceOrigin, level: { ...traceOrigin.level, ...blank } }
     : sourceDraft;
   const level = document.levels.find(({ id }) => id === levelId)!;
+  const repair=useMemo(()=>cadDraft && repairColumns(cadDraft,true),[cadDraft]);
+  const [previewDraft,setPreviewDraft]=useState<CadEditableDraft>();
+  const correction=previewDraft===cadDraft?repair?.next:undefined;
+  const workspace = !!cadDraft || (wallSource === "trace" && !!toolDock);
+  const drawingDraft = useMemo(
+    () => cadDraft ?? (workspace ? tracePreview(level) : undefined),
+    [cadDraft, workspace, level],
+  );
   const [overlay, setOverlay] = useState(true);
   const [repairActive, setRepairActive] = useState(false);
   const [mode, setMode] = useState<EditorMode>("select");
   const [localSelection, setSelection] = useState<PlanSelection | null>(null);
+  const [tool, setTool] = useState<DrawTool>("line");
+  const [matchJambs, setMatchJambs] = useState(true);
+  const [snapCAD, setSnapCAD] = useState(true);
+  const [arcEnd, setArcEnd] = useState<Point>();
+  const [width, setWidth] = useState("150");
+  const [live, setLive] = useState(false);
   const [orthogonal, setOrthogonal] = useState(true);
   const [lengthText, setLengthText] = useState("");
   const [start, setStart] = useState<Point | null>(null);
@@ -204,7 +235,7 @@ function LevelEditor({
   const sendCad = useCallback(
     (next: CadEditableDraft) => {
       if (!onCadChange) return false;
-      const parsed = cadEditableDraftSchema.safeParse(next);
+      const parsed = cadEditableDraftSchema.safeParse(repairColumns(next)?.next ?? next);
       if (!parsed.success) {
         setError(
           parsed.error.issues[0]?.message ?? "Check the edited CAD geometry.",
@@ -300,12 +331,19 @@ function LevelEditor({
     },
     [dispatch],
   );
+  const moveNodes = useCallback(
+    (moves: { id: string; point: Point }[]) => {
+      dispatch({ type: "move-nodes", moves });
+    },
+    [dispatch],
+  );
 
   function restore(direction: "undo" | "redo") {
     if (replacing) {
       changeMode("select");
       return;
     }
+    setArcEnd(undefined);
     const stack = history[direction];
     const next = stack.at(-1);
     if (!next) return;
@@ -322,7 +360,11 @@ function LevelEditor({
     setError(undefined);
   }
 
-  function changeMode(next: EditorMode) {
+  function changeMode(next: EditorMode, nextTool: DrawTool = "line") {
+    if (next === "wall" && nextTool === "line" && tool !== "line")
+      setWidth("150");
+    setTool(nextTool);
+    setArcEnd(undefined);
     if (next !== "wall") setTraceOrigin(undefined);
     setMode(next);
     setStart(null);
@@ -345,12 +387,186 @@ function LevelEditor({
           pointer.snap,
         )
       : null;
-  const draftWall = start && end ? { start, end } : null;
+  const pair =
+    mode === "wall" && tool === "pair" && pointer
+      ? pairedWall(pointer.point, snapLines, pointer.snap)
+      : undefined;
+  const toolWidth = Number(width);
+  function openingTarget(point: Point, snap: number) {
+    if (
+      !drawingDraft ||
+      !(
+        tool === "door" ||
+        tool === "window" ||
+        tool === "arch" ||
+        tool === "opening"
+      ) ||
+      !(toolWidth > 0)
+    )
+      return;
+    const host = nearestHost(point, level, snap);
+    if (!host) return;
+    const span = snapCAD && matchJambs ? jambSpan(host, snapLines) : undefined;
+    const opening = {
+      id: "preview",
+      kind: tool,
+      wallId: host.wall.id,
+      widthMm: span?.widthMm ?? toolWidth,
+      offsetMm: span?.offsetMm ?? host.station - toolWidth / 2,
+      vertical: unknownCadElevation,
+    };
+    const fit = cadOpeningFit(drawingDraft.level, opening);
+    const valid = fit?.fix && fit.maxWidth + 1e-6 >= opening.widthMm;
+    const pos = (valid ? fit!.fix!.offsetMm : opening.offsetMm) - host.station;
+    const at = (t: number) => ({
+      x: host.point.x + t * host.d.x,
+      y: host.point.y + t * host.d.y,
+    });
+    return {
+      opening,
+      fit,
+      valid,
+      start: at(pos),
+      end: at(pos + opening.widthMm),
+    };
+  }
+  const hover =
+    mode === "wall" && pointer
+      ? openingTarget(pointer.point, pointer.snap)
+      : undefined;
+  const draftWall =
+    hover ??
+    (pair
+      ? { start: pair.a, end: pair.b }
+      : start && end
+        ? {
+            start,
+            end:
+              tool === "rectangle" || tool === "arc" || tool === "beam"
+                ? pointer!.point
+                : end,
+          }
+        : null);
+  function chooseTool(t: DrawTool) {
+    if (
+      replacing &&
+      ["column", "beam", "window", "door", "opening", "arch"].includes(t)
+    ) {
+      setError("Draw a wall before placing fixtures in a blank trace.");
+      return;
+    }
+    changeMode("wall", t);
+    setLengthText("");
+    setOverlay(true);
+    select(null);
+    setWidth(
+      (
+        {
+          partition: 100,
+          door: 900,
+          window: 1200,
+          arch: 1000,
+          opening: 900,
+          column: 300,
+          beam: 230,
+        } as Partial<Record<DrawTool, number>>
+      )[t]?.toString() ?? "150",
+    );
+  }
+  function snapDrawing(p: Point, radius: number) {
+    if (tool === "pair") return p;
+    return (
+      closestNode(level, p, radius) ??
+      (snapCAD ? snapPoint(p, snapLines, radius) : undefined) ??
+      p
+    );
+  }
+  function wallsFrom(points: Point[], thicknessMm: number) {
+    let next = document;
+    for (let i = 1; i < points.length; i++) {
+      const result = applyEditorCommand(
+        next,
+        levelId,
+        {
+          type: "add-wall",
+          a: points[i - 1]!,
+          b: points[i]!,
+          thicknessMm,
+          snapMm: 0.01,
+          source: wallSource ?? "draw",
+          id: "wall_" + crypto.randomUUID(),
+          endIds: [
+            "node_" + crypto.randomUUID(),
+            "node_" + crypto.randomUUID(),
+          ],
+        },
+        geometry,
+      );
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      next = result.document;
+    }
+    if (emit(next)) {
+      remember();
+      setTraceOrigin(undefined);
+      setStart(null);
+      setArcEnd(undefined);
+      setError(undefined);
+    }
+  }
+  const palette = workspace && (
+    <DrawPalette
+      active={mode === "wall" ? tool : null}
+      choose={chooseTool}
+      count={snapLines.length}
+      snap={snapCAD}
+      toggle={() => setSnapCAD(!snapCAD)}
+    />
+  );
+  const instructions =
+    tool === "outdoor"
+      ? "Click inside a closed area to keep its floor and omit the ceiling."
+      : tool === "pair"
+        ? "Click between two CAD faces to trace their centreline."
+        : tool === "rectangle"
+          ? "Choose opposite corners."
+          : tool === "arc"
+            ? arcEnd
+              ? "Pick the curve. The arc will be saved as straight segments."
+              : "Choose both endpoints of the arc."
+            : tool === "column"
+              ? "Click to place a square column."
+              : tool === "beam"
+                ? "Choose both endpoints of the beam."
+                : ["door", "window", "opening", "arch"].includes(tool)
+                  ? "Click a wall to place the opening."
+                  : undefined;
   const canDelete =
+    (selection?.type === "structural" &&
+      !!drawingDraft?.level.structural.some(
+        (s) => s.id === selection.id && s.detectedBy === "user",
+      )) ||
     selection?.type === "opening" ||
     selection?.type === "node" ||
     selection?.type === "wall";
   function remove() {
+    if (!cadDraft && canDelete && selection?.type === "structural") {
+      updateStructures(level.structural.filter((s) => s.id !== selection.id));
+      select(null);
+      return;
+    }
+    if (cadDraft && canDelete && selection?.type === "structural") {
+      changeCad({
+        ...cadDraft.level,
+        structural: cadDraft.level.structural.filter(
+          (s) => s.id !== selection.id,
+        ),
+      });
+      select(null);
+      return;
+    }
     if (cadDraft && onCadChange && selection?.type === "opening") {
       changeCad({
         ...cadDraft.level,
@@ -365,8 +581,195 @@ function LevelEditor({
       select(null);
   }
 
+  function updateStructures(structural: typeof level.structural) {
+    if (
+      emit({
+        ...document,
+        levels: document.levels.map((l) =>
+          l.id === levelId ? { ...l, structural } : l,
+        ),
+      })
+    )
+      remember();
+  }
   function draw(point: Point, mmPerPx: number) {
     const snap = snapTolerance(mmPerPx);
+    if (tool === "outdoor") {
+      const room = level.rooms.find((r) => {
+        let inside = false;
+        for (const ring of [r.polygon, ...(r.holes ?? [])])
+          ring.forEach((a, i) => {
+            const b = ring[(i + 1) % ring.length]!;
+            if (
+              a.y > point.y !== b.y > point.y &&
+              point.x < a.x + ((point.y - a.y) * (b.x - a.x)) / (b.y - a.y)
+            )
+              inside = !inside;
+          });
+        return inside;
+      });
+      if (!room) {
+        setError("Draw a closed boundary first, then click inside it.");
+        return;
+      }
+      if (dispatch({ type: "room-type", id: room.id, roomType: "outdoor" })) {
+        changeMode("select");
+        select({ type: "room", id: room.id });
+      }
+      return;
+    }
+    point = snapDrawing(point, snap);
+    if (
+      workspace &&
+      tool !== "pair" &&
+      (!Number.isFinite(toolWidth) || toolWidth <= 0 || toolWidth > 10000)
+    ) {
+      setError("Choose a positive width up to 10,000 mm.");
+      return;
+    }
+    if (workspace && tool === "pair") {
+      const match = pairedWall(point, snapLines, snap);
+      if (!match) {
+        setError(
+          "No paired CAD lines here. Choose two parallel faces 75 to 400 mm apart.",
+        );
+        return;
+      }
+      const endpoint = (p: Point) =>
+        closestNode(level, p, match.width / 2 + 6) ?? p;
+      wallsFrom([endpoint(match.a), endpoint(match.b)], match.width);
+      return;
+    }
+    if (
+      drawingDraft &&
+      (tool === "door" ||
+        tool === "window" ||
+        tool === "opening" ||
+        tool === "arch")
+    ) {
+      const target = openingTarget(point, snap);
+      if (!target) {
+        setError("Choose a wall to host the opening.");
+        return;
+      }
+      const { opening, fit } = target;
+      if (!fit?.fix || fit.maxWidth + 1e-6 < opening.widthMm) {
+        setError(
+          "Maximum clear width here is " +
+            (fit?.maxWidth ?? 0) +
+            " mm. Reduce the width or choose another wall.",
+        );
+        return;
+      }
+      opening.id = "open_" + crypto.randomUUID();
+      if (!cadDraft) {
+        const sillHeightMm = tool === "window" ? 900 : 0;
+        changeMode("select");
+        saveOpening({
+          id: opening.id,
+          wallId: opening.wallId,
+          kind: tool,
+          ...fit.fix,
+          sillHeightMm,
+          heightMm: tool === "window" ? 1200 : 2100,
+        });
+        return;
+      }
+      changeCad({
+        ...cadDraft.level,
+        openings: [...cadDraft.level.openings, { ...opening, ...fit.fix }],
+      });
+      changeMode("select");
+      select({ type: "opening", id: opening.id });
+      return;
+    }
+    if (workspace && (tool === "column" || (tool === "beam" && start))) {
+      const id = tool + "_" + crypto.randomUUID();
+      const shape =
+        tool === "column"
+          ? {
+              shape: "rect" as const,
+              center: { x: point.x, y: point.y },
+              widthMm: toolWidth,
+              depthMm: toolWidth,
+              rotationDeg: 0,
+            }
+          : {
+              shape: "segment" as const,
+              a: { x: start!.x, y: start!.y },
+              b: { x: point.x, y: point.y },
+              widthMm: toolWidth,
+              depthMm: 300,
+            };
+      if (shape.shape === "segment" && distance(shape.a, shape.b) < 1) {
+        setError("Choose distinct beam endpoints.");
+        return;
+      }
+      if (!cadDraft) {
+        const topMm = level.ceilingHeightMm ?? 2700;
+        updateStructures([
+          ...level.structural,
+          {
+            id,
+            kind: tool,
+            geometry: shape,
+            detectedBy: "user",
+            confidence: 1,
+            status: "confirmed",
+            elevation: {
+              bottomMm: tool === "beam" ? Math.max(0, topMm - 300) : 0,
+              topMm,
+            },
+          },
+        ]);
+        changeMode("select");
+        select({ type: "structural", id });
+        return;
+      }
+      changeCad({
+        ...cadDraft.level,
+        structural: [
+          ...cadDraft.level.structural,
+          {
+            id,
+            kind: tool,
+            geometry: shape,
+            vertical: unknownCadElevation,
+            status: "confirmed",
+            detectedBy: "user",
+          },
+        ],
+      });
+      changeMode("select");
+      select({ type: "structural", id });
+      return;
+    }
+    if (start && tool === "rectangle") {
+      wallsFrom(
+        [
+          start,
+          { x: point.x, y: start.y },
+          point,
+          { x: start.x, y: point.y },
+          start,
+        ],
+        toolWidth,
+      );
+      return;
+    }
+    if (start && tool === "arc") {
+      if (!arcEnd) {
+        setArcEnd(point);
+        return;
+      }
+      const points = arcPoints(start, arcEnd, point);
+      if (!points.length) {
+        setError("Choose a point away from the chord.");
+        return;
+      }
+      wallsFrom(points, toolWidth);
+      return;
+    }
     if (!start) {
       setStart(closestNode(level, point, snap) ?? point);
       setError(undefined);
@@ -383,6 +786,7 @@ function LevelEditor({
         a: start,
         b,
         snapMm: 0,
+        ...(workspace ? { thicknessMm: toolWidth } : {}),
         source: wallSource ?? (level.underlay ? "trace" : "draw"),
         id: `wall_${crypto.randomUUID()}`,
         endIds: [`node_${crypto.randomUUID()}`, `node_${crypto.randomUUID()}`],
@@ -486,7 +890,26 @@ function LevelEditor({
       aria-label="Floor plan editor"
       onKeyDown={keyboard}
     >
+      {toolDock ? createPortal(palette, toolDock) : palette}
+      {drawingDraft && live && (
+        <LivePlan draft={correction??drawingDraft} selection={selection} select={select} />
+      )}
+      {repair && cadDraft && onCadChange && <div className="sd2d-actions" role="group" aria-label="Column junctions">
+      <span>{repair.count} column {repair.count===1?"junction":"junctions"} · {cadDraft.level.rooms.length} → {repair.next.level.rooms.length} rooms</span>
+      {repair.changes.map(c=><span key={c.id}>Wall {level.walls.findIndex(w=>w.id===c.id)+1} thickness {c.from} → {c.to} mm</span>)}
+      <button type="button" aria-pressed={!!correction} onClick={()=>setPreviewDraft(correction?undefined:cadDraft)}>{correction?"Cancel preview":"Preview fix"}</button>
+      {correction && <button type="button" onClick={()=>{changeCad(correction.level);setPreviewDraft(undefined)}}>Apply fix</button>}
+      </div>}
       <div className="sd2d-actions" role="group" aria-label="Edit tools">
+        {workspace && (
+          <button
+            type="button"
+            aria-pressed={live}
+            onClick={() => setLive(!live)}
+          >
+            Live 3D
+          </button>
+        )}
         {drawingLayer && cadCamera && !openingDraft && !replacing && (
           <>
             <button
@@ -543,7 +966,7 @@ function LevelEditor({
         </button>
         <button
           type="button"
-          aria-pressed={mode === "wall"}
+          aria-pressed={mode === "wall" && tool === "line"}
           aria-keyshortcuts="W"
           onClick={() => changeMode("wall")}
         >
@@ -585,32 +1008,69 @@ function LevelEditor({
       {mode === "wall" && (
         <div className="sd2d-wall-tools">
           <div className="sd2d-actions">
-            <label className="sd2d-inline">
-              <input
-                type="checkbox"
-                checked={orthogonal}
-                onChange={(event) => setOrthogonal(event.currentTarget.checked)}
-              />{" "}
-              Orthogonal
-            </label>
-            <label>
-              Wall length (mm){" "}
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={lengthText}
-                onChange={(event) => setLengthText(event.currentTarget.value)}
-              />
-            </label>
+            {workspace && tool !== "pair" && tool !== "outdoor" && (
+              <label>
+                {["line", "partition", "rectangle", "arc"].includes(tool)
+                  ? "Thickness"
+                  : "Width"}{" "}
+                (mm)
+                <input
+                  type="number"
+                  min={1}
+                  value={width}
+                  onChange={(e) => setWidth(e.target.value)}
+                />
+              </label>
+            )}
+            {snapCAD &&
+              snapLines.length > 0 &&
+              ["door", "opening", "arch", "window"].includes(tool) && (
+                <label className="sd2d-inline">
+                  <input
+                    type="checkbox"
+                    checked={matchJambs}
+                    onChange={(e) => setMatchJambs(e.target.checked)}
+                  />
+                  Use CAD jamb width when available
+                </label>
+              )}
+            {!instructions && (
+              <>
+                <label className="sd2d-inline">
+                  <input
+                    type="checkbox"
+                    checked={orthogonal}
+                    onChange={(event) =>
+                      setOrthogonal(event.currentTarget.checked)
+                    }
+                  />{" "}
+                  Orthogonal
+                </label>
+                <label>
+                  Wall length (mm){" "}
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={lengthText}
+                    onChange={(event) =>
+                      setLengthText(event.currentTarget.value)
+                    }
+                  />
+                </label>
+              </>
+            )}
           </div>
           <div className="sd2d-wall-instructions">
             <p role="status">
-              {start
-                ? "Choose the second endpoint to set the wall direction."
-                : "Choose the first wall endpoint."}
+              {instructions ??
+                (start
+                  ? "Choose the second endpoint to set the wall direction."
+                  : "Choose the first wall endpoint.")}
             </p>
             <output aria-label="Preview wall length">
+              {hover && !hover.valid && "Too wide / "}
+              {pair && pair.width + " mm thick / "}
               {draftWall &&
                 dimensionLabel(distance(draftWall.start, draftWall.end))}
             </output>
@@ -624,13 +1084,13 @@ function LevelEditor({
       )}
       <div className="sd2d-editor-layout">
         <PlanCanvas
-          level={displayLevel}
+          level={correction?{...displayLevel,rooms:correction.level.rooms,walls:correction.level.walls}:displayLevel}
           overlay={
             overlay && !repairActive && !openingDraft && cadCamera
               ? drawingLayer
               : null
           }
-          cadLevel={drawingLevel}
+          cadLevel={correction?.level??drawingLevel}
           mode={mode}
           height={height}
           underlayUrl={underlayUrl}
@@ -641,10 +1101,27 @@ function LevelEditor({
           }}
           onPlanClick={draw}
           onPlanHover={(point, mmPerPx) => {
-            if (start) setPointer({ point, snap: snapTolerance(mmPerPx) });
+            const snap = snapTolerance(mmPerPx);
+            setPointer({ point: snapDrawing(point, snap), snap });
           }}
           onMoveNode={moveNode}
+          onMoveNodes={moveNodes}
           draftWall={draftWall}
+          invalidGuide={!!hover && !hover.valid}
+          guide={mode === "wall" ? pointer?.point : undefined}
+          path={
+            start && pointer && tool === "rectangle"
+              ? [
+                  start,
+                  { x: pointer.point.x, y: start.y },
+                  pointer.point,
+                  { x: start.x, y: pointer.point.y },
+                  start,
+                ]
+              : start && pointer && arcEnd
+                ? arcPoints(start, arcEnd, pointer.point)
+                : undefined
+          }
           issuePoint={issuePoint}
           cadCamera={cadCamera}
           onCadCameraChange={onCadCameraChange}

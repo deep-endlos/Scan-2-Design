@@ -15,6 +15,7 @@ import {
 } from "@scan-design/shared";
 import {
   alignWallEndpoints,
+  findArcs,
   structuralElevation,
 } from "@scan-design/shared/geometry";
 import { distance, positive } from "./coordinates";
@@ -39,8 +40,10 @@ export type EditorCommand =
       id: string;
       endIds: [string, string];
       snapMm?: number;
+      thicknessMm?: number;
     }
   | { type: "move-node"; id: string; point: Point }
+  | { type: "move-nodes"; moves: readonly { id: string; point: Point }[] }
   | { type: "wall-thickness"; id: string; thicknessMm: number }
   | { type: "save-opening"; opening: Opening }
   | { type: "delete"; selection: PlanSelection }
@@ -208,6 +211,13 @@ const invalid = (level: Level, error: string): LevelResult => ({
   error,
 });
 
+// Keep the saved chord IDs for hosted openings, but edit the same wall
+// group that the canvas highlights, even when picked from a list or 3D.
+function wallGroup(level: Level, id: string) {
+  const arc = findArcs(level).find(({ wallIds }) => wallIds.includes(id));
+  return new Set(arc?.wallIds ?? [id]);
+}
+
 function editLevel(level: Level, command: EditorCommand): LevelResult {
   switch (command.type) {
     case "add-wall": {
@@ -241,22 +251,37 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
         startNodeId: start.id,
         endNodeId: end.id,
         source: { kind: source },
-        thicknessMm: DEFAULT_WALL_THICKNESS_MM,
+        thicknessMm: command.thicknessMm ?? DEFAULT_WALL_THICKNESS_MM,
         loadBearing: null,
       };
       return changed({ ...level, nodes, walls: [...level.walls, wall] }, true);
     }
-    case "move-node": {
-      const { id, point } = command;
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y))
+    case "move-node":
+    case "move-nodes": {
+      // A group move (an arc reshaped as one curve) is checked on the final
+      // geometry only, so no intermediate chord can reject the whole edit.
+      const moves = new Map(
+        (command.type === "move-node" ? [command] : command.moves).map(
+          ({ id, point }) => [id, point] as const,
+        ),
+      );
+      if (
+        [...moves.values()].some(
+          (point) => !Number.isFinite(point.x) || !Number.isFinite(point.y),
+        )
+      )
         return invalid(level, "Enter finite node coordinates.");
-      const node = level.nodes.find((item) => item.id === id);
-      if (!node || distance(node, point) === 0) return changed(level);
+      for (const [id, point] of moves) {
+        const node = level.nodes.find((item) => item.id === id);
+        if (!node || distance(node, point) === 0) moves.delete(id);
+      }
+      if (!moves.size) return changed(level);
       const next = {
         ...level,
-        nodes: level.nodes.map((node) =>
-          node.id === id ? { ...node, x: point.x, y: point.y } : node,
-        ),
+        nodes: level.nodes.map((node) => {
+          const point = moves.get(node.id);
+          return point ? { ...node, x: point.x, y: point.y } : node;
+        }),
       };
       const before = new Map(
         alignWallEndpoints(level).nodes.map((node) => [node.id, node]),
@@ -273,7 +298,7 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
       }
       for (const wall of next.walls) {
         const { id: wallId, startNodeId, endNodeId } = wall;
-        const incident = startNodeId === id || endNodeId === id;
+        const incident = moves.has(startNodeId) || moves.has(endNodeId);
         const a = after.get(startNodeId);
         const b = after.get(endNodeId);
         const previousA = before.get(startNodeId);
@@ -297,8 +322,9 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
     case "wall-thickness": {
       if (!positive(command.thicknessMm))
         return invalid(level, "Wall thickness must be above zero.");
+      const group = wallGroup(level, command.id);
       const walls = level.walls.map((wall) =>
-        wall.id === command.id && wall.thicknessMm !== command.thicknessMm
+        group.has(wall.id) && wall.thicknessMm !== command.thicknessMm
           ? { ...wall, thicknessMm: command.thicknessMm }
           : wall,
       );
@@ -326,9 +352,10 @@ function editLevel(level: Level, command: EditorCommand): LevelResult {
           : changed({ ...level, openings }, true);
       }
       if (type !== "wall" && type !== "node") return changed(level);
+      const group = type === "wall" ? wallGroup(level, id) : null;
       const walls = level.walls.filter((wall) =>
-        type === "wall"
-          ? wall.id !== id
+        group
+          ? !group.has(wall.id)
           : wall.startNodeId !== id && wall.endNodeId !== id,
       );
       if (

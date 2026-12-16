@@ -1,3 +1,4 @@
+import {columnJunctions} from "./column-junctions.js";
 import type { Level, Point, Room } from "../contracts/floorplan.js";
 import type { GeometryOptions } from "../contracts/geometry.js";
 import {
@@ -196,7 +197,7 @@ function keepRoomIdentity(fresh: Room[], previous: readonly Room[]): Room[] {
 }
 
 export function analyzeRooms(level: Level, options?: GeometryOptions) {
-  const segments = splitWallJunctions(readWallSegments(level), options);
+  const segments = splitWallJunctions(readWallSegments(columnJunctions(level,options).level), options);
   const faces = walkFaces(segments).map(makeFace);
   const interiors = faces.filter(
     ({ centerArea, area }) => centerArea > EPSILON && area > EPSILON,

@@ -153,6 +153,7 @@ export function createValidateProcessor({
         });
       const report = validateFloorplan(document.data, {
         stage,
+        ...(version.cadV3 ? {cadStructures:version.cadV3.draft.level.structural}:{}),
         ...(version.cad?.importedForRepair
           ? { requireRoomAgreement: true }
           : {}),
@@ -173,7 +174,7 @@ export function createValidateProcessor({
           ...document.data,
           levels: document.data.levels.map((level) => ({
             ...level,
-            rooms: roomPublication.detectRooms(level),
+            rooms: roomPublication.detectRooms(level, {cadStructures:version.cadV3?.draft.level.structural}),
           })),
         };
         const derived = parseFloorplanDocument(recomputed);

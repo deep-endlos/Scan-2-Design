@@ -21,6 +21,7 @@ from .recognition import Recognizer
 from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
 from .tagged_plan import tagged_graph
+from .paired_plan import paired_graph, stair_markers
 from .sized_rooms import dimensions, matches, room_graph, score, size_labels, retain_openings
 from .topology_v3 import Host, materialize_hosts
 from .vision import Hints, VisionHint
@@ -194,6 +195,20 @@ def qualify_drawing(
     return replace(run, issues=(*missing, *run.issues))
 
 
+def _preserves_openings(previous, candidate, budget):
+    spans = [(host.axis, opening) for host in candidate.hosts for opening in host.openings]
+    for old in previous.hosts:
+        for opening in old.openings:
+            budget.spend(len(spans))
+            ends = [old.axis.at(t) for t in opening.interval]
+            if not any(opening.kind == other.kind and all(
+                    abs(axis.along(point)-u) < 6 and abs(axis.across(point)) < 6
+                    for point, u in zip(ends, other.interval, strict=True))
+                    for axis, other in spans):
+                return False
+    return True
+
+
 def _select_rooms(drawing, request, budget, hints):
     run = _recognize(drawing, request, budget, hints)
     choices = request.get("overrides", {})
@@ -201,6 +216,23 @@ def _select_rooms(drawing, request, budget, hints):
         return run
     if len(run.evidence.records) > 12000 or not run.evidence.transform:
         return run
+    if (run.strategy == "geometry" and run.document and not run.document["levels"][0]["rooms"]
+            and not run.structure.candidates and not hints and not set(choices) - {"regionWcs", "unit"}
+            and run.evidence.region.status == "selected"):
+        # This optional pass cannot exhaust the budget reserved for the saved draft.
+        allowance = budget.remaining * 3 // 4
+        trial = Budget(allowance)
+        try:
+            graph = paired_graph(run.evidence, trial)
+            if graph:
+                recovered = _tagged_qualification(run, request, trial, graph_override=graph)
+                if recovered and _preserves_openings(run, recovered, trial):
+                    run = recovered
+        except EngineError as error:
+            if error.code != "LIMIT_EXCEEDED":
+                raise
+        finally:
+            budget.spend(allowance - max(0, trial.remaining))
     labels = size_labels(run.evidence)
     if not labels or len(labels) > 128:
         return run
@@ -419,11 +451,11 @@ def _matches_room_dimensions(shape: Polygon, text: str) -> bool:
 
 
 def _tagged_qualification(baseline: Qualification, request: Request, budget: Budget,
-                          sizes=None) -> Qualification | None:
+                          sizes=None, graph_override=None) -> Qualification | None:
     evidence = baseline.evidence
     started, before = perf_counter(), budget.remaining
     unmatched = []
-    graph = room_graph(evidence, sizes, budget) if sizes else tagged_graph(evidence, budget, unmatched)
+    graph = room_graph(evidence, sizes, budget) if sizes else graph_override or tagged_graph(evidence, budget, unmatched)
     if not graph:
         return None
     hosts, attachments = graph
@@ -442,7 +474,9 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
         attachments = (*attachments, *baseline.associations.attachments)
     else:
         evidence = _scope(evidence, bounds, budget)
-    diagnostics = Diagnostics(baseline.diagnostics)
+    # The original polygonization diagnostics describe a discarded graph.
+    diagnostics = Diagnostics([d for d in baseline.diagnostics
+                               if not graph_override or d["code"] != "INCOMPLETE_TOPOLOGY"])
     stages = {k: v for k, v in baseline.stages.items()
               if k in ("unit_inference", "normalization", "classification", "structure_detection")}
     stages["region_selection"] = {"inputCount": len(evidence.records), "outputCount": 1, "elapsedMs": 0}
@@ -478,7 +512,7 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
         GeometryIssue("unresolved", "REVIEW_OPENING_TAG", support_for(row), point_mm=row.anchor_mm)
         for row in unmatched
     ]
-    if sizes:
+    if sizes or graph_override:
         issues.append(GeometryIssue("unresolved", "REVIEW_PARTIAL_PLAN", hosts[0].support,
                                     point_mm=hosts[0].axis.a))
     for host in hosts:
@@ -491,6 +525,8 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
     shapes = [Polygon([(p["x"], p["y"]) for p in room["polygon"]],
                       [[(p["x"], p["y"]) for p in ring] for ring in room.get("holes", [])]) for room in rooms]
     labels = defaultdict(list)
+    outdoors = set()
+    steps = stair_markers(evidence, budget) if graph_override else set()
     for row in evidence.records:
         if row.source["kind"] != "text" or not _model_annotation(row) or row.anchor_mm is None:
             continue
@@ -498,11 +534,18 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
         if not all(bounds["min"][d] <= wcs[d] <= bounds["max"][d] for d in ("x", "y")):
             continue
         value = semantic_label(row.source["text"])
-        if not value:
+        if id(row) in steps:
+            value = ("Stairwell", "staircase")
+        exterior = graph_override and row.source["text"].strip().upper() in {"OPEN", "OPEN AREA", "YARD"}
+        if not value and not exterior:
             continue
         anchor = Point(*(v * transform.mm_per_drawing_unit for v in transform.to_wcs(row.anchor_mm).values()))
         budget.spend(len(shapes))
         near = [i for i, shape in enumerate(shapes) if shape.distance(anchor) <= 75]
+        if exterior:
+            if len(near) == 1 and shapes[near[0]].contains(anchor):
+                outdoors.add(near[0])
+            continue
         if len(near) > 1 and not any(shapes[i].covers(anchor) for i in near):
             near = [i for i in near if _matches_room_dimensions(shapes[i], row.source["text"])]
         if len(near) == 1 and not rooms[near[0]]["type"]:
@@ -514,6 +557,12 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
     for i, matches in labels.items():
         if len(matches) == 1:
             rooms[i]["label"], rooms[i]["type"] = matches[0]
+        elif graph_override and {kind for _, kind in matches} <= {"living", "kitchen", "dining"}:
+            # Preserve a shared zone without fabricating a separating wall or choosing a room type.
+            rooms[i]["label"] = " / ".join(dict.fromkeys(label for label, _ in matches))[:60]
+    for index in outdoors:
+        if rooms[index]["type"] in (None, "balcony"):
+            rooms[index].update(label="Open area", type="outdoor")
     stages["room_polygonization"] = {"inputCount": len(hosts), "outputCount": len(rooms),
                                      "elapsedMs": int((perf_counter()-started)*1000)}
     associations = replace(baseline.associations, attachments=attachments, issues=(),

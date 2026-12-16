@@ -155,7 +155,9 @@ function buildScene(
       for (const kind of ["floor", "ceiling"] as const) {
         if (
           kind === "ceiling" &&
-          (options?.includeCeilings === false || level.ceilingHeightMm === null)
+          (room.type === "outdoor" ||
+            options?.includeCeilings === false ||
+            level.ceilingHeightMm === null)
         )
           continue;
         const y =

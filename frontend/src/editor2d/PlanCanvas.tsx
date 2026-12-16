@@ -9,7 +9,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Group, Layer, Line, Stage } from "./canvasPrimitives";
-import type { KonvaEventObject } from "konva/lib/Node";
+import type { KonvaEventObject, Node as KonvaNode } from "konva/lib/Node";
+import { bendArc, findArcs, moveArcEnd } from "./arc-chains";
 import type {
   CadEditableDraft,
   CadPlanCamera,
@@ -47,6 +48,11 @@ export interface PlanCanvasProps {
   onPlanClick?: (point: Point, mmPerScreenPixel: number) => void;
   onPlanHover?: (point: Point, mmPerScreenPixel: number) => void;
   onMoveNode?: (id: string, point: Point) => void;
+  /** Several nodes moved as one edit, such as a curved wall reshaped. */
+  onMoveNodes?: (moves: { id: string; point: Point }[]) => void;
+  invalidGuide?: boolean;
+  guide?: Point | undefined;
+  path?: Point[] | undefined;
   draftWall?: { start: Point; end: Point } | null;
   issuePoint?: Point | undefined;
   mode?: "select" | "pan" | "wall";
@@ -106,7 +112,11 @@ function LevelCanvas({
   onPlanClick,
   onPlanHover,
   onMoveNode,
+  onMoveNodes,
   draftWall,
+  invalidGuide,
+  guide,
+  path,
   issuePoint,
   mode = "select",
   cadCamera,
@@ -128,7 +138,7 @@ function LevelCanvas({
   const height = overlay ? overlayHeight : requestedHeight;
   const [camera, setCamera] = useState<Camera>();
   const [grid, setGrid] = useState(true);
-  const [drag, setDrag] = useState<{ id: string; point: Point }>();
+  const [drag, setDrag] = useState<{ id: string; point: Point }[]>();
   const pan = useRef<{ anchor: Point; camera: Camera; moved: boolean } | null>(
     null,
   );
@@ -165,12 +175,14 @@ function LevelCanvas({
   const zoom = (factor: number) =>
     setView(zoomAt(view, { x: width / 2, y: height / 2 }, factor));
   const displayedLevel = useMemo(() => {
-    const preview = drag
+    const moved = new Map(drag?.map(({ id, point }) => [id, point]));
+    const preview = moved.size
       ? {
           ...level,
-          nodes: level.nodes.map((node) =>
-            node.id === drag.id ? { ...node, ...drag.point } : node,
-          ),
+          nodes: level.nodes.map((node) => {
+            const point = moved.get(node.id);
+            return point ? { ...node, ...point } : node;
+          }),
         }
       : level;
     return cadLevel ? preview : alignWallEndpoints(preview);
@@ -184,16 +196,144 @@ function LevelCanvas({
     [mode, onSelect],
   );
 
+  // Curved walls are runs of short chords. Their inner nodes are hidden and
+  // follow the curve; only the ends and one curvature handle are editable.
+  const arcs = useMemo(
+    () => findArcs(level),
+    [level],
+  );
+  const hiddenNodes = useMemo(
+    () => new Set(arcs.flatMap(({ nodeIds }) => nodeIds.slice(1, -1))),
+    [arcs],
+  );
+  const arcHandles = useMemo(
+    () => arcs.map((arc) => ({ key: arc.wallIds[0]!, point: arc.mid })),
+    [arcs],
+  );
+  const nodeMoves = useCallback(
+    (id: string, point: Point) => {
+      const moves = new Map([[id, point]]);
+      for (const arc of arcs) {
+        if (arc.nodeIds[0] !== id && arc.nodeIds.at(-1) !== id) continue;
+        for (const move of moveArcEnd(arc, level, id, point) ?? [])
+          moves.set(move.id, move.point);
+      }
+      return [...moves].map(([id, point]) => ({ id, point }));
+    },
+    [arcs, level],
+  );
+  const arcMoves = useCallback(
+    (key: string, point: Point) => {
+      const arc = arcs.find(({ wallIds }) => wallIds[0] === key);
+      return arc && bendArc(arc, level, point);
+    },
+    [arcs, level],
+  );
+
+  // Auto-pan: while a handle is dragged, or a wall is being drawn, near the
+  // edge of the view, the plan scrolls towards that edge.
+  const viewRef = useRef<Camera | undefined>(undefined);
+  const autoPan = useRef<{
+    screen: Point;
+    target?: KonvaNode | undefined;
+    preview: (point: Point) => void;
+  } | null>(null);
+  const frame = useRef<number | null>(null);
+  const setViewRef = useRef<(next: Camera) => void>(() => undefined);
+  const panStep = useCallback(() => {
+    frame.current = null;
+    const active = autoPan.current;
+    const current = viewRef.current;
+    if (!active || !current) return;
+    const margin = 40;
+    const speed = (inside: number) =>
+      inside >= margin ? 0 : Math.min(24, ((margin - inside) / margin) * 14);
+    // Use the part of the canvas inside the browser window. A tall canvas
+    // often continues below the fold, and its true edge cannot be reached.
+    const rect = container.current?.getBoundingClientRect();
+    const left = rect ? Math.max(0, -rect.left) : 0;
+    const top = rect ? Math.max(0, -rect.top) : 0;
+    const right = rect
+      ? Math.min(width, window.innerWidth - rect.left)
+      : width;
+    const bottom = rect
+      ? Math.min(height, window.innerHeight - rect.top)
+      : height;
+    const { x, y } = active.screen;
+    const dx = speed(x - left) - speed(right - x);
+    const dy = speed(y - top) - speed(bottom - y);
+    if (!dx && !dy) return;
+    const next = { ...current, x: current.x + dx, y: current.y + dy };
+    viewRef.current = next;
+    setViewRef.current(next);
+    // Keep the dragged handle under the pointer while the plan moves.
+    const plan = screenToPlan(active.screen, next);
+    active.target?.position(flipY(plan));
+    active.preview(plan);
+    frame.current = requestAnimationFrame(panStep);
+  }, [width, height, container]);
+  const edgePan = useCallback(
+    (
+      screen: Point,
+      preview: (point: Point) => void,
+      target?: KonvaNode,
+    ) => {
+      autoPan.current = { screen, target, preview };
+      if (frame.current === null)
+        frame.current = requestAnimationFrame(panStep);
+    },
+    [panStep],
+  );
+  const stopPan = useCallback(() => {
+    autoPan.current = null;
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, []);
+  useEffect(() => stopPan, [stopPan]);
+  viewRef.current = view;
+  setViewRef.current = setView;
+
   const previewNode = useCallback(
-    (id: string, point: Point) => setDrag({ id, point }),
-    [],
+    (id: string, point: Point, target?: KonvaNode) => {
+      setDrag(nodeMoves(id, point));
+      if (target)
+        edgePan(
+          target.getAbsolutePosition(),
+          (next) => setDrag(nodeMoves(id, next)),
+          target,
+        );
+    },
+    [nodeMoves, edgePan],
   );
   const moveNode = useCallback(
     (id: string, point: Point) => {
+      stopPan();
       setDrag(undefined);
-      onMoveNode?.(id, point);
+      const moves = nodeMoves(id, point);
+      if (moves.length > 1 && onMoveNodes) onMoveNodes(moves);
+      else onMoveNode?.(id, point);
     },
-    [onMoveNode],
+    [nodeMoves, onMoveNode, onMoveNodes, stopPan],
+  );
+  const previewArc = useCallback(
+    (key: string, point: Point, target: KonvaNode) => {
+      setDrag(arcMoves(key, point));
+      edgePan(
+        target.getAbsolutePosition(),
+        (next) => setDrag(arcMoves(key, next)),
+        target,
+      );
+    },
+    [arcMoves, edgePan],
+  );
+  const moveArc = useCallback(
+    (key: string, point: Point) => {
+      stopPan();
+      setDrag(undefined);
+      const moves = arcMoves(key, point);
+      if (moves?.length) onMoveNodes?.(moves);
+    },
+    [arcMoves, onMoveNodes, stopPan],
   );
 
   function handleClick(event: KonvaEventObject<Event>) {
@@ -325,7 +465,14 @@ function LevelCanvas({
               onPointerDown={(event) => {
                 suppressClick.current = false;
                 const point = event.target.getStage()?.getPointerPosition();
-                if (point && (mode === "pan" || event.evt.button === 1)) {
+                const backgroundDrag =
+                  mode === "select" &&
+                  event.evt.button === 0 &&
+                  event.target === event.target.getStage();
+                if (
+                  point &&
+                  (backgroundDrag || mode === "pan" || event.evt.button === 1)
+                ) {
                   event.evt.preventDefault();
                   pan.current = { anchor: point, camera: view, moved: false };
                   setCamera(view);
@@ -340,7 +487,8 @@ function LevelCanvas({
                 if (active) {
                   const dx = point.x - active.anchor.x;
                   const dy = point.y - active.anchor.y;
-                  if (dx || dy) active.moved = true;
+                  if (!active.moved && Math.hypot(dx, dy) < 3) return;
+                  active.moved = true;
                   setView({
                     ...active.camera,
                     x: active.camera.x + dx,
@@ -348,6 +496,11 @@ function LevelCanvas({
                   });
                 } else if (mode === "wall") {
                   onPlanHover?.(screenToPlan(point, view), 1 / view.scale);
+                  if (draftWall || path)
+                    edgePan(point, (plan) =>
+                      onPlanHover?.(plan, 1 / (viewRef.current ?? view).scale),
+                    );
+                  else stopPan();
                 }
               }}
               onPointerUp={() => {
@@ -358,6 +511,7 @@ function LevelCanvas({
                 pan.current = null;
               }}
               onPointerLeave={() => {
+                if (mode === "wall") stopPan();
                 if (pan.current) suppressClick.current = true;
                 pan.current = null;
               }}
@@ -404,15 +558,42 @@ function LevelCanvas({
                     onPick={pick}
                     onNodePreview={previewNode}
                     onNodeMove={moveNode}
+                    arcs={drag ? findArcs(displayedLevel) : arcs}
+                    hiddenNodes={onMoveNodes ? hiddenNodes : undefined}
+                    arcHandles={onMoveNodes ? arcHandles : undefined}
+                    onArcPreview={previewArc}
+                    onArcMove={moveArc}
                   />
-                  {draftWall && (
+                  {guide && (
+                    <Line
+                      points={[-5, -5, 5, -5, 5, 5, -5, 5].map(
+                        (n) => n / view.scale,
+                      )}
+                      x={guide.x}
+                      y={-guide.y}
+                      fill="#d8fff4"
+                      stroke="#008a74"
+                      strokeWidth={2 / view.scale}
+                      closed
+                      listening={false}
+                    />
+                  )}
+                  {path && (
+                    <Line
+                      points={path.flatMap((v) => [v.x, -v.y])}
+                      stroke="#1b72eb"
+                      strokeWidth={3 / view.scale}
+                      listening={false}
+                    />
+                  )}
+                  {!path && draftWall && (
                     <Line
                       points={[
                         flipY(draftWall.start),
                         flipY(draftWall.end),
                       ].flatMap(({ x, y }) => [x, y])}
-                      stroke={selectedColor}
-                      strokeWidth={2 / view.scale}
+                      stroke={invalidGuide ? "#c11928" : selectedColor}
+                      strokeWidth={3 / view.scale}
                       dash={[7 / view.scale, 4 / view.scale]}
                       listening={false}
                     />

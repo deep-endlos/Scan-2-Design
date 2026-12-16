@@ -141,3 +141,16 @@ If no layout was recovered, open **Trace manually from the CAD drawing** at sour
 ## After import
 
 Compare the 3D model with your drawing before designing with it. A floor plan has no heights, so we suggest a 2700 mm ceiling, 2100 mm doors, and 1200 mm windows set 900 mm above the floor. Change them to match your home.
+
+## Draw over a CAD plan
+
+Use the floor plan palette beside the registered Model view. Turn on **Overlay CAD** and **Snap to CAD** to align edits with the source. Layer visibility determines the available guides. The viewer reads up to 50,000 model-space entities and polyline segments. Guides include straight lines and straight polyline edges. Nested blocks, curved segments, hidden layers and common annotation layers are excluded.
+
+- **CAD wall** previews the shared length between parallel lines 75 to 400 mm apart. Check the preview and click to place the measured wall. Check corners and junctions before adding openings.
+- **Straight wall** and **Partition** use two endpoints. **Room** takes opposite corners. **Arc wall** takes two endpoints and a point on the curve. It saves a chain of straight wall segments. Undo reverses the whole operation.
+- **Outdoor area** marks an enclosed space as open above. Confirm the boundary and height of perimeter walls separately.
+- Choose **Door**, **Window**, **Opening** or **Arch**, then click an existing wall. Turn off **Use CAD jamb width when available** to enter the width yourself. The preview follows clear space on the host wall. Review the suggested location before placing it.
+- Choose **Column** and click its centre, or choose **Beam** and pick both ends. Review heights in the inspector.
+- **Live 3D** follows the working geometry with provisional elevations. Incomplete walls can appear in the sketch. Saved review and final validation still apply.
+
+Repeated wall widths and matching jambs can recover a partial layout even without door tags. These openings are provisional. Check stairs, entrances, mixed-use rooms, plot boundaries and open spaces against the source. A stairwell label describes floor space only.

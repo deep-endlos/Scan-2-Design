@@ -12,8 +12,8 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-# v3.8 checks paired walls against written room sizes.
-ENGINE_VERSION = __version__ + "-v3.8"
+# v3.9 recovers repeated paired faces, untagged jambs and outdoor areas.
+ENGINE_VERSION = __version__ + "-v3.9"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512

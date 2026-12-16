@@ -27,6 +27,10 @@ export interface CadSourceView {
   getLayers(): readonly CadLayer[];
   onLayersChange(listener: (layers: readonly CadLayer[]) => void): () => void;
   setLayerVisible(name: string, visible: boolean): boolean;
+  getSnapLines?(): readonly {
+    a: { x: number; y: number };
+    b: { x: number; y: number };
+  }[];
   fitDrawing(): void;
   /** Bounds use WCS in Model and sheet coordinates in paper layouts. */
   fitRegion(bounds: CadBounds): void;

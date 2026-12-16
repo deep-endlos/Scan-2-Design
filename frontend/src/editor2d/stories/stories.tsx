@@ -299,6 +299,14 @@ function DxfStory() {
 }
 
 function CadDraftStory() {
+  // ?linked mirrors the project page: the plan overlays a drawing layer and
+  // the parent owns the camera shared with the CAD source view.
+  const linked = new URLSearchParams(location.search).has("linked");
+  const [layer, setLayer] = useState<HTMLElement | null>(null);
+  const [camera, setCamera] = useState({
+    centerMm: { x: 2000, y: 0 },
+    mmPerCssPixel: 10,
+  });
   const overlap = makeDoorBeamOverlap().levels[0]!;
   const [draft, setDraft] = useState(() => {
     const vertical = {
@@ -383,12 +391,31 @@ function CadDraftStory() {
       <PlanEditor
         document={projectCadDraft(draft)}
         cadDraft={draft}
-        geometry={fixtureGeometry}
+        snapLines={[
+          { a: { x: 1000, y: 3100 }, b: { x: 7000, y: 3100 } },
+          { a: { x: 7000, y: 3300 }, b: { x: 1000, y: 3300 } },
+        ]}
+        geometry={{ detectRooms }}
+        {...(linked
+          ? {
+              drawingLayer: layer,
+              cadCamera: camera,
+              onCadCameraChange: setCamera,
+            }
+          : {})}
         onCadChange={setDraft}
         onChange={() => {
           throw new Error("Expected CAD draft edit");
         }}
       />
+      {linked && (
+        <div
+          ref={setLayer}
+          className="cad-source__drawing"
+          style={{ position: "relative", height: 480 }}
+        />
+      )}
+      {linked && <pre data-testid="cad-camera">{JSON.stringify(camera)}</pre>}
       <pre data-testid="cad-draft">{JSON.stringify(draft)}</pre>
     </>
   );
