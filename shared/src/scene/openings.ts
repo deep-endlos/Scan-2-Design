@@ -67,6 +67,12 @@ export function openingMeshes(
   }
 
   if (opening.kind === "window") {
+    const bay =
+      opening.windowStyle === "bay"
+        ? entersRoom(1) && !entersRoom(-1)
+          ? -450
+          : 450
+        : 0;
     const trim = Math.min(32, width / 5, height / 5);
     const depth = Math.min(42, wallThickness / 2);
     const a = start + trim;
@@ -95,6 +101,41 @@ export function openingMeshes(
         z: depth,
       }),
     ];
+    if (bay) {
+      for (const part of frame)
+        part.center = {
+          x: part.center.x - dy * bay,
+          y: part.center.y,
+          z: part.center.z + dx * bay,
+        };
+      for (const pos of [start + trim / 2, end - trim / 2]) {
+        frame.push({
+          ...box(
+            "return" + pos,
+            "window",
+            project(pos, bay / 2, centerHeight),
+            { x: trim, y: height, z: Math.abs(bay) },
+          ),
+          material: "glass",
+        } as SceneBox);
+      }
+      for (const pos of [bottom + trim / 2, top - trim / 2])
+        frame.push(
+          box("ledge" + pos, "window", project(middle, bay / 2, pos), {
+            x: width,
+            y: trim,
+            z: Math.abs(bay),
+          }),
+        );
+    }
+    if (bay || opening.windowStyle === "french")
+      frame.push(
+        box("mullion", "window", project(middle, bay, centerHeight), {
+          x: trim,
+          y: height,
+          z: depth,
+        }),
+      );
     // A two-sided pane avoids blending two layers of glass when viewed from either room.
     const pane = triangulateSurface(
       { name, metadata, material: "glass" },
@@ -106,7 +147,7 @@ export function openingMeshes(
           [a, head],
         ],
       ],
-      ([along, elevation]) => project(along, 0, elevation),
+      ([along, elevation]) => project(along, bay, elevation),
       { x: -dy, y: 0, z: dx },
     );
     return pane ? [...frame, { ...pane, meshId: meshId("glass") }] : frame;

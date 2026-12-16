@@ -1,6 +1,8 @@
 export { arcThrough, circleThrough, findArcs, type ArcChain } from "./arc-chains.js";
 export {columnJunctions} from "./column-junctions.js";
 export { detectRooms } from "./rooms.js";
+export * from "./studio.js";
+export {strictlyInside} from "./math.js";
 export {
   structuralElevation,
   structureOutline,

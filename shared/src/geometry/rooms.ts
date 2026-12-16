@@ -187,7 +187,13 @@ function keepRoomIdentity(fresh: Room[], previous: readonly Room[]): Room[] {
   return fresh.map((room, index) => {
     const match = assigned.get(index);
     if (match)
-      return { ...room, id: match.id, type: match.type, label: match.label };
+      return {
+        ...room,
+        id: match.id,
+        type: match.type,
+        label: match.label,
+        ...(match.labelPoint ? { labelPoint: match.labelPoint } : {}),
+      };
     const base = room.id;
     let id = base;
     for (let suffix = 2; reserved.has(id); suffix++) id = base + "_" + suffix;
