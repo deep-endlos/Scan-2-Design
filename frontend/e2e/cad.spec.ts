@@ -1789,7 +1789,7 @@ test("@cad Office 704 opens a provisional layout automatically", async ({
   ).toBe(409);
 });
 
-test("@cad repairs an open DXF in Konva before generating 3D", async ({
+test("@cad repairs an open DXF in PixiJS before generating 3D", async ({
   page,
 }) => {
   const path = await createProject(page, "CAD manual repair");
@@ -1830,7 +1830,7 @@ test("@cad repairs an open DXF in Konva before generating 3D", async ({
   await link.uncheck();
   await page.getByRole("button", { name: "Fit to view" }).click();
   await page.getByRole("button", { name: "Add wall" }).click();
-  const viewport = page.locator("[data-plan-viewport] .konvajs-content");
+  const viewport = page.locator("[data-plan-viewport] .fp-pixi");
   await viewport.scrollIntoViewIfNeeded();
   const box = (await viewport.boundingBox())!;
   const camera = fitPlan(box, {

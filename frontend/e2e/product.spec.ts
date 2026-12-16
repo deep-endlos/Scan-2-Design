@@ -245,7 +245,7 @@ async function trace(page: Page, width: number, height: number) {
     0,
   );
   await page.getByRole("button", { name: "Add wall" }).click();
-  const viewport = page.locator("[data-plan-viewport] .konvajs-content");
+  const viewport = page.locator("[data-plan-viewport] .fp-pixi");
   await viewport.scrollIntoViewIfNeeded();
   const box = (await viewport.boundingBox())!;
   const camera = fitPlan(box, {
