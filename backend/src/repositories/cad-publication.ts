@@ -297,14 +297,16 @@ export function prepareCadDraftEdit(
     sameWalls
       ? previous.rooms
       : detectRooms({ ...planar, rooms: previous.rooms }, options)
-  ).map((room) => {
+  ).map(({ labelPoint, ...room }) => {
     const edit = edits.get(room.id);
+    const point = edit ? edit.labelPoint : labelPoint;
     // The shared geometry engine omits optional holes on a simple polygon.
     // The V3 draft uses an explicit empty ring list.
     return {
       ...room,
       holes: room.holes ?? [],
       ...(edit ? { type: edit.type, label: edit.label } : {}),
+      ...(point ? { labelPoint: point } : {}),
     };
   });
   return parseCadDraftForSave(

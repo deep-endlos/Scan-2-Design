@@ -23,6 +23,7 @@ export const openingSchema = z.strictObject({
   id: idSchema,
   wallId: idSchema,
   kind: z.enum(["door", "window", "arch", "opening"]),
+  windowStyle: z.enum(["bay", "french", "linear"]).optional(),
   offsetMm: mmSchema,
   widthMm: mmSchema.positive(),
   heightMm: mmSchema.positive(),
@@ -63,6 +64,8 @@ export const roomSchema = z.strictObject({
   holes: z.array(ringSchema).optional(),
   areaSqMm: z.number().nonnegative(),
   boundaryWallIds: z.array(idSchema),
+  /** Where the user dropped the room name; ignored once outside the room. */
+  labelPoint: pointSchema.optional(),
 });
 
 export const structuralGeometrySchema = z.discriminatedUnion("shape", [
@@ -106,7 +109,35 @@ export const underlaySchema = z.strictObject({
   opacity: z.number().min(0).max(1),
 });
 
+export const fixtureSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum([
+    "straight",
+    "u-stair",
+    "l-stair",
+    "steps",
+    "ramp",
+    "void",
+    "round",
+  ]),
+  center: pointSchema,
+  widthMm: mmSchema.positive().max(50000),
+  depthMm: mmSchema.positive().max(50000),
+  rotationDeg: mmSchema,
+  heightMm: mmSchema.positive().max(50000),
+});
+export type PlanFixture = z.infer<typeof fixtureSchema>;
+/** Open-air ground (lawn, paving) drawn as a free polygon with no enclosing walls. */
+export const outdoorAreaSchema = z.strictObject({
+  id: idSchema,
+  label: z.string().max(120),
+  surface: z.enum(["lawn", "paving"]),
+  polygon: z.array(pointSchema).min(3).max(256),
+});
+export type OutdoorArea = z.infer<typeof outdoorAreaSchema>;
 export const levelSchema = z.strictObject({
+  fixtures: z.array(fixtureSchema).max(256).optional(),
+  outdoorAreas: z.array(outdoorAreaSchema).max(64).optional(),
   id: idSchema,
   name: z.string().min(1),
   index: z.int(),
@@ -175,6 +206,12 @@ function checkFloorplanIntegrity(
     const nodeIds = new Set(level.nodes.map(({ id }) => id));
     const wallIds = new Set(level.walls.map(({ id }) => id));
     recordId(level.id, [...path, "id"]);
+    level.fixtures?.forEach(({ id }, index) =>
+      recordId(id, [...path, "fixtures", index, "id"]),
+    );
+    level.outdoorAreas?.forEach(({ id }, index) =>
+      recordId(id, [...path, "outdoorAreas", index, "id"]),
+    );
 
     for (const group of [
       "nodes",

@@ -373,7 +373,7 @@ test("pans and wheel-zooms the 60-wall drawing over consecutive animation frames
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto("/?story=60-walls");
   expect((await readLevel(page)).walls).toHaveLength(60);
-  const content = page.locator("[data-plan-viewport] .konvajs-content");
+  const content = page.locator("[data-plan-viewport] .fp-pixi");
   const canvas = content.locator("canvas").last();
   const snapshot = () =>
     canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());

@@ -43,12 +43,15 @@ export function createFloorplanDeriver(
           ? previousLevel.rooms
           : detectRooms({ ...level, rooms: previousLevel?.rooms ?? [] });
       const edits = new Map(level.rooms.map((room) => [room.id, room]));
-      const rooms = derivedRooms.map((room) => {
+      const rooms = derivedRooms.map(({ labelPoint, ...room }) => {
         const edit = edits.get(room.id);
+        // The client owns where a room's name sits; removing it resets it.
+        const point = edit ? edit.labelPoint : labelPoint;
         return {
           ...room,
           type: edit ? edit.type : room.type,
           label: edit?.label ?? room.label,
+          ...(point ? { labelPoint: point } : {}),
         };
       });
 
@@ -66,6 +69,7 @@ export function createFloorplanDeriver(
       );
       for (const [id, element] of priorStructure) {
         const edit = structureEdits.get(id);
+        if (!edit && element.detectedBy === "user") continue;
         const derived = structure.get(id);
         const changedFootprint =
           edit && !isDeepStrictEqual(edit.geometry, element.geometry);
@@ -92,6 +96,18 @@ export function createFloorplanDeriver(
               geometry,
               elevation,
             }),
+          });
+        }
+      }
+      for (const [id, element] of structureEdits) {
+        if (
+          !priorStructure.has(id) &&
+          !structure.has(id) &&
+          element.detectedBy === "user"
+        ) {
+          structure.set(id, {
+            ...element,
+            elevation: structuralElevation(element),
           });
         }
       }

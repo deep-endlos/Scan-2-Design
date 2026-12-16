@@ -24,6 +24,7 @@ import {
   unit,
 } from "./math.js";
 import { analyzeRooms } from "./rooms.js";
+import { floorHost } from "./studio.js";
 import {
   alignWallEndpoints,
   nearbyWallPairs,
@@ -573,6 +574,14 @@ export function validateFloorplan(
     const supportedRooms = new Set(rooms.map(({ id }) => id));
     return [
       ...ceilingIssues(level),
+      ...(level.fixtures ?? [])
+        .filter((f) => f.kind === "void" && !floorHost({ ...level, rooms }, f))
+        .map((): ValidationIssue => ({
+          severity: "error",
+          code: "INVALID_FLOOR_OPENING",
+          message:
+            "Place each floor opening completely inside one room, clear of other openings.",
+        })),
       ...zeroLengthIssues(alignedWalls),
       ...collinearOverlapIssues(
         alignedWalls,

@@ -1,6 +1,5 @@
 import { useState } from "react";
-import type { KonvaEventObject } from "konva/lib/Node";
-import { Circle, Image, Layer, Line, Stage, Text } from "./canvasPrimitives";
+import { PreviewCanvas } from "./canvasPrimitives";
 import {
   calibrateSourceRequestSchema,
   type CalibrateSourceRequest,
@@ -14,7 +13,7 @@ import {
   screenToPlan,
 } from "./coordinates";
 import { numberValue } from "./Inspector";
-import { useRasterImage, useViewportWidth } from "./PlanCanvas";
+import { useRasterImage, useViewportWidth } from "./viewport";
 import "./editor.css";
 
 export interface RasterCalibrationProps {
@@ -77,56 +76,40 @@ export function RasterCalibration({
         aria-label="Calibration image"
       >
         {width > 0 && image && (
-          <Stage
+          <PreviewCanvas
             width={width}
             height={height}
-            onClick={pickFromCanvas}
-            onTap={pickFromCanvas}
-          >
-            <Layer listening={false}>
-              <Image
-                image={image}
-                x={camera.x}
-                y={camera.y}
-                width={widthPx * camera.scale}
-                height={heightPx * camera.scale}
-              />
-              {first && second && (
-                <Line
-                  points={[first.x, first.y, second.x, second.y]}
-                  stroke="#087e85"
-                  strokeWidth={2}
-                />
-              )}
-              {screenPoints.map(
-                (point, index) =>
-                  point && (
-                    <Circle
-                      key={index}
-                      {...point}
-                      radius={6}
-                      stroke="white"
-                      strokeWidth={2}
-                      fill={index === 0 ? "#087e85" : "#b95530"}
-                    />
-                  ),
-              )}
-              {screenPoints.map(
-                (point, index) =>
-                  point && (
-                    <Text
-                      key={index}
-                      x={point.x + 9}
-                      y={point.y - 13}
-                      text={index === 0 ? "A" : "B"}
-                      fontSize={16}
-                      fontStyle="bold"
-                      fill="#182e3c"
-                    />
-                  ),
-              )}
-            </Layer>
-          </Stage>
+            onPick={pickFromCanvas}
+            paint={(ctx) => {
+              ctx.drawImage(
+                image,
+                camera.x,
+                camera.y,
+                widthPx * camera.scale,
+                heightPx * camera.scale,
+              );
+              ctx.lineWidth = 2;
+              if (first && second) {
+                ctx.beginPath();
+                ctx.moveTo(first.x, first.y);
+                ctx.lineTo(second.x, second.y);
+                ctx.strokeStyle = "#087e85";
+                ctx.stroke();
+              }
+              screenPoints.forEach((p, i) => {
+                if (!p) return;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 6, 0, 2 * Math.PI);
+                ctx.fillStyle = i ? "#b95530" : "#087e85";
+                ctx.fill();
+                ctx.strokeStyle = "white";
+                ctx.stroke();
+                ctx.fillStyle = "#182e3c";
+                ctx.font = "bold 16px sans-serif";
+                ctx.fillText(i ? "B" : "A", p.x + 9, p.y);
+              });
+            }}
+          />
         )}
         {!image && !failed && <p role="status">Loading calibration image…</p>}
       </div>
@@ -215,10 +198,8 @@ export function RasterCalibration({
     </section>
   );
 
-  function pickFromCanvas(event: KonvaEventObject<Event>) {
+  function pickFromCanvas(pointer: Point) {
     if (busy) return;
-    const pointer = event.target.getStage()?.getPointerPosition();
-    if (!pointer) return;
     const position = screenToPlan(pointer, camera);
     const point = { x: Math.round(position.x), y: Math.round(-position.y) };
     if (!inBounds(point)) return;

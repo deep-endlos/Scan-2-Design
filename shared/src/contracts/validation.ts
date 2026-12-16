@@ -3,6 +3,7 @@ import { idSchema, pointSchema } from "./floorplan.js";
 
 export const issueCodeSchema = z.enum([
   "NO_CEILING_HEIGHT",
+  "INVALID_FLOOR_OPENING",
   "OPEN_ROOM_LOOP",
   "DANGLING_WALL",
   "OVERLAPPING_WALLS",

@@ -34,8 +34,10 @@ const nameSchema = z.string().trim().min(1).max(120);
 export const createProjectRequestSchema = z.strictObject({
   name: nameSchema,
   propertyType: propertyTypeSchema,
+  starter: z.enum(["rectangle", "one-bedroom"]).optional(),
 });
 export const patchProjectRequestSchema = createProjectRequestSchema
+  .omit({ starter: true })
   .partial()
   .refine(
     ({ name, propertyType }) =>

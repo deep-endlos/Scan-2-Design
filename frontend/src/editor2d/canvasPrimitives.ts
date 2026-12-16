@@ -1,18 +1,33 @@
-// React-Konva Core registers only the shapes this editor uses.
-import "konva/lib/shapes/Circle";
-import "konva/lib/shapes/Image";
-import "konva/lib/shapes/Line";
-import "konva/lib/shapes/Rect";
-import "konva/lib/shapes/Text";
-
-export {
-  Circle,
-  Group,
-  Image,
-  Layer,
-  Line,
-  Rect,
-  Shape,
-  Stage,
-  Text,
-} from "react-konva/lib/ReactKonvaCore.js";
+import { createElement, useLayoutEffect, useRef } from "react";
+import type { Point } from "@scan-design/shared";
+// Read-only upload previews are independent of the architectural editor.
+export function PreviewCanvas({
+  width,
+  height,
+  paint,
+  onPick,
+}: {
+  width: number;
+  height: number;
+  paint: (ctx: CanvasRenderingContext2D) => void;
+  onPick?: (p: Point) => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.reset();
+    ctx.scale(devicePixelRatio, devicePixelRatio);
+    paint(ctx);
+  });
+  return createElement("canvas", {
+    ref,
+    width: width * devicePixelRatio,
+    height: height * devicePixelRatio,
+    style: { width, height },
+    onClick: (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      onPick?.({ x: e.clientX - r.left, y: e.clientY - r.top });
+    },
+  });
+}

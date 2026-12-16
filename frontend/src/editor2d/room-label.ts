@@ -2,7 +2,7 @@ import type { Level } from "@scan-design/shared";
 
 // Use even-odd scanlines so labels stay in concave rooms and outside holes.
 export function roomLabelPosition(
-  room: Level["rooms"][number],
+  room: Pick<Level["rooms"][number], "polygon" | "holes">,
   min: number,
   max: number,
 ) {

@@ -19,6 +19,12 @@ import type {
 } from "../contracts/scene.js";
 import { triangulateSurface } from "./surfaces.js";
 import { wallGeometry } from "./walls.js";
+import {
+  floorHost,
+  footprint,
+  fixturePoint,
+  stairParts,
+} from "../geometry/studio.js";
 import { cadPolygonMeshes, cadSceneDependencies } from "./cad-structure.js";
 
 export { cadSceneDependencies };
@@ -148,6 +154,82 @@ function buildScene(
     }
     for (const mesh of openings) meshes.push(mesh);
 
+    const cuts = new Map<string, Point[][]>();
+    for (const f of level.fixtures ?? []) {
+      const ring = footprint(f);
+      if (f.kind === "void") {
+        const host = floorHost(level, f);
+        if (host)
+          cuts.set(host.id, [...(cuts.get(host.id) ?? []), ring.reverse()]);
+        continue;
+      }
+      const { id } = f;
+      const metadata = { kind: "fixture" as const, id, levelId: level.id };
+      const name = "fixture:" + id;
+      const y = level.elevationMm;
+      if (f.kind === "round") {
+        for (const mesh of cadPolygonMeshes(
+          { shape: "polygon", outline: ring, holes: [] },
+          id,
+          "column",
+          level.id,
+          y,
+          y + f.heightMm,
+        ))
+          meshes.push({ ...mesh, metadata, name });
+      }
+      if (f.kind === "ramp") {
+        const points = ring.map((p, i) =>
+          toScenePoint(p, y + (i > 1 ? f.heightMm : 0)),
+        );
+        const a = toScenePoint(ring[2]!, y),
+          b = toScenePoint(ring[3]!, y);
+        for (const [i, outer] of [
+          points.slice().reverse(),
+          [points[0]!, b, points[3]!],
+          [points[1]!, points[2]!, a],
+          [a, points[2]!, points[3]!, b],
+        ].entries()) {
+          meshes.push({
+            meshId: name + ":" + i,
+            name,
+            metadata,
+            material: "floor",
+            geometry: "surface",
+            outer,
+            triangles: outer.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3],
+          });
+        }
+      }
+      for (const [i, part] of stairParts(f).entries()) {
+        meshes.push({
+          meshId: name + ":" + i,
+          name,
+          metadata,
+          material: "floor",
+          geometry: "box",
+          center: toScenePoint(fixturePoint(f, part.x, part.y), y + part.h / 2),
+          size: { x: part.w, y: part.h, z: part.d },
+          yawDeg: -f.rotationDeg,
+        });
+      }
+    }
+    // Outdoor ground sits just below the floor so building floors cover it cleanly.
+    for (const area of level.outdoorAreas ?? []) {
+      const name = `outdoor:${area.id}`;
+      const y = level.elevationMm - 5;
+      const surface = triangulateSurface(
+        {
+          name,
+          metadata: { kind: "outdoor", id: area.id, levelId: level.id },
+          material: area.surface,
+        },
+        [area.polygon.map(({ x, y }): [number, number] => [x, y])],
+        ([x, z]) => ({ x, y, z }),
+        { x: 0, y: 1, z: 0 },
+      );
+      if (surface) meshes.push({ ...surface, meshId: name });
+    }
     for (const room of level.rooms) {
       const rings = [room.polygon, ...(room.holes ?? [])].map((ring) =>
         ring.map(({ x, y }): [number, number] => [x, y]),
@@ -169,7 +251,14 @@ function buildScene(
             metadata: { kind, id: room.id, levelId: level.id },
             material: kind,
           },
-          rings,
+          kind === "floor"
+            ? [
+                ...rings,
+                ...(cuts.get(room.id) ?? []).map((r) =>
+                  r.map(({ x, y }): [number, number] => [x, y]),
+                ),
+              ]
+            : rings,
           ([x, z]) => ({ x, y, z }),
           { x: 0, y: kind === "floor" ? 1 : -1, z: 0 },
         );

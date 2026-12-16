@@ -11,6 +11,8 @@ export const sceneMaterialRoleSchema = z.enum([
   "window",
   "glass",
   "opening",
+  "lawn",
+  "paving",
 ]);
 export const scenePointSchema = z.strictObject({
   x: z.number(),
@@ -23,7 +25,15 @@ export const scenePickSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...pickId, kind: z.literal("wall"), side: wallSideSchema }),
   z.strictObject({
     ...pickId,
-    kind: z.enum(["floor", "ceiling", "column", "beam", "opening"]),
+    kind: z.enum([
+      "floor",
+      "ceiling",
+      "column",
+      "beam",
+      "opening",
+      "fixture",
+      "outdoor",
+    ]),
   }),
 ]);
 
