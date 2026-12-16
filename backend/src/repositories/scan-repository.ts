@@ -203,6 +203,7 @@ async function insertVersion(
   return version;
 }
 
+import { starterPlan } from "@scan-design/shared/geometry";
 export class ScanRepository
   implements
     CadPublicationRepository,
@@ -247,14 +248,45 @@ export class ScanRepository
   }
 
   async createProject(input: CreateProjectRequest) {
+    const { starter, ...details } = input;
     const project: Project = {
-      ...input,
+      ...details,
       id: randomUUID(),
       source: "upload",
       status: "draft",
       createdAt: now(),
       updatedAt: now(),
     };
+    if (starter) {
+      return this.db.transaction(project.id, async (db) => {
+        const record = { project, sequence: 0 };
+        const sourceId = "draw_" + randomUUID();
+        const version = await insertVersion(
+          db,
+          record,
+          sourceId,
+          {
+            document: starterPlan(starter),
+            createdBy: "system",
+            changeNote: "Draw from " + starter,
+          },
+          null,
+        );
+        Object.assign(project, {
+          source: "draw",
+          status: "layout_review",
+          currentSourceId: sourceId,
+          currentFloorplanVersionId: version.id,
+        });
+        await db.put(
+          "projects",
+          project.id,
+          { createdAt: project.createdAt },
+          record,
+        );
+        return project;
+      });
+    }
     await this.db.put(
       "projects",
       project.id,
@@ -286,7 +318,7 @@ export class ScanRepository
   async getDetails(project: Project): Promise<ProjectDetails> {
     const projectId = project.id;
     const [source, job] = await Promise.all([
-      project.currentSourceId
+      project.currentSourceId && project.source !== "draw"
         ? this.getSource({ projectId, sourceId: project.currentSourceId })
         : null,
       project.currentJobId
@@ -651,7 +683,7 @@ export class ScanRepository
       const status = requireTransition(
         canTransition(project, null, null, { event: "reset" }),
       );
-      const updated = { ...project, status };
+      const updated = { ...project, source: "upload" as const, status };
       delete updated.currentSourceId;
       delete updated.currentJobId;
       delete updated.currentFloorplanVersionId;

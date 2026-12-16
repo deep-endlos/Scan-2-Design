@@ -449,3 +449,39 @@ describe("ceiling changes after accepting defaults", () => {
     expect(report.passed).toBe(false);
   });
 });
+
+describe("reshaping a user-confirmed structure in the plan", () => {
+  const before = draft({ column: typed(0, 2700) });
+  const moved = (vertical: CadVerticalEvidence) => {
+    const next = structuredClone(before);
+    const column = next.level.structural[0]!;
+    if (column.geometry.shape === "polygon")
+      column.geometry.outline = column.geometry.outline.map(({ x, y }) => ({
+        x: x + 250,
+        y,
+      }));
+    column.vertical = vertical;
+    return next;
+  };
+  it("rejects the old confirmation on a new footprint", () => {
+    const error = rejection(() =>
+      prepareCadDraftEdit(published(before), moved(typed(0, 2700))),
+    );
+    expect(error.body.details).toMatchObject({
+      category: "protected_evidence",
+      field: "structural.vertical",
+    });
+  });
+  it("accepts a fresh confirmation of the same heights without source refs", () => {
+    const fresh: CadVerticalEvidence = {
+      status: "user_confirmed",
+      datum: "level_floor",
+      bottomMm: 0,
+      topMm: 2700,
+      confirmationId: "reshape-1",
+      sourceRefs: [],
+    };
+    const saved = prepareCadDraftEdit(published(before), moved(fresh));
+    expect(saved.level.structural[0]!.vertical).toEqual(fresh);
+  });
+});
