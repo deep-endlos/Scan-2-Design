@@ -17,7 +17,7 @@ import {
 export function roomsWithoutAccess(level: CadEditableDraft["level"]) {
   const hosts = new Set(
     level.openings
-      .filter((opening) => opening.kind !== "window")
+      .filter((opening) => opening.kind !== "window" && !opening.niche)
       .map((opening) => opening.wallId),
   );
   return level.rooms.filter(

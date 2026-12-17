@@ -1,3 +1,4 @@
+import { nichePlacementError } from "./niches.js";
 import type {
   FloorplanDocument,
   Level,
@@ -484,7 +485,18 @@ function openingOverlapIssues(openings: readonly Opening[]): ValidationIssue[] {
 function openingHeightIssues(level: Level): ValidationIssue[] {
   const walls = new Map(level.walls.map((wall) => [wall.id, wall]));
   return level.openings.flatMap((opening) => {
-    const height = walls.get(opening.wallId)?.heightMm ?? level.ceilingHeightMm;
+    const host = walls.get(opening.wallId);
+    const error = opening.niche && nichePlacementError(level, opening);
+    if (error)
+      return [
+        issue(
+          "OPENING_OUT_OF_WALL",
+          "error",
+          error,
+          ref("opening", opening.id),
+        ),
+      ];
+    const height = host?.heightMm ?? level.ceilingHeightMm;
     if (
       height === null ||
       opening.sillHeightMm + opening.heightMm <= height + EPSILON

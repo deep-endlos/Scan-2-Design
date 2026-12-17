@@ -1,0 +1,74 @@
+﻿.fp-studio dialog.fp-room-review {
+  width: min(510px, 94vw);
+  max-height: 85dvh;
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  color: inherit;
+  background: #fff;
+  box-shadow: 0 16px 64px #192b4840;
+}
+.fp-room-review[open] {
+  display: flex;
+  flex-direction: column;
+}
+.fp-room-review::backdrop {
+  background: #13253e66;
+}
+.fp-room-review header,
+.fp-room-review footer {
+  padding: 18px 22px;
+}
+.fp-studio .fp-room-review header h2 {
+  font-size: 19px;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.fp-room-review .fp-column-note {
+  border-left: 3px solid #d69221;
+  padding: 8px 12px;
+  background: #fff6df;
+}
+.fp-review-steps {
+  overflow: auto;
+  padding: 0 22px 12px;
+}
+.fp-room-review .issue-list {
+  max-height: 118px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+}
+.fp-studio .fp-room-review :is(.notice, fieldset) > button:not(.text-button) {
+  background: #1268ec;
+  color: white;
+}
+.fp-studio
+  .fp-room-review
+  :is(.notice, fieldset)
+  > button:not(.text-button):hover {
+  background: #104fbd;
+}
+.fp-room-review footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--edge);
+  padding-block: 10px;
+}
+.fp-studio button.fp-pending {
+  display: block;
+  color: #704207;
+  background: #fff3d5;
+  text-align: left;
+  width: 100%;
+  padding: 12px;
+  line-height: 1.5;
+}
+.fp-pending strong {
+  display: block;
+}

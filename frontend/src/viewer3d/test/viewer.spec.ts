@@ -242,3 +242,146 @@ test("shades both arc wall faces with smooth radial normals", async ({ page }) =
     expect(face.minimum).toBeGreaterThan(0.9998);
   }
 });
+
+test("studio view shortcuts, walk controls, visibility and outlines", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.studio());
+  const state = () => page.evaluate(() => window.viewerTest.state());
+  const press = (key: string) => page.keyboard.press(key);
+  await press("2");
+  await expect(page.getByText(/Ceiling plan/)).toBeVisible();
+  await press("1");
+  await expect(page.getByText(/Ceiling plan/)).toHaveCount(0);
+  await press("4");
+  await expect.poll(async () => (await state()).type).toBe("UniversalCamera");
+  const start = await state();
+  await page.keyboard.down("w");
+  await expect
+    .poll(async () => (await state()).z)
+    .toBeGreaterThan(start.z + 0.05);
+  await page.keyboard.up("w");
+  const menu = (name: string) =>
+    page.locator(".fp-switch summary").filter({ hasText: name }).click();
+  await menu("Camera");
+  await page.getByRole("spinbutton", { name: "Walk height" }).fill("1423");
+  await press("Enter");
+  await expect.poll(async () => (await state()).y).toBeCloseTo(1.423);
+  await page.getByRole("spinbutton", { name: "FOV" }).fill("90");
+  await press("Enter");
+  await expect.poll(async () => (await state()).fov).toBeCloseTo(Math.PI / 2);
+  await press("3");
+  await expect.poll(async () => (await state()).type).toBe("ArcRotateCamera");
+  await menu("Display");
+  await page.getByRole("button", { name: "black", exact: true }).click();
+  await expect.poll(async () => (await state()).edge).toBeCloseTo(0.025);
+  await page.getByRole("button", { name: "white", exact: true }).click();
+  await expect.poll(async () => (await state()).edge).toBe(1);
+  await menu("Visibility");
+  await page.getByRole("checkbox", { name: "Walls", exact: true }).uncheck();
+  await expect.poll(async () => (await state()).walls).toBe(0);
+  await press("Alt+h");
+  await expect.poll(async () => (await state()).walls).toBeGreaterThan(0);
+  await menu("Camera");
+  const lock = page.getByRole("checkbox", { name: "Lock camera rotation" });
+  await lock.check();
+  const canvas = page.getByLabel("3D model", { exact: true });
+  const rect = (await canvas.boundingBox())!;
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2;
+  async function drag() {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 100, y + 40, { steps: 6 });
+    await page.mouse.up();
+  }
+  const before = (await state()).alpha;
+  await drag();
+  expect((await state()).alpha).toBeCloseTo(before);
+  await menu("Camera");
+  await lock.uncheck();
+  await page
+    .getByRole("group", { name: "Rotation center" })
+    .getByLabel("Mouse")
+    .check();
+  await drag();
+  await expect.poll(async () => (await state()).alpha).not.toBeCloseTo(before);
+  await press("3");
+  await menu("Visibility");
+  await page.getByLabel("Center point distance").check();
+  await page.mouse.click(x, y);
+  await page.mouse.click(x + 35, y);
+  await expect(page.locator(".sd-measure text")).toContainText("mm");
+  await menu("Visibility");
+  await page.getByLabel("Margin distance").check();
+  await expect(page.locator(".sd-measure")).toBeVisible();
+  await page.getByLabel("Hide dimension lines").check();
+  await expect(page.locator(".sd-measure")).toBeHidden();
+  await menu("Camera");
+  await page
+    .getByRole("group", { name: "Zoom center" })
+    .getByLabel("Mouse")
+    .check();
+  const distance = await page.evaluate(() => window.viewerTest.fitDistance());
+  await page.mouse.move(x + 110, y - 70);
+  await page.mouse.wheel(0, -120);
+  await expect
+    .poll(() => page.evaluate(() => window.viewerTest.fitDistance()))
+    .toBeLessThan(distance);
+  expect(errors).toEqual([]);
+});
+
+test("places, flips, edits and removes a niche without piercing the opposite wall", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.studio("picking"));
+  const plan = page.locator(".fp-main .fp-pixi canvas");
+  await expect(plan).toBeVisible();
+  await page.getByRole("button", { name: "Niche", exact: true }).click();
+  const box = (await plan.boundingBox())!;
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y - 8);
+  await expect(page.getByText(/Face A .*mm to ends/)).toBeVisible();
+  await page.mouse.click(x, y - 8);
+  const hit = (north: boolean) =>
+    page.evaluate((n) => window.viewerTest.wallHit(n), north);
+  await expect(page.getByText("Wall face A")).toBeVisible();
+  await expect.poll(async () => (await hit(true)).z).toBeCloseTo(0.024, 4);
+  expect((await hit(true)).kind).toBe("opening");
+  expect((await hit(false)).z).toBeCloseTo(-0.075, 4);
+  await page.getByRole("button", { name: "Flip side" }).click();
+  await page.getByLabel("Depth (mm)", { exact: true }).fill("60");
+  await page.getByRole("button", { name: "Apply niche" }).click();
+  await expect.poll(async () => (await hit(false)).z).toBeCloseTo(-0.015, 4);
+  expect((await hit(true)).z).toBeCloseTo(0.075, 4);
+  await page.getByRole("button", { name: "Delete niche" }).click();
+  await expect.poll(async () => (await hit(false)).kind).toBe("wall");
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await hit(false)).kind).toBe("opening");
+});
+
+test("asks for heights and structural decisions before relying on the room count", async({page})=>{
+  await page.setViewportSize({width:1440,height:850});
+  await openHarness(page);
+  await page.evaluate(()=>window.viewerTest.studio("column-review"));
+  const dialog=page.getByRole("dialog",{name:"Review before room detection"});
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("full-height columns");
+  await dialog.getByRole("button",{name:"Review later"}).click();
+  await expect(page.getByRole("heading",{name:/Rooms .* 0/})).toBeVisible();
+  await page.getByRole("button",{name:/Review heights & alerts/}).click();
+  await dialog.getByRole("button",{name:"Confirm height"}).click();
+  await dialog.getByRole("button",{name:"Accept all suggested dimensions"}).click();
+  await expect(dialog).toContainText("1 pending");
+  await dialog.getByRole("button",{name:"Confirm all structural alerts"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:/Rooms .* 1/})).toBeVisible();
+  await expect(page.locator(".fp-pending")).toHaveCount(0);
+});

@@ -1,3 +1,4 @@
+import { defaultNiche, dimensions, nicheTarget, type NicheDimensions } from "./niche";
 import {
   cadEditableDraftSchema,
   type CadEditableDraft,
@@ -48,6 +49,7 @@ export const hosted = (t: Tool) =>
     "bay",
     "opening",
     "arch",
+    "niche",
   ].includes(t);
 export function path(t: Tool, points: Point[], p: Point) {
   const [a, b] = points;
@@ -202,12 +204,14 @@ export function run(l: Level, cmd: EditorCommand) {
   return result.document.levels[0]!;
 }
 type Placement = {
+    niche?: NicheDimensions|undefined;
     width?: number | undefined;
     lines?: Segment[] | undefined;
     jambs?: boolean | undefined;
     cad?:DraftLevel | undefined;
   };
 export function openingTarget(l:Level,t:Tool,p:Point,r:number,settings:Placement){
+    if(t==="niche") return nicheTarget(l,p,r,settings.niche??defaultNiche,undefined,settings.cad);
     const host = nearestHost(p, l, r);
     if(!host)return;
     const windowStyle =
@@ -264,7 +268,7 @@ export function openingTarget(l:Level,t:Tool,p:Point,r:number,settings:Placement
       else valid=false;
     }else if(openingError(l,opening))valid=false;
     const at=(x:number)=>({x:host.point.x+(x-host.station)*host.d.x,y:host.point.y+(x-host.station)*host.d.y});
-    return {opening,valid,points:[at(opening.offsetMm),at(opening.offsetMm+widthMm)]};
+    return {opening,valid,error:undefined,endClearance:undefined,points:[at(opening.offsetMm),at(opening.offsetMm+widthMm)]};
 }
 export function place(
   l: Level,
@@ -316,7 +320,7 @@ export function place(
   if (hosted(t)) {
     const target=openingTarget(l,t,p,r,settings);
     if(!target)throw Error("Click on a wall to place this opening.");
-    if(!target.valid)throw Error("This opening does not fit. Choose a clear wall span or reduce the width.");
+    if(!target.valid)throw Error(target.error ?? "This opening does not fit. Choose a clear wall span or reduce the width.");
     const opening={...target.opening,id:uid("open")};
     return [run(l, { type: "save-opening", opening }), opening.id];
   }
@@ -536,6 +540,11 @@ export function dragged(l: Level, key: string, p: Point): Level {
       moves: arcMoves(l, key, p) ?? [{ id: key, point: p }],
     });
   if (opening) {
+    if(opening.niche){
+      const target=nicheTarget(l,p,300,dimensions(opening),opening);
+      if(!target?.valid) throw Error(target?.error??"Drop the niche on a wall face.");
+      return run(l,{type:"save-opening",opening:target.opening});
+    }
     const hit = nearestHost(p, l, 300);
     if (!hit) throw Error("Drop the opening on a wall.");
     return run(l, {

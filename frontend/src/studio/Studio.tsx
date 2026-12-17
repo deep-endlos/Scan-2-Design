@@ -1,3 +1,9 @@
+import { pendingReview, RoomReview } from "./RoomReview";
+import { NicheFields,NicheInspector } from "./NicheFields";
+import { defaultNiche } from "./niche";
+import { ViewBar, shortcuts, type View } from "./ViewBar";
+import { defaultCamera } from "../viewer3d/navigation";
+import { defaultDisplay } from "../viewer3d/display";
 import {
   CadDraftFields,
   CadDimensionSuggestions,
@@ -12,6 +18,7 @@ import {
 import { CadRepair } from "../editor2d/CadRepair";
 import { repairColumns } from "../editor2d/column-repair";
 import {
+  openingError,
   newOpening,
   type PlanSelection,
   type EditorCommand,
@@ -116,6 +123,7 @@ export default function Studio({
   const [marker, mark] = useState<Point>();
   const [openingPreview, showOpening] =
     useState<CadEditableDraft["level"]["openings"][number]>();
+  const [niche,setNiche]=useState(defaultNiche);
   const [draftOpening, setDraftOpening] = useState<Opening>();
   const [draftPreview, setDraftPreview] = useState<Opening>();
 
@@ -172,6 +180,12 @@ export default function Studio({
         fixtures: [],
       }
     : doc.levels[0]!;
+  const pending = useMemo(() => pendingReview(original, l), [original, l]);
+  const [prompt, setPrompt] = useState(() => pending.total > 0);
+  const showPrompt = prompt && pending.total > 0;
+  useEffect(() => {
+    if (!pending.total) setPrompt(false);
+  }, [pending.total]);
   const planCad = blank ? undefined : cad?.level;
   const displayed =
     openingPreview && planCad
@@ -189,7 +203,27 @@ export default function Studio({
   const [dimensions, setDimensions] = useState(true);
   const [names, setNames] = useState(true);
   const [ceiling, setCeiling] = useState(false);
-  const [preset, setPreset] = useState<{ mode: "orbit" | "top" }>({
+  const [ceilingPlan, setCeilingPlan] = useState(false);
+  const planLevel = useMemo(
+    () =>
+      ceilingPlan && !three ? { ...l, fixtures: [], outdoorAreas: [] } : l,
+    [ceilingPlan, three, l],
+  );
+  const [cameraSettings, configure] = useState(defaultCamera);
+  const [display, setDisplay] = useState(defaultDisplay);
+  const exterior = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const room of l.rooms)
+      for (const wall of new Set(room.boundaryWallIds))
+        counts.set(wall, (counts.get(wall) ?? 0) + 1);
+    const ids = new Set(
+      l.walls.filter((w) => counts.get(w.id) === 1).map((w) => w.id),
+    );
+    for (const opening of l.openings)
+      if (ids.has(opening.wallId)) ids.add(opening.id);
+    return ids;
+  }, [l]);
+  const [preset, setPreset] = useState<{ mode: "orbit" | "top" | "walk" }>({
     mode: "orbit",
   });
   const [tool, setTool] = useState<Tool>("select");
@@ -203,6 +237,9 @@ export default function Studio({
     if (modelReview && !previousReview.current) swap(true);
     previousReview.current = modelReview;
   }, [modelReview]);
+  useEffect(() => {
+    if (!three && preset.mode === "walk") setPreset({ mode: "orbit" });
+  }, [three, preset]);
   const active = selectionFor(l, id, planCad);
   useEffect(() => {
     if (focus || issue) {
@@ -254,6 +291,7 @@ export default function Studio({
     setPoints([]);
     warn("");
     if (t !== "select") {
+      setCeilingPlan(false);
       setThree(false);
       setSourceOnly(false);
     }
@@ -283,6 +321,11 @@ export default function Studio({
         (i) => i.code === "OVERLAPPING_WALLS" || i.code === "ZERO_LENGTH_WALL",
       );
       if (issue) throw Error(issue.message);
+    }
+    if(cad) for(const o of next.openings){
+      if(!o.niche) continue;
+      const invalid=openingError(next,o);
+      if(invalid) throw Error(invalid);
     }
     const baseCad =
       blank && cad
@@ -333,7 +376,7 @@ export default function Studio({
   function click(p: Point, r: number) {
     attempt(() => {
       if (tool === "select") {
-        select(pick(l, p, r, planCad));
+        select(pick(planLevel, p, r, planCad));
         mark(undefined);
         setReviewing(false);
         return;
@@ -358,6 +401,7 @@ export default function Studio({
         throw Error("Use positive lengths and a width up to 10,000 mm.");
       const [next, key] = place(l, tool, points, p, r * 2, {
         cad:planCad,
+        niche,
         width: width ? Number(width) : undefined,
         lines,
         jambs: trace && jambs && snap,
@@ -451,8 +495,31 @@ export default function Studio({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement
+        showPrompt ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        (e.target instanceof Element &&
+          e.target.closest(
+            "input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select,[contenteditable],[role=dialog]",
+          ))
+      )
+        return;
+      const view = shortcuts[e.key];
+      if (view && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (!e.repeat) switchView(view);
+        e.preventDefault();
+        return;
+      }
+      if (three && e.altKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        setDisplay({ ...display, hidden: {}, walls: 100, floors: 100 });
+        setCeiling(true);
+        return;
+      }
+      if (
+        three &&
+        preset.mode === "walk" &&
+        ["w", "a", "s", "d"].includes(e.key.toLowerCase())
       )
         return;
       if (e.key === "Escape") {
@@ -491,15 +558,31 @@ export default function Studio({
         e.preventDefault();
         history(!e.shiftKey);
       }
-      if (!e.ctrlKey && !e.metaKey && ["b", "f", "h"].includes(e.key))
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        ["b", "f", "h"].includes(e.key)
+      )
         choose(e.key === "b" ? "line" : e.key === "f" ? "rect" : "arc");
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  function switchView(view: View) {
+    setSourceOnly(false);
+    if (view === "floor" || view === "ceiling") {
+      swap(false);
+      setCeilingPlan(view === "ceiling");
+    } else {
+      swap(true);
+      setPreset({ mode: view });
+    }
+  }
   function swap(value: boolean) {
     choose("select");
     setThree(value);
+    setCeilingPlan(false);
     select(id);
   }
   const chooseEntity = (item: PlanSelection | null) => {
@@ -508,6 +591,36 @@ export default function Studio({
     setReviewing(false);
     setThree(false);
   };
+  function inspectPending(item: PlanSelection) {
+    setPrompt(false);
+    chooseEntity(item);
+    if (!cad && item.type === "structural") setReviewing(true);
+  }
+  const heightControls = (
+    <>
+            <CeilHeightInput
+              heightMm={cad ? cad.level.ceilingHeightMm : l.ceilingHeightMm}
+              onApply={(ceilingHeightMm) =>
+                cad
+                  ? changeCad({ ...cad.level, ceilingHeightMm })
+                  : dispatch({
+                      type: "ceiling-height",
+                      heightMm: ceilingHeightMm,
+                    })
+              }
+            />
+
+      {cad && (!showPrompt || !pending.ceiling) && (
+        <CadDimensionSuggestions level={cad.level} onChange={changeCad} />
+      )}
+    </>
+  );
+  const structureControls = cad ? (
+    <CadStructuralAlerts level={cad.level} onChange={changeCad} onSelect={inspectPending}/>
+  ) : (
+    <StructuralAlerts items={l.structural} selectedId={id} onSelect={inspectPending}
+      dispatch={dispatch} showElevations />
+  );
   const currentWall = l.walls.find((w) => w.id === id);
   const cadOpening=cad?.level.openings.find(o=>o.id===id);
   const currentOpening = l.openings.find((o) => o.id === id);
@@ -518,6 +631,7 @@ export default function Studio({
         ? points.length < 3
           ? "Click each corner of the outdoor area"
           : "Click the first corner or press Enter to finish"
+        : tool==="niche" ? "Click a wall face"
         : hosted(tool)
         ? "Click a wall"
         : !wallTool(tool)
@@ -529,6 +643,12 @@ export default function Studio({
               : "Choose the end point";
   return (
     <div className="fp-studio">
+      {showPrompt && (
+        <RoomReview pending={pending} close={()=>setPrompt(false)} inspect={inspectPending}>
+          {(pending.ceiling || pending.missing.length > 0) && heightControls}
+          {!pending.ceiling && pending.alerts > 0 && structureControls}
+        </RoomReview>
+      )}
       <header>
         <a href={dashboardPath} title="All projects">
           ‹ &nbsp; Nest<span>LIKE</span>
@@ -617,65 +737,33 @@ export default function Studio({
             </span>
           )}
         </div>
-        <div className="fp-switch">
-          <span>1F</span>
-          <button aria-pressed={!three} onClick={() => swap(false)}>
-            2D
-          </button>
-          <details name="view-options">
-            <summary aria-label="2D options">▾</summary>
-            <div>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={names}
-                  onChange={() => setNames(!names)}
-                />
-                Room names
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={dimensions}
-                  onChange={() => setDimensions(!dimensions)}
-                />
-                Dimensions
-              </label>
-            </div>
-          </details>
-          <button aria-pressed={three} onClick={() => swap(true)}>
-            3D
-          </button>
-          <details name="view-options">
-            <summary aria-label="3D options">▾</summary>
-            <div>
-              <button
-                onClick={() => {
-                  swap(true);
-                  setPreset({ mode: "orbit" });
-                }}
-              >
-                Orbit view
-              </button>
-              <button
-                onClick={() => {
-                  swap(true);
-                  setPreset({ mode: "top" });
-                }}
-              >
-                Top-down
-              </button>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={ceiling}
-                  onChange={() => setCeiling(!ceiling)}
-                />
-                Ceiling
-              </label>
-            </div>
-          </details>
-        </div>
+        <ViewBar
+          view={three ? preset.mode : ceilingPlan ? "ceiling" : "floor"}
+          choose={switchView}
+          camera={cameraSettings}
+          configure={configure}
+          display={display}
+          update={setDisplay}
+          ceiling={ceiling}
+          showCeiling={setCeiling}
+        >
+          <label>
+            <input
+              type="checkbox"
+              checked={names}
+              onChange={() => setNames(!names)}
+            />
+            Room names
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={dimensions}
+              onChange={() => setDimensions(!dimensions)}
+            />
+            Dimensions
+          </label>
+        </ViewBar>
         {(error || save.error || save.phase === "conflict") && (
           <div className="fp-error" role="alert">
             {error || save.error || "This plan changed elsewhere."}{" "}
@@ -723,20 +811,22 @@ export default function Studio({
           level={
             draftPreview
               ? {
-                  ...l,
+                  ...planLevel,
                   openings: [
                     ...l.openings.filter((o) => o.id !== draftPreview.id),
                     draftPreview,
                   ],
                 }
-              : l
+              : planLevel
           }
           cadLevel={displayed}
           issue={marker}
           underlayUrl={underlayUrl}
           settings={{
-            placementWidth: +width>0 ? +width : undefined,
-            jambs: trace&&jambs&&snap,
+            niche,
+            ceilingPlan: ceilingPlan && !three,
+            placementWidth: +width > 0 ? +width : undefined,
+            jambs: trace && jambs && snap,
             grid,
             ortho,
             length: +length > 0 ? +length : undefined,
@@ -786,6 +876,10 @@ export default function Studio({
           <Viewer3D
             studio
             preset={preset}
+            camera={cameraSettings}
+            display={display}
+            exterior={exterior}
+            onTopDown={() => switchView("top")}
             sectionMode={{ hideCeilings: !ceiling }}
             onSectionModeChange={(value) => setCeiling(!value.hideCeilings)}
             scene={model.scene}
@@ -802,6 +896,12 @@ export default function Studio({
         )}
       </div>
       <div className="fp-side" key={reviewing ? "review" : "properties"}>
+        {!showPrompt && !reviewing && pending.total>0 && !correction && (
+          <button className="fp-pending" onClick={()=>setPrompt(true)}>
+            <strong>Review heights &amp; alerts ({pending.total})</strong>
+            {pending.columns ? "Pending columns can leave rooms open." : "Finish checking the plan before validation."}
+          </button>
+        )}
         {reviewing ? (
           <section className="fp-checks">
             <h2>
@@ -813,38 +913,8 @@ export default function Studio({
                 &times;
               </button>
             </h2>
-            <CeilHeightInput
-              heightMm={cad ? cad.level.ceilingHeightMm : l.ceilingHeightMm}
-              onApply={(ceilingHeightMm) =>
-                cad
-                  ? changeCad({ ...cad.level, ceilingHeightMm })
-                  : dispatch({
-                      type: "ceiling-height",
-                      heightMm: ceilingHeightMm,
-                    })
-              }
-            />
-            {cad ? (
-              <>
-                <CadDimensionSuggestions
-                  level={cad.level}
-                  onChange={changeCad}
-                />
-                <CadStructuralAlerts
-                  level={cad.level}
-                  onChange={changeCad}
-                  onSelect={chooseEntity}
-                />
-              </>
-            ) : (
-              <StructuralAlerts
-                items={l.structural}
-                selectedId={id}
-                onSelect={chooseEntity}
-                dispatch={dispatch}
-                showElevations
-              />
-            )}
+            {heightControls}
+            {structureControls}
             {review}
           </section>
         ) : (
@@ -911,8 +981,12 @@ export default function Studio({
                     </div>
                   </div>
                 )}
+                {tool==="niche" && <>
+                  <p>Point at either face of a straight wall. The blue outline marks the recess.</p>
+                  <NicheFields value={niche} change={setNiche}/>
+                </>}
                 {(wallTool(tool) ||
-                  hosted(tool) ||
+                  (hosted(tool) && tool!=="niche") ||
                   tool === "square" ||
                   tool === "round") && (
                   <label>
@@ -950,7 +1024,7 @@ export default function Studio({
                     </label>
                   </>
                 )}
-                {trace && hosted(tool) && (
+                {trace && hosted(tool) && tool!=="niche" && (
                   <label>
                     Match jambs
                     <input
@@ -967,7 +1041,11 @@ export default function Studio({
             {preview?.ok && preview.changed && (
               <p>3D uses suggested heights. Confirm dimensions in review.</p>
             )}
-            {cad &&
+            {currentOpening?.niche ? (
+              <NicheInspector key={JSON.stringify(currentOpening)} opening={currentOpening}
+                save={opening=>attempt(()=>commit(run(l,{type:"save-opening",opening}),opening.id))}
+                remove={remove}/>
+            ) : cad &&
             (active?.type === "opening" || active?.type === "structural") ? (
               <div className="fp-checks">
                 {cadOpening&&<OpeningStyle item={cadOpening} onChange={patch=>changeCad({...cad.level,openings:cad.level.openings.map(o=>o===cadOpening?{...o,...patch}:o)})}/>}
@@ -1005,7 +1083,7 @@ export default function Studio({
                 </button>
               </div>
             )}
-            {(draftOpening || (!cad && currentOpening)) && (
+            {(draftOpening || (!cad && currentOpening && !currentOpening.niche)) && (
               <details className="fp-checks" open={!!draftOpening}>
                 <summary>Opening details</summary>
                 <OpeningFields
@@ -1121,24 +1199,43 @@ export default function Studio({
             Grid
             <input
               type="checkbox"
-              checked={grid}
-              onChange={(e) => setGrid(e.target.checked)}
+              checked={three ? !display.hidden.grid : grid}
+              onChange={(e) =>
+                three
+                  ? setDisplay({
+                      ...display,
+                      hidden: { ...display.hidden, grid: !e.target.checked },
+                    })
+                  : setGrid(e.target.checked)
+              }
             />
           </label>
           <label>
             Wall opacity
             <input
               type="range"
-              value={walls}
-              onChange={(e) => setWalls(+e.target.value)}
+              value={three ? display.walls : walls}
+              onChange={(e) =>
+                three
+                  ? setDisplay({ ...display, walls: +e.target.value })
+                  : setWalls(+e.target.value)
+              }
             />
           </label>
           <label>
             Floor opacity
             <input
               type="range"
-              value={floors ?? (trace ? 74 : l.underlay ? 24 : 91)}
-              onChange={(e) => setFloors(+e.target.value)}
+              value={
+                three
+                  ? display.floors
+                  : (floors ?? (trace ? 74 : l.underlay ? 24 : 91))
+              }
+              onChange={(e) =>
+                three
+                  ? setDisplay({ ...display, floors: +e.target.value })
+                  : setFloors(+e.target.value)
+              }
             />
           </label>
         </div>

@@ -23,6 +23,16 @@ export const openingSchema = z.strictObject({
   id: idSchema,
   wallId: idSchema,
   kind: z.enum(["door", "window", "arch", "opening"]),
+  // A niche is a blind opening. Its height includes the complete vertical stack.
+  niche: z
+    .strictObject({
+      side: z.enum(["A", "B"]),
+      depthMm: mmSchema.positive(),
+      archHeightMm: mmSchema.nonnegative(),
+      count: z.int().min(1).max(20),
+      spacingMm: mmSchema.nonnegative(),
+    })
+    .optional(),
   windowStyle: z.enum(["bay", "french", "linear"]).optional(),
   offsetMm: mmSchema,
   widthMm: mmSchema.positive(),
@@ -30,6 +40,24 @@ export const openingSchema = z.strictObject({
   sillHeightMm: mmSchema.nonnegative(),
   swing: z.enum(["left", "right", "double", "sliding"]).optional(),
 });
+
+export function nicheError(o: Opening, wall: Wall): string | undefined {
+  const n = o.niche;
+  if (!n) return;
+  if (o.kind !== "opening" || o.swing || o.windowStyle)
+    return "A niche cannot be a door or window.";
+  if (!Number.isInteger(n.count) || n.count < 1 || n.count > 20)
+    return "Choose 1 to 20 niches.";
+  if (n.archHeightMm < 0 || n.spacingMm < 0 || n.depthMm <= 0)
+    return "Use a positive depth and non-negative arch height and spacing.";
+  if (n.depthMm >= wall.thicknessMm)
+    return "Niche depth must be less than the wall thickness.";
+  const height = (o.heightMm - (n.count - 1) * n.spacingMm) / n.count;
+  if (height <= 0 || (n.count > 1 && n.spacingMm <= 0))
+    return "Leave a positive gap between niches.";
+  if (n.archHeightMm > Math.min(height, o.widthMm / 2))
+    return "Arch height cannot exceed the niche height or half its width.";
+}
 
 export const roomTypeSchema = z.enum([
   "living",
@@ -171,7 +199,12 @@ export type Level = z.infer<typeof levelSchema>;
 export type FloorplanDocument = z.infer<typeof floorplanDocumentSchema>;
 
 export type FloorplanIntegrityIssue = {
-  code: "DUPLICATE_ID" | "MISSING_NODE" | "MISSING_WALL" | "INVALID_UNITS";
+  code:
+    | "DUPLICATE_ID"
+    | "MISSING_NODE"
+    | "MISSING_WALL"
+    | "INVALID_UNITS"
+    | "INVALID_NICHE";
   path: (string | number)[];
   message: string;
 };
@@ -247,9 +280,18 @@ function checkFloorplanIntegrity(
       }
     }
 
-    level.openings.forEach(({ wallId }, index) =>
-      checkWall(wallId, ["openings", index, "wallId"]),
-    );
+    const hosts = new Map(level.walls.map((w) => [w.id, w]));
+    level.openings.forEach((opening, index) => {
+      checkWall(opening.wallId, ["openings", index, "wallId"]);
+      const host = hosts.get(opening.wallId);
+      const message = host && nicheError(opening, host);
+      if (message)
+        issues.push({
+          code: "INVALID_NICHE",
+          path: [...path, "openings", index, "niche"],
+          message,
+        });
+    });
     level.rooms.forEach(({ boundaryWallIds }, roomIndex) => {
       boundaryWallIds.forEach((id, index) =>
         checkWall(id, ["rooms", roomIndex, "boundaryWallIds", index]),

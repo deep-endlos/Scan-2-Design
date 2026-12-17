@@ -14,6 +14,7 @@ import {
   type Wall,
 } from "@scan-design/shared";
 import {
+  nichePlacementError,
   alignWallEndpoints,
   findArcs,
   structuralElevation,
@@ -135,6 +136,10 @@ export function openingError(
     offsetMm + widthMm > line.length + 0.000001
   ) {
     return "The opening must fit within the wall.";
+  }
+  if(opening.niche){
+    const error = nichePlacementError(level,opening);
+    if(error) return error;
   }
   const wallHeight = wall.heightMm ?? level.ceilingHeightMm;
   if (

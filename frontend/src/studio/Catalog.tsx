@@ -26,6 +26,7 @@ const groups = [
       ["Beam", "beam"],
       ["Staircase", "straight", "u-stair", "l-stair", "steps", "ramp"],
       ["Floor opening", "void"],
+      ["Niche","niche"],
       ["Partition wall", "partition", "l-wall", "u-wall", "box-wall"],
     ],
   ],
@@ -55,6 +56,7 @@ export const labels = {
   "l-stair": "L-shaped stairs",
   steps: "Steps",
   ramp: "Ramp",
+  niche: "Niche",
   void: "Floor opening",
   partition: "Straight partition",
   "l-wall": "L-shaped partition",
@@ -63,6 +65,7 @@ export const labels = {
 };
 export type Tool = keyof typeof labels;
 const icons: Partial<Record<Tool, string>> = {
+  niche: "M6 13h36v34H6zM6 13l8-7h36v34l-8 7V13l8-7M14 20h20v20H14zM14 40l5-5h15M19 35V20",
   normal: "M8 11h40v34H8zM11 14h34v28H11ZM28 14v28",
   outdoor: "M5 42V18L18 6H48V26H30V42ZM30 26L44 42H30",
   line: "M8 15h33v31H8z M8 15l7-7h33v31l-7 7V15l7-7",

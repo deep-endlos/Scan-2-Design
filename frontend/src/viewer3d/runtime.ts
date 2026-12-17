@@ -1,3 +1,6 @@
+import { navigation } from "./navigation";
+import { measurement } from "./measurement";
+import { defaultDisplay, type DisplaySettings } from "./display";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
 import "@babylonjs/core/Culling/ray.js";
 import { Engine } from "@babylonjs/core/Engines/engine.js";
@@ -44,6 +47,7 @@ function isSelected(
 export function makeViewerRuntime(
   canvas: HTMLCanvasElement,
   onPick: (pick: ScenePick) => void,
+  overlay: SVGSVGElement,
   studio = false,
 ) {
   const engine = new Engine(canvas, true);
@@ -87,6 +91,9 @@ export function makeViewerRuntime(
     camera.pinchDeltaPercentage = 0.006;
     camera.attachControl(canvas, false);
 
+    const nav = navigation(canvas, camera);
+    const measure = measurement(scene, overlay);
+    let display = defaultDisplay;
     const ambient = new HemisphericLight(
       "scan-design:ambient",
       new Vector3(0, 1, 0),
@@ -112,9 +119,25 @@ export function makeViewerRuntime(
         if (!mesh.isEnabled()) continue;
         const pick = pickMetadata(mesh);
         const selected = pick && isSelected(pick, selection);
-        if (!selected && mesh !== hover) continue;
+        const highlight = selected || mesh === hover;
+        if (!highlight && display.wire === "off") continue;
         next.add(mesh);
-        if (!outlined.has(mesh)) mesh.enableEdgesRendering();
+        if (!outlined.has(mesh)) {
+          mesh.enableEdgesRendering();
+          // Bias the outline slightly toward the eye to avoid dashed coplanar edges.
+          if (studio && mesh.edgesRenderer) {
+            mesh.edgesRenderer.lineShader.zOffset = -1;
+            mesh.edgesRenderer.lineShader.zOffsetUnits = -3;
+          }
+        }
+        if (!highlight) {
+          const v = display.wire === "white" ? 1 : 0.025;
+          mesh.edgesWidth = 1.5;
+          mesh.edgesColor.set(v, v, v, 1);
+          continue;
+        }
+        if (display.wire === "off" && mesh.edgesRenderer)
+          mesh.edgesRenderer.edgesWidthScalerForPerspective = 50;
         mesh.edgesWidth = selected ? 2.5 : 1.7;
         mesh.edgesColor.set(
           selected ? 0.08 : 0.19,
@@ -153,7 +176,10 @@ export function makeViewerRuntime(
           updateHighlights();
         } else if (!("button" in event) || event.button === 0) {
           const pick = pickMetadata(current);
-          if (pick) onPick({ ...pick });
+          if (pick) {
+            measure.pick(pick, meshes);
+            onPick({ ...pick });
+          }
         }
       },
       PointerEventTypes.POINTERMOVE |
@@ -177,22 +203,43 @@ export function makeViewerRuntime(
         canvas.ownerDocument.defaultView?.removeEventListener("resize", resize);
     };
     resize();
-    const render = () => scene.render();
+    const render = () => {
+      // Babylon perspective edges shrink with distance. Keep the outline readable
+      // on large plans without thickening it at walking distance.
+      if (studio && display.wire !== "off") {
+        const distance = scene.activeCamera === camera ? camera.radius : 2.4;
+        const scale =
+          Math.max(1, canvas.clientHeight) / (2 * Math.max(distance, 0.5));
+        for (const mesh of outlined) {
+          if (mesh.edgesRenderer)
+            mesh.edgesRenderer.edgesWidthScalerForPerspective = scale;
+        }
+      }
+      scene.render();
+    };
     engine.runRenderLoop(render);
 
     return {
       scene,
+      nav,
       update(
         next: ReadonlyMap<string, Mesh>,
         selected: SceneSelection | null | undefined,
+        options: DisplaySettings = defaultDisplay,
       ) {
+        if (display.performance !== options.performance)
+          engine.setHardwareScalingLevel(options.performance ? 1.5 : 1);
+        display = options;
+        grid?.setEnabled(!display.hidden.grid);
         meshes = next;
+        measure.update(meshes, display.distance);
         selection = selected;
         if (hover && (next.get(hover.id) !== hover || !hover.isEnabled()))
           hover = undefined;
         updateHighlights();
       },
       fit() {
+        nav.clearPivot();
         const visible = [...meshes.values()].filter((mesh) => mesh.isEnabled());
         if (!visible.length) return false;
         let min = new Vector3(Infinity, Infinity, Infinity);
@@ -224,12 +271,14 @@ export function makeViewerRuntime(
         camera.inertialBetaOffset = 0;
         camera.alpha = -Math.PI * 0.67;
         camera.beta = Math.PI * 0.19;
+        nav.exit();
       },
       topDown() {
         camera.inertialAlphaOffset = 0;
         camera.inertialBetaOffset = 0;
         camera.alpha = NORTH_UP_ALPHA;
         camera.beta = TOP_BETA;
+        nav.exit();
       },
       dispose() {
         disposeResize?.();

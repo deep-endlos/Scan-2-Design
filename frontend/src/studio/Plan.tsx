@@ -1,3 +1,4 @@
+import type {NicheDimensions} from "./niche";
 import type { CadEditableDraft } from "@scan-design/shared";
 import { cadOpeningFit } from "@scan-design/shared/scene";
 import { useRasterImage } from "../editor2d/viewport";
@@ -64,6 +65,8 @@ import {
 } from "./structure-edit";
 
 type Settings = {
+  niche?: NicheDimensions;
+  ceilingPlan?: boolean;
   placementWidth:number|undefined;
   jambs:boolean;
   walls: number;
@@ -142,6 +145,7 @@ function draw(
   floorsAlpha: number,
   invalid: boolean,
   extra: {
+    ceilingPlan?: boolean;
     footprint?: Point[] | undefined;
     handles?: Point[] | undefined;
     guides?: Guide[] | undefined;
@@ -187,6 +191,16 @@ function draw(
     );
   }
   for (const room of l.rooms) {
+    if (extra.ceilingPlan) {
+      poly(
+        room.polygon,
+        room.id === id ? 0xd5e7ff : 0xfafaff,
+        floorsAlpha,
+        0x95a4ba,
+      );
+      for (const hole of room.holes ?? []) poly(hole, 0xe4eaf2);
+      continue;
+    }
     if (extra.traced) {
       // Konva overlay palette: bright, slightly translucent rooms over the
       // blueprint so the CAD reads through without fighting the plan.
@@ -229,6 +243,7 @@ function draw(
   const openings = cad?.openings ?? l.openings;
   const byWall = new Map<string, { start: number; end: number }[]>();
   for (const o of openings) {
+    if(o.niche)continue;
     const spans = byWall.get(o.wallId) ?? [];
     spans.push({ start: o.offsetMm, end: o.offsetMm + o.widthMm });
     byWall.set(o.wallId, spans);
@@ -330,7 +345,14 @@ function draw(
     if (s.status !== "dismissed") {
       poly(
         structureOutline(s),
-        tint(s.id, s.status === "suggested" ? 0xf3bb66 : 0x85909d),
+        tint(
+          s.id,
+          extra.ceilingPlan && s.kind === "beam"
+            ? 0x5576a2
+            : s.status === "suggested"
+              ? 0xf3bb66
+              : 0x85909d,
+        ),
         0.85,
       );
       if (s.geometry.shape === "polygon")
@@ -354,6 +376,16 @@ function draw(
     const bad = fit && (fit.outside || fit.conflicts.length > 0);
     const c = bad ? 0xc11928 : tint(o.id, 0x314251);
     const pen = o.id === id ? 2.5 : mini ? 0.8 : 1.2;
+    if(o.niche){
+      const sign=o.niche.side==="A"?1:-1;
+      const front=h*sign,back=(h-o.niche.depthMm)*sign;
+      poly([pt(0,front),pt(0,back),pt(m,back),pt(m,front)],0xe7f5ff,1,c);
+      line(pt(0,front),pt(m,front),bad?c:blue,2);
+      const tip=pt(m/2,front+(sign*7)/scale);
+      line(pt(m/2-4/scale,front),tip,blue,1.5);
+      line(pt(m/2+4/scale,front),tip,blue,1.5);
+      continue;
+    }
     function dashed(y: number) {
       const step = Math.max(8 / scale, m / 500);
       for (let x = 0; x < m; x += step)
@@ -612,7 +644,8 @@ export function Plan({
     return { x: e.clientX - b.left, y: e.clientY - b.top };
   }
   function snap(p: Point) {
-    if (external || tool === "pair") return p;
+    if (external || tool === "pair" || tool==="niche" ||
+      (drag.current?.id && l.openings.some(o=>o.id===drag.current?.id && o.niche))) return p;
     if (hosted(tool)) return nearestHost(p, l, 15 * mm)?.point ?? p;
     // Columns, beams and fixtures snap by their faces so corners sit flush.
     const box = toolBox(tool, settings?.placementWidth);
@@ -739,7 +772,7 @@ export function Plan({
           ...cadLevel,
           openings: cadLevel.openings.map((o) =>
             o.id === movedOpening.id
-              ? { ...o, wallId: movedOpening.wallId, offsetMm: movedOpening.offsetMm }
+              ? { ...o, wallId: movedOpening.wallId, offsetMm: movedOpening.offsetMm, niche:movedOpening.niche }
               : o,
           ),
         }
@@ -782,7 +815,7 @@ export function Plan({
       : corners(b);
   const pair =
     cursor && tool === "pair" ? pairedWall(cursor, lines, mm * 9) : undefined;
-  const target=cursor&&!mini&&hosted(tool)?openingTarget(l,tool,cursor,18*mm,{cad:cadLevel,lines,width:settings?.placementWidth,jambs:settings?.jambs}):undefined;
+  const target=cursor&&!mini&&hosted(tool)?openingTarget(l,tool,cursor,18*mm,{cad:cadLevel,lines,niche:settings?.niche,width:settings?.placementWidth,jambs:settings?.jambs}):undefined;
   const ghost = external
     ? (external.path ??
       (external.draftWall
@@ -820,6 +853,7 @@ export function Plan({
       (settings?.floors ?? (trace || image ? 25 : 100)) / 100,
       !!external?.invalidGuide || target?.valid===false,
       {
+        ceilingPlan: !!settings?.ceilingPlan,
         footprint: placed ? outline(placed.box) : undefined,
         handles: grips.filter((h) => h.key !== "rot").map((h) => h.at),
         rotor:
@@ -1115,7 +1149,7 @@ export function Plan({
           const p = local(e),
             at = world(p);
           if (dist(p, d.start) > 4 && d.id) {
-            move(d.id, snap(at));
+            move(d.id,l.openings.some(o=>o.id===d.id && o.niche)?at:snap(at));
             return;
           }
           if (dist(p, d.start) > 4 && (d.pan || mini)) return;
@@ -1365,6 +1399,15 @@ export function Plan({
             }}
           >
             {Math.round(dist(editing.line.a, editing.line.b))} mm
+          </span>
+        )}
+        {cursor && target?.endClearance !== undefined && (
+          <span className="fp-length fp-hint" style={{
+            left:Math.max(10,Math.min(width-265,screen(cursor).x+14)),
+            top:Math.max(35,Math.min(height-40,screen(cursor).y+28)),
+            background:target.valid?"#1766c5":"#aa302c", color:"white"
+          }}>
+            {target.error ?? `Face ${target.opening.niche!.side} | ${Math.round(target.opening.offsetMm)} / ${Math.round(target.endClearance)} mm to ends`}
           </span>
         )}
         {tool === "outdoor" && cursor && !mini && (

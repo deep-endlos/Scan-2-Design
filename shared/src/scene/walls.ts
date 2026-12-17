@@ -1,3 +1,4 @@
+import { nicheGeometry } from "./niches.js";
 import type { Level, Opening, Point, Wall } from "../contracts/floorplan.js";
 import type { SceneSurface, WallSide } from "../contracts/scene.js";
 import { findArcs } from "../geometry/arc-chains.js";
@@ -19,6 +20,7 @@ interface WallFrame {
   length: number;
   height: number;
   cuts: ApertureCut[];
+  niches: Opening[];
   arc?: { left: Pair[]; right: Pair[]; startId: string; endId: string };
 }
 
@@ -194,7 +196,9 @@ function framesFor(level: Level): WallFrame[] {
       const length = Math.hypot(dx, dy);
       if (length < EPSILON) return [];
 
-      const cuts = (openings.get(wall.id) ?? [])
+      const hosted = openings.get(wall.id) ?? [];
+      const cuts = hosted
+        .filter((o) => !o.niche)
         .map((opening) => ({
           opening,
           start: Math.max(0, opening.offsetMm),
@@ -212,6 +216,7 @@ function framesFor(level: Level): WallFrame[] {
           wall,
           origin,
           direction: [dx / length, dy / length],
+          niches: hosted.filter((o) => o.niche),
           halfWidth: wall.thicknessMm / 2,
           length,
           height,
@@ -233,7 +238,12 @@ function curvedFrames(level: Level, frames: WallFrame[]) {
     if (
       arc.wallIds.some((id) => {
         const frame = byId.get(id);
-        return !frame || frame.cuts.length || frame.height !== first.height;
+        return (
+          !frame ||
+          frame.niches.length ||
+          frame.cuts.length ||
+          frame.height !== first.height
+        );
       })
     )
       continue;
@@ -655,6 +665,17 @@ export function wallGeometry(level: Level) {
     addCaps(surfaces, level, band, bands[index + 1], true);
   }
 
+  const masks = new Map<string, Polygon[]>();
+  for (const frame of frames)
+    for (const opening of frame.niches) {
+      const side = opening.niche!.side;
+      const name = wallFields(level.id, frame, side).name;
+      const { holes, interior } = nicheGeometry(level, frame, opening);
+      const list = masks.get(name) ?? [];
+      list.push(...holes);
+      masks.set(name, list);
+      surfaces.push(...interior);
+    }
   for (const { surface } of curves.values()) surfaces.push(surface);
   for (const {
     fields,
@@ -662,7 +683,10 @@ export function wallGeometry(level: Level) {
     across,
     pieces,
   } of groups.values()) {
-    for (const polygon of union(pieces)) {
+    const cutouts = masks.get(fields.name) ?? [];
+    for (const polygon of union(pieces).flatMap((p) =>
+      difference(p, cutouts),
+    )) {
       const surface = clippedSurface(
         fields,
         polygon,

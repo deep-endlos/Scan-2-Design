@@ -12,7 +12,7 @@ export interface ApertureCut {
   top: number;
 }
 
-const DOOR_ANGLE = (75 * Math.PI) / 180;
+const MAX_DOOR_ANGLE = (20 * Math.PI) / 180;
 const degrees = (radians: number) => (radians * 180) / Math.PI;
 
 export function openingMeshes(
@@ -155,7 +155,7 @@ export function openingMeshes(
 
   const swing = opening.swing ?? "left";
   const clearance = Math.min(4, width / 12, height / 12);
-  const depth = Math.min(width / 5, 42);
+  const depth = Math.min(width / 8, wallThickness / 3, 42);
   const leafHeight = height - 2 * clearance;
   if (swing === "sliding") {
     return [
@@ -182,13 +182,19 @@ export function openingMeshes(
     );
   }
 
-  // The contract stores the hinge end but no swing side. Prefer the only
-  // adjacent room when one is identified, and otherwise use the wall's left side.
+  // A schematic partial leaf leaves the passage visible. Keep its entire
+  // rotated box between the jambs and wall faces, even for opposing doors.
+  // The actual opening width and hinge remain unchanged in the plan.
   const side = entersRoom(-1) && !entersRoom(1) ? -1 : 1;
-  const hingeOffset = side * (wallThickness / 2 + clearance);
-  const leafWidth = (swing === "double" ? width / 2 : width) - 2 * clearance;
-  const travel = (Math.cos(DOOR_ANGLE) * leafWidth) / 2;
-  const reach = (side * Math.sin(DOOR_ANGLE) * leafWidth) / 2;
+  const span = swing === "double" ? width / 2 : width;
+  const leafWidth = span * 0.58;
+  const inset = Math.min(clearance, span / 12) + depth / 2;
+  const freeDepth =
+    wallThickness - depth - 2 * Math.min(clearance, wallThickness / 8);
+  const angle = Math.asin(
+    Math.min(Math.sin(MAX_DOOR_ANGLE), freeDepth / leafWidth),
+  );
+  const travel = (Math.cos(angle) * leafWidth) / 2;
   const size = { x: leafWidth, y: leafHeight, z: depth };
   const leaves = [];
   if (swing !== "right") {
@@ -196,9 +202,9 @@ export function openingMeshes(
       box(
         "leaf-start",
         "door",
-        project(start + clearance + travel, hingeOffset + reach, centerHeight),
+        project(start + inset + travel, 0, centerHeight),
         size,
-        side * DOOR_ANGLE,
+        side * angle,
       ),
     );
   }
@@ -207,9 +213,9 @@ export function openingMeshes(
       box(
         "leaf-end",
         "door",
-        project(end - clearance - travel, hingeOffset + reach, centerHeight),
+        project(end - inset - travel, 0, centerHeight),
         size,
-        side * (Math.PI - DOOR_ANGLE),
+        side * (Math.PI - angle),
       ),
     );
   }

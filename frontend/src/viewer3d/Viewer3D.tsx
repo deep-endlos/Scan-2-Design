@@ -1,3 +1,5 @@
+import { visible, defaultDisplay, type DisplaySettings } from "./display";
+import { defaultCamera, type CameraSettings } from "./navigation";
 import { useEffect, useRef, useState } from "react";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type {
@@ -12,7 +14,11 @@ import "./viewer3d.css";
 
 export interface Viewer3DProps {
   studio?: boolean;
-  preset?: { mode: "orbit" | "top" };
+  preset?: { mode: "orbit" | "top" | "walk" };
+  camera?: CameraSettings;
+  display?: DisplaySettings;
+  exterior?: ReadonlySet<string>;
+  onTopDown?: () => void;
   scene: SceneModel;
   selection?: SceneSelection | null;
   sectionMode?: SectionMode;
@@ -26,6 +32,10 @@ export interface Viewer3DProps {
 export function Viewer3D({
   studio = false,
   preset,
+  camera,
+  display = defaultDisplay,
+  exterior,
+  onTopDown,
   scene,
   selection,
   sectionMode,
@@ -35,6 +45,7 @@ export function Viewer3D({
   materials,
   className,
 }: Viewer3DProps) {
+  const overlay = useRef<SVGSVGElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const runtime = useRef<ReturnType<typeof makeViewerRuntime> | null>(null);
   const meshes = useRef<ReadonlyMap<string, Mesh>>(new Map());
@@ -68,6 +79,7 @@ export function Viewer3D({
       viewer = makeViewerRuntime(
         element,
         (pick) => events.current.onPick?.(pick),
+        overlay.current!,
         studio,
       );
     } catch {
@@ -89,7 +101,12 @@ export function Viewer3D({
   useEffect(() => {
     if (runtime.current)
       meshes.current = applySceneModel(runtime.current.scene, scene, materials);
-  }, [attempt, scene, materials]);
+  }, [attempt, scene, materials, studio]);
+
+  useEffect(() => {
+    if (camera || studio)
+      runtime.current?.nav.configure(camera ?? defaultCamera);
+  }, [attempt, camera, studio]);
 
   useEffect(() => {
     if (!runtime.current) return;
@@ -99,20 +116,47 @@ export function Viewer3D({
       const belowSection =
         maxLevelIndex === undefined ||
         (indices.get(levelId) ?? Infinity) <= maxLevelIndex;
-      meshes.current
-        .get(descriptor.meshId)
-        ?.setEnabled(belowSection && !(kind === "ceiling" && hideCeilings));
+      const mesh = meshes.current.get(descriptor.meshId);
+      if (!mesh) continue;
+      const opacity =
+        descriptor.material === "wall"
+          ? display.walls
+          : kind === "floor"
+            ? display.floors
+            : 100;
+      mesh.visibility = opacity / 100;
+      mesh.setEnabled(
+        opacity > 0 &&
+          belowSection &&
+          !(kind === "ceiling" && hideCeilings) &&
+          visible(descriptor.metadata, display, exterior, descriptor.material === "wall"),
+      );
     }
-    runtime.current.update(meshes.current, selection);
+    runtime.current.update(meshes.current, selection, display);
     if (!fitted.current) fitted.current = runtime.current.fit();
-  }, [attempt, scene, materials, selection, hideCeilings, maxLevelIndex]);
+  }, [
+    attempt,
+    scene,
+    materials,
+    selection,
+    hideCeilings,
+    maxLevelIndex,
+    display,
+    exterior,
+    studio,
+  ]);
 
   useEffect(() => {
     if (!preset || !runtime.current) return;
+    if (preset.mode === "walk") {
+      runtime.current.nav.enter(scene, selection?.id);
+      canvas.current?.focus({ preventScroll: true });
+      return;
+    }
     if (preset.mode === "top") runtime.current.topDown();
     else runtime.current.orbit();
     runtime.current.fit();
-  }, [preset, attempt]);
+  }, [preset, attempt, studio]);
   function toggleCeilings() {
     setLocalHideCeilings(!hideCeilings);
     onSectionModeChange?.({ ...sectionMode, hideCeilings: !hideCeilings });
@@ -130,14 +174,18 @@ export function Viewer3D({
       >
         <button
           type="button"
-          onClick={() => runtime.current?.fit()}
+          onClick={() =>
+            preset?.mode === "walk"
+              ? runtime.current?.nav.enter(scene, selection?.id)
+              : runtime.current?.fit()
+          }
           disabled={failed}
         >
-          Fit to model
+          {preset?.mode === "walk" ? "Reset walk" : "Fit to model"}
         </button>
         <button
           type="button"
-          onClick={() => runtime.current?.topDown()}
+          onClick={onTopDown ?? (() => runtime.current?.topDown())}
           disabled={failed}
         >
           Top-down
@@ -157,6 +205,10 @@ export function Viewer3D({
         aria-label="3D model"
         tabIndex={0}
       />
+      <svg className="sd-measure" ref={overlay} aria-hidden="true">
+        <line />
+        <text textAnchor="middle" />
+      </svg>
       {failed && (
         <div className="sd-viewer3d__error" role="alert">
           <p>

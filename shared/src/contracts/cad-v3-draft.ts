@@ -4,6 +4,7 @@ import {
   assertFloorplanIntegrity,
   levelSchema,
   openingSchema,
+  nicheError,
   pointSchema,
   roomSchema,
   structuralElementSchema,
@@ -260,7 +261,24 @@ export const cadEditableDraftSchema = z
         );
       wallIds.set(wall.id, length);
     }
+    const hosts = new Map(level.walls.map((w) => [w.id, w]));
     for (const [index, opening] of level.openings.entries()) {
+      const host = hosts.get(opening.wallId);
+      if (opening.niche && host) {
+        const v = opening.vertical;
+        const error =
+          v.status === "user_confirmed"
+            ? nicheError(
+                {
+                  ...opening,
+                  heightMm: v.topMm - v.bottomMm,
+                  sillHeightMm: v.bottomMm,
+                },
+                host,
+              )
+            : "Confirm niche dimensions.";
+        if (error) addReferenceIssue(["openings", index, "niche"], error);
+      }
       const length = wallIds.get(opening.wallId) ?? 0;
       if (opening.offsetMm + opening.widthMm > length + 0.000001)
         addReferenceIssue(

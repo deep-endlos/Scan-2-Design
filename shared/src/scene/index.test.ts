@@ -296,7 +296,10 @@ describe("buildSceneModel", () => {
       material: "door",
       metadata: { kind: "opening", id: "door" },
     });
-    if (leaf?.geometry === "box") expect(leaf.yawDeg).toBeCloseTo(-75);
+    if (leaf?.geometry === "box") {
+      expect(leaf.yawDeg).toBeLessThan(0);
+      expect(leaf.yawDeg).toBeGreaterThanOrEqual(-20.001);
+    }
     const glass = model.meshes.find(({ material }) => material === "glass");
     expect(glass).toMatchObject({
       geometry: "surface",
@@ -382,13 +385,13 @@ describe("buildSceneModel", () => {
   });
 
   it.each([
-    ["left", ["leaf-start"], [75]],
-    ["right", ["leaf-end"], [105]],
-    ["double", ["leaf-start", "leaf-end"], [75, 105]],
-    ["sliding", ["leaf-end"], [0]],
+    ["left", ["leaf-start"]],
+    ["right", ["leaf-end"]],
+    ["double", ["leaf-start", "leaf-end"]],
+    ["sliding", ["leaf-end"]],
   ] as const)(
     "renders a %s door open with the room on the negative side",
-    (swing, parts, angles) => {
+    (swing, parts) => {
       const model = buildSceneModel(
         plan({
           nodes: [
@@ -433,14 +436,20 @@ describe("buildSceneModel", () => {
         parts.map((part) => `aperture:${JSON.stringify(["door", part])}`),
       );
       leaves.forEach(({ yawDeg, center, size }, i) => {
-        expect(yawDeg).toBeCloseTo(angles[i]!);
         expect(center.y).toBe(1050);
-        if (swing === "sliding") {
-          expect(center.z).toBe(0);
-          expect(size.x).toBeLessThan(450);
-        } else {
-          expect(center.z).toBeLessThan(-100);
-        }
+        const rad = yawDeg * Math.PI / 180;
+        const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+        const halfSpan = (size.x * c + size.z * s) / 2;
+        const halfReach = (size.x * s + size.z * c) / 2;
+        expect(Math.abs(center.z) + halfReach).toBeLessThan(100);
+        const start = swing === "double" && i === 1 ? 1050 : 600;
+        const end = swing === "double" && i === 0 ? 1050 : 1500;
+        expect(center.x - halfSpan).toBeGreaterThan(start);
+        expect(center.x + halfSpan).toBeLessThan(end);
+        expect(2 * halfSpan).toBeLessThan((end - start) * 0.75);
+        if (swing === "sliding") expect(yawDeg).toBeCloseTo(0);
+        else if (parts[i] === "leaf-start") expect(yawDeg).toBeGreaterThan(0);
+        else expect(yawDeg).toBeGreaterThan(159);
       });
     },
   );
@@ -696,4 +705,73 @@ describe("continuous arc walls", () => {
       true,
     );
   });
+});
+
+describe("one-sided wall niches", () => {
+  it.each(["A", "B"] as const)(
+    "cuts only side %s and retains the back, arch corners and dividing shelf",
+    (side) => {
+      const model = buildSceneModel(
+        plan({
+          nodes: [
+            { id: "a", x: 1000, y: 500 },
+            { id: "b", x: 5000, y: 500 },
+          ],
+          walls: [wall("w", "a", "b")],
+          openings: [
+            {
+              id: "n",
+              kind: "opening",
+              wallId: "w",
+              offsetMm: 500,
+              widthMm: 400,
+              heightMm: 820,
+              sillHeightMm: 1000,
+              niche: {
+                side,
+                depthMm: 51,
+                count: 2,
+                spacingMm: 20,
+                archHeightMm: 150,
+              },
+            },
+          ],
+        }),
+      );
+      sceneModelSchema.parse(model);
+      const face = (x: number, y: number) =>
+        projectionHits(
+          model,
+          { x, y },
+          "z",
+          (m) => m.metadata.kind === "wall" && m.metadata.side === side,
+        );
+      expect(face(1675, 1123)).toHaveLength(0);
+      expect(face(1675, 1612)).toHaveLength(0);
+      expect(face(1675, 1411)).toHaveLength(1);
+      expect(face(1510, 1380)).toHaveLength(1);
+      const other = projectionHits(
+        model,
+        { x: 1675, y: 1123 },
+        "z",
+        (m) => m.metadata.kind === "wall" && m.metadata.side !== side,
+      );
+      expect(other).toHaveLength(1);
+      const back = projectionHits(
+        model,
+        { x: 1675, y: 1123 },
+        "z",
+        (m) => m.metadata.id === "n",
+      );
+      expect(back).toHaveLength(1);
+      expect(
+        model.meshes.some(
+          (m) =>
+            m.metadata.id === "n" &&
+            m.geometry === "surface" &&
+            m.outer.every((p) => p.z === 500 + (side === "A" ? 49 : -49)),
+        ),
+      ).toBe(true);
+    },
+  );
 });

@@ -2,7 +2,7 @@ import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
 import type { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Ray } from "@babylonjs/core/Culling/ray.js";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type {
@@ -219,8 +219,82 @@ const polygonDraft: CadEditableDraft = {
   },
 };
 
+// One corner closes only when the full-height column has been confirmed.
+const columnDraft: CadEditableDraft = {
+  ...polygonDraft,
+  level: {
+    ...polygonDraft.level,
+    ceilingHeightMm: null,
+    nodes: [[200,0],[4000,0],[4000,3000],[0,3000],[0,200]].map(([x,y],i)=>({id:"node_"+i,x:x!,y:y!})),
+    walls: Array.from({length:4},(_,i)=>({
+      ...singleWall.levels[0]!.walls[0]!, id:"wall_"+i,startNodeId:"node_"+i,endNodeId:"node_"+(i+1),
+    })),
+    structural:[{
+      id:"column_corner",kind:"column",detectedBy:"heuristic",status:"suggested",confidence:0.9,
+      geometry:{shape:"rect",center:{x:0,y:0},widthMm:400,depthMm:400,rotationDeg:0},
+      vertical:{status:"unknown",reason:"no_elevation_data",sourceRefs:[]},
+    }],
+  },
+};
+
 export const viewerTest = {
   mount,
+  async studio(name: Name | "column-review" = "simple-1bhk") {
+    const { default: Studio } = await import("../../studio/Studio");
+    function TestStudio() {
+      const [draft, edit] = useState<FloorplanDocument | CadEditableDraft>(name==="column-review"?columnDraft:fixture(name));
+      const save = {
+        draft,
+        edit,
+        phase: "saved",
+      } as React.ComponentProps<typeof Studio>["save"];
+      return (
+        <Studio
+          name="Camera test"
+          save={save}
+          review={null}
+          modelReview={false}
+          focus={null}
+          issue={undefined}
+          layer={null}
+          underlayUrl={undefined}
+          source={null}
+          camera={undefined}
+          sync={() => {}}
+          lines={[]}
+        />
+      );
+    }
+    flushSync(() =>
+      root.render(
+        <StrictMode>
+          <TestStudio />
+        </StrictMode>,
+      ),
+    );
+  },
+  wallHit(fromNorth: boolean) {
+    const dir = fromNorth ? -1 : 1;
+    const ray = new Ray(new Vector3(3, 1.15, -dir * 2), new Vector3(0, 0, dir));
+    const hit = active().pickWithRay(ray);
+    return { kind: hit?.pickedMesh?.metadata.kind, z: hit?.pickedPoint?.z };
+  },
+  state() {
+    const c = active().activeCamera!;
+    const walls = active().meshes.filter(
+      (m) => m.metadata?.kind === "wall" && m.isEnabled(),
+    );
+    return {
+      type: c.getClassName(),
+      x: c.position.x,
+      y: c.position.y,
+      z: c.position.z,
+      fov: c.fov,
+      alpha: camera().alpha,
+      walls: walls.length,
+      edge: walls.find((m) => m.edgesRenderer)?.edgesColor.r,
+    };
+  },
   unmount: () => flushSync(() => root.render(null)),
   stats: () => ({
     ready,

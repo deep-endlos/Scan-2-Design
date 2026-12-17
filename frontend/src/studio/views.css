@@ -1,0 +1,143 @@
+﻿.fp-center {
+  container-type: inline-size;
+}
+.fp-switch kbd {
+  float: right;
+  color: #687991;
+  font: 12px system-ui;
+  margin-left: 12px;
+}
+.fp-switch details > div > button {
+  text-align: left;
+}
+.fp-switch .fp-panel summary {
+  font-size: 12px;
+  color: #354359;
+  padding: 8px;
+}
+.fp-switch .fp-panel[open] summary,
+.fp-switch summary:hover {
+  background: #e3efff;
+  color: #1268ec;
+  border-radius: 4px;
+}
+.fp-switch .fp-panel > div {
+  left: auto;
+  right: 0;
+  width: 255px;
+  padding: 14px;
+  max-height: calc(100dvh - 165px);
+  overflow: auto;
+  font-size: 12px;
+  gap: 3px;
+  font-weight: 400;
+}
+.fp-switch .fp-panel label {
+  padding: 3px 0;
+  gap: 6px;
+}
+.fp-panel fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 6px;
+}
+.fp-switch .fp-panel fieldset label {
+  display: inline-flex;
+  width: 48%;
+}
+.fp-panel strong,
+.fp-panel legend,
+.fp-number span {
+  font-weight: 600;
+  padding: 4px 0;
+}
+.fp-switch .fp-number {
+  display: grid;
+  grid-template-columns: 1fr 68px 22px;
+  align-items: center;
+  gap: 4px;
+}
+.fp-switch .fp-number span {
+  grid-column: 1/-1;
+  padding: 5px 0 0;
+  border: 0;
+}
+.fp-switch .fp-number input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+.fp-switch .fp-number input[type="number"] {
+  border: 1px solid #dae1eb;
+  border-radius: 4px;
+  padding: 5px;
+}
+.fp-choice {
+  display: flex;
+  margin: 4px 0 8px;
+  gap: 2px;
+}
+.fp-choice button {
+  flex: 1;
+  padding: 7px 3px;
+  background: #f3f5f8;
+  text-transform: capitalize;
+}
+.fp-choice i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 1px solid #9da9ba;
+  border-radius: 3px;
+  margin-right: 4px;
+}
+.fp-switch:has(details[open]) .fp-view-hint {
+  display: none;
+}
+.fp-view-hint {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  background: #243343ed;
+  color: white;
+  padding: 6px 10px;
+  border-radius: 5px;
+  pointer-events: none;
+}
+.fp-main {
+  container-type: inline-size;
+}
+@container (max-width:810px) {
+  .fp-main .sd-viewer3d__toolbar {
+    bottom: 76px;
+    right: 12px;
+  }
+  .fp-switch {
+    left: 8px;
+    bottom: 12px;
+  }
+  .fp-view-hint {
+    bottom: calc(100% + 62px);
+  }
+}
+@container (max-width:430px) {
+  .fp-switch {
+    gap: 0;
+  }
+  .fp-switch > span {
+    display: none;
+  }
+  .fp-switch > button,
+  .fp-switch .fp-panel summary {
+    padding: 6px 4px;
+  }
+  .fp-switch .fp-panel {
+    position: static;
+  }
+  .fp-switch .fp-panel > div {
+    right: auto;
+    left: 0;
+  }
+}
