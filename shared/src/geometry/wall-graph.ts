@@ -158,6 +158,51 @@ function interiorProjection(
   return along(segment.a, direction, t);
 }
 
+/** Extend free ends meeting a perpendicular wall face for room walks only.
+ * Keep the authored nodes and opening offsets untouched. */
+export function roomWallSegments(level: Level, options?: GeometryOptions) {
+  const walls = readWallSegments(level);
+  const tolerance = snapTolerance(options);
+  const degree = new Map<Point, number>();
+  let margin = tolerance;
+  for (const wall of walls) {
+    margin = Math.max(margin, wall.thicknessMm / 2 + tolerance);
+    for (const p of [wall.a, wall.b]) degree.set(p, (degree.get(p) ?? 0) + 1);
+  }
+  const contacts = new Map<Point, Point | null>();
+  function consider(wall: SourceSegment, target: SourceSegment) {
+    const u = unit(wall.a, wall.b);
+    const v = unit(target.a, target.b);
+    if (Math.abs(dot(u, v)) > 0.05) return;
+    const hit = lineParameters(wall.a, u, target.a, v);
+    if (!hit || hit.s < 0 || hit.s > distance(target.a, target.b)) return;
+    const length = distance(wall.a, wall.b);
+    const end = hit.t < 0 ? wall.a : wall.b;
+    const gap = hit.t < 0 ? -hit.t : hit.t - length;
+    if (
+      degree.get(end) !== 1 ||
+      gap <= tolerance ||
+      Math.abs(gap - target.thicknessMm / 2) > tolerance
+    )
+      return;
+    const projection = along(target.a, v, hit.s);
+    const joint = [target.a, target.b].find(
+      (p) =>
+        degree.get(p)! > 1 && distance(p, projection) <= wall.thicknessMm / 2,
+    );
+    contacts.set(end, contacts.has(end) ? null : (joint ?? projection));
+  }
+  for (const [a, b] of nearbyWallPairs(walls, margin)) {
+    consider(a, b);
+    consider(b, a);
+  }
+  return walls.map((w) => ({
+    ...w,
+    a: contacts.get(w.a) ?? w.a,
+    b: contacts.get(w.b) ?? w.b,
+  }));
+}
+
 function prepareWallJunctions(
   input: readonly WallGraphSegment[],
   options?: GeometryOptions,

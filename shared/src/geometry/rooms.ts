@@ -18,7 +18,7 @@ import {
 } from "./math.js";
 import { prepareRoomOverlap, roomOverlap } from "./room-overlap.js";
 import {
-  readWallSegments,
+  roomWallSegments,
   splitWallJunctions,
   type WallGraphSegment,
 } from "./wall-graph.js";
@@ -203,7 +203,7 @@ function keepRoomIdentity(fresh: Room[], previous: readonly Room[]): Room[] {
 }
 
 export function analyzeRooms(level: Level, options?: GeometryOptions) {
-  const segments = splitWallJunctions(readWallSegments(columnJunctions(level,options).level), options);
+  const segments = splitWallJunctions(roomWallSegments(columnJunctions(level,options).level, options), options);
   const faces = walkFaces(segments).map(makeFace);
   const interiors = faces.filter(
     ({ centerArea, area }) => centerArea > EPSILON && area > EPSILON,

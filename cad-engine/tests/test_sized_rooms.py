@@ -16,6 +16,36 @@ from test_ingest_fixtures import request_for
 
 
 class MeasuredRooms(unittest.TestCase):
+    def test_padded_labels_and_stepped_passage(self):
+        doc = ezdxf.new("R2010", units=4)
+        m = doc.modelspace()
+        # Adjacent partitions have a common face and different thicknesses.
+        for x in (0, 150, 4850, 5000):
+            m.add_line((x, 0), (x, 6650))
+        for y in (0, 150, 6500, 6650):
+            m.add_line((0, y), (5000, y))
+        for x, y, end in [(1350, 3470, 6650), (1470, 3350, 6650),
+                          (2370, 3350, 6650), (2490, 3500, 6650)]:
+            m.add_line((x, y), (x, end))
+        for y, end in [(3350,1470), (3470,1350)]:
+            m.add_line((150, y), (end, y))
+        for y, start in [(3350,2370), (3500,2490)]:
+            m.add_line((start, y), (4850, y))
+        for name, size, x, y in [("LIVING HALL", "15'-5'' X 10'-6''", 500, 1800),
+                                  ("BATH", "4'-0'' X 10'-0''", -150, 5200),
+                                  ("KITCHEN", "7'-9'' X 9'-10''", 2200, 5100)]:
+            m.add_mtext(f"          {name}\\P       {size}", dxfattribs={"insert": (x,y), "char_height": 80})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "passage.dxf"
+            doc.saveas(path)
+            request = request_for(path, "AC1024", "extract")
+            request["overrides"] = {"regionWcs": {"min": {"x": -500, "y": -500},
+                                                  "max": {"x": 5500, "y": 7100}}}
+            result = extract_publication(read_dxf(path, request), request, 0)
+            level = result["draft"]["level"]
+            self.assertCountEqual([r["type"] for r in level["rooms"]], ["living", "bathroom", "kitchen", None])
+            self.assertEqual([(o["kind"], round(o["widthMm"])) for o in level["openings"]], [("opening", 900)])
+
     def plan(self, label, *, gap=900, omit_top=False, swing=False, glass=False, framed=False):
         doc = ezdxf.new("R2010", units=4)
         m = doc.modelspace()

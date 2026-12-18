@@ -22,7 +22,7 @@ from .rooms import extract_rooms, semantic_label
 from .structure import StructuralEvidence, extract_structural_evidence
 from .tagged_plan import tagged_graph
 from .paired_plan import paired_graph, stair_markers
-from .sized_rooms import dimensions, matches, room_graph, score, size_labels, retain_openings
+from .sized_rooms import dimensions, label_matches, label_reach, matches, room_graph, score, size_labels, retain_openings
 from .topology_v3 import Host, materialize_hosts
 from .vision import Hints, VisionHint
 from .wall_opening_contract import GeometryIssue, OpeningAssociations, OpeningHypotheses, WallEvidence, support_for
@@ -397,7 +397,8 @@ def _qualify(
 
 
 def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
-             budget: Budget, diagnostics: Diagnostics, *, polygonize: bool) -> tuple[dict, bool]:
+             budget: Budget, diagnostics: Diagnostics, *, polygonize: bool,
+             measured=False) -> tuple[dict, bool]:
     transform = evidence.transform
     level_id = geometry_id("level_", request["context"]["sourceId"])
     wall_ids = [geometry_id("wall_", level_id, evidence.source.sha256, h.axis.a, h.axis.b) for h in hosts]
@@ -407,6 +408,7 @@ def _project(request: Request, evidence: NormalizedEvidence, hosts: list[Host],
         Label(row.source["text"], row.anchor_mm, row.source["ref"])
         for row in evidence.records
         if row.source["kind"] == "text" and _model_annotation(row) and row.anchor_mm is not None
+        and not (measured and label_reach(row) > 75 and dimensions(row.source["text"]))
         and all(lo <= p <= hi for lo, p, hi in zip(lower, row.anchor_mm, upper))
     ]
     if polygonize:
@@ -487,7 +489,8 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
         stages[name] = {"inputCount": len(evidence.records) if name == "opening_detection" else len(attachments),
                         "outputCount": len(attachments), "elapsedMs": 0}
     started = perf_counter()
-    document, complete = _project(request, evidence, hosts, budget, diagnostics, polygonize=True)
+    document, complete = _project(request, evidence, hosts, budget, diagnostics, polygonize=True,
+                                  measured=bool(sizes))
     rooms = document["levels"][0]["rooms"]
     if not rooms or (not sizes and not any(room["type"] for room in rooms)):
         return None
@@ -542,6 +545,10 @@ def _tagged_qualification(baseline: Qualification, request: Request, budget: Bud
         anchor = Point(*(v * transform.mm_per_drawing_unit for v in transform.to_wcs(row.anchor_mm).values()))
         budget.spend(len(shapes))
         near = [i for i, shape in enumerate(shapes) if shape.distance(anchor) <= 75]
+        if sizes and (size := dimensions(row.source["text"])):
+            measured = [i for i, shape in enumerate(shapes) if label_matches(shape, anchor, row, size)]
+            if measured or label_reach(row) > 75:
+                near = measured
         if exterior:
             if len(near) == 1 and shapes[near[0]].contains(anchor):
                 outdoors.add(near[0])

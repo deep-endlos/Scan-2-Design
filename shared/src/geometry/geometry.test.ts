@@ -66,6 +66,20 @@ function levelFromPairs(
   };
 }
 const point = (x: number, y: number): Point => ({ x, y });
+it("encloses rooms at wall faces without moving stored nodes or bridging clear gaps", () => {
+  const make = (gap: number) => levelFromPairs([
+    [point(0, 0), point(2925, 0)],
+    [point(0, 0), point(0, 3200)],
+    [point(0, 3200), point(4800, 3200)],
+    [point(3000, -450), point(3000, 18)],
+    [point(3000, 18), point(3000, 3125 - gap)],
+  ]);
+  const level = make(0);
+  const before = structuredClone(level);
+  expect(detectRooms(level)).toHaveLength(1);
+  expect(level).toEqual(before);
+  expect(detectRooms(make(40))).toHaveLength(0);
+});
 function rectangle(
   x: number,
   y: number,
