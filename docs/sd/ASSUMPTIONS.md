@@ -106,3 +106,9 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - A pairing code redeemed by a signed-out app issues a full account session, so the QR code is a sign-in credential for 5 minutes. A signed-in app of another account is refused without using the code.
 - The app signs in with email and password. The web can set a first password only; change and reset are not offered.
 - nginx serves the Apple association file for one app identifier, `SD_IOS_APP_ID`, and returns 404 when it is unset.
+
+## Local DWG qualification
+
+- LibreDWG 0.15 often exits 0 with metadata diagnostics (unstable classes, unresolved handles, reads past the final index). In qualification only, the worker tolerates those, but never messages naming entity loss, truncation or corruption, and never overruns before end of file. A tolerated conversion must keep the identical set of graphic record handles (model space and nested blocks) through ezdxf normalization, or the DWG is rejected. Dynamic block editing is outside this workflow. These checks cannot prove the converter preserved every original DWG object.
+
+- The user approved local binary DXF conversion in addition to DWG. The local qualification stack accepts AutoCAD DWG revisions from R14 through AC1032 and converts binary DXF in the sandbox. Earlier tests found legacy geometry loss when targeting R2018 directly, so R14 and R2000 now use an R2000 intermediate. Require independent DWG/DXF comparisons before enabling production support.

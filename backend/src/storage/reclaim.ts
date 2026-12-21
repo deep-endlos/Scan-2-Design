@@ -3,6 +3,8 @@ import type { createS3Storage } from "./s3.js";
 
 const retentionMs = 24 * 60 * 60 * 1000;
 const stagingKey = /^[\w-]+\/[\w-]+$/;
+const cadDerivative =
+  /^[\w-]+\/[\w-]+\/[a-f0-9]{64}\/derived\/[\w-]+\/[1-9]\d*\/[a-f0-9]{64}\.dxf$/;
 const derivativeKey =
   /^[\w-]+\/[\w-]+\/[a-f0-9]{64}\/derived\/[a-f0-9]{64}\.png$/;
 
@@ -78,7 +80,7 @@ export async function reclaimStorage(
     if (
       !key.startsWith(raw) ||
       lastModified.getTime() > cutoff ||
-      !derivativeKey.test(path)
+      (!derivativeKey.test(path) && !cadDerivative.test(path))
     )
       continue;
     const [projectId, sourceId] = path.split("/");
@@ -91,6 +93,7 @@ export async function reclaimStorage(
       continue;
     const source = await database.get("sources", { _id: sourceId, projectId });
     if (
+      source?.verified?.derivativeKey === key ||
       source?.raster?.rasterKey === key ||
       (await database.count("floorplan_versions", {
         projectId,

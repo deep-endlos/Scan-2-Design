@@ -95,6 +95,8 @@ export function CadV3Review({
     return ranked.length ? ranked : suggested ? [suggested] : [];
   }, [review.inspection]);
   const previous = review.overrides ?? {};
+  const reviewScale =
+    unrecognised && !!previous.unit && !previous.manualLayerReview;
   const [region, setRegion] = useState<Region | undefined>(
     previous.regionWcs ??
       (reasons.includes("AMBIGUOUS_REGION") ? candidates[0] : undefined),
@@ -170,9 +172,11 @@ export function CadV3Review({
           </p>
         </>
       )}
-      {needsUnit && (
+      {(needsUnit || reviewScale) && (
         <label>
-          We could not tell what unit this drawing uses.{" "}
+          {needsUnit
+            ? "We could not tell what unit this drawing uses."
+            : "Check the drawing unit before retrying wall detection."}{" "}
           <select
             disabled={busy}
             value={unit}
@@ -290,7 +294,9 @@ export function CadV3Review({
       )}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        {!unrecognised || showLayers ? (
+        {!unrecognised ||
+        showLayers ||
+        (reviewScale && unit !== previous.unit) ? (
           <button className="primary" type="submit" disabled={busy}>
             Continue
           </button>
@@ -298,7 +304,11 @@ export function CadV3Review({
         {onUploadAgain && (
           <button
             type="button"
-            className={unrecognised && !showLayers ? "primary" : undefined}
+            className={
+              unrecognised && !showLayers && !reviewScale
+                ? "primary"
+                : undefined
+            }
             disabled={busy}
             onClick={onUploadAgain}
           >
@@ -309,7 +319,7 @@ export function CadV3Review({
       <details className="cad-more-options">
         <summary>More options</summary>
         <div className="actions">
-          {!needsUnit && (
+          {!needsUnit && !reviewScale && (
             <label>
               Drawing unit{" "}
               <select

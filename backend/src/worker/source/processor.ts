@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import { derivativeKey } from "../../storage/upload.js";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
+  CAD_DXF_MAX_BYTES,
   DEFAULT_MAX_DXF_ENTITIES,
   DEFAULT_MAX_PDF_PAGES,
   DEFAULT_MAX_UPLOAD_BYTES,
@@ -70,6 +73,9 @@ export interface SourceWorkerDependencies {
 }
 
 const RETRYABLE = new Set<ErrorBody["code"]>([
+  "DWG_TIMEOUT",
+  "DWG_CANCELLED",
+  "DWG_PROVIDER_UNAVAILABLE",
   "JOB_FAILED",
   "JOB_TIMEOUT",
   "STORAGE_UNAVAILABLE",
@@ -237,17 +243,24 @@ export function createSourceProcessor(
           "SOURCE_NOT_READY",
           "The source has no verified immutable object.",
         );
-      const key = source.verified.storageKey;
+      const { cadArtifact, storageKey, sha256 } = source.verified;
+      const derived = cadArtifact?.conversion ? cadArtifact : undefined;
+      const key = derived ? source.verified.derivativeKey : storageKey;
+      if (!key)
+        throw new SourceProcessingError(
+          "SOURCE_NOT_READY",
+          "Missing verified drawing.",
+        );
       const readStarted = performance.now();
       const bytes = await readSource(
         storage,
         key,
-        source.summary.sizeBytes,
-        limits,
+        derived?.sizeBytes ?? source.summary.sizeBytes,
+        derived ? { ...limits, maxUploadBytes: CAD_DXF_MAX_BYTES } : limits,
       );
       if (
         createHash("sha256").update(bytes).digest("hex") !==
-        source.verified.sha256.toLowerCase()
+        (derived?.sha256 ?? sha256).toLowerCase()
       )
         throw new SourceProcessingError(
           "UPLOAD_FAILED",
@@ -261,7 +274,33 @@ export function createSourceProcessor(
           stage: "read_and_verify",
           elapsedMs: Math.round(performance.now() - readStarted),
         });
-        if (!deps.cad || !source.verified.cadArtifact)
+        const converter = deps.cad?.converter;
+        if (
+          source.summary.kind === "dwg" &&
+          (!converter || payload.engine !== "v3")
+        )
+          throw new SourceProcessingError(
+            "DWG_PROVIDER_UNAVAILABLE",
+            "DWG qualification requires the local V3 converter.",
+          );
+        const revision = Buffer.from(bytes.subarray(0, 6)).toString("latin1");
+
+        const input = cadArtifact
+          ? { bytes, artifact: cadArtifact }
+          : source.summary.kind === "dxf" &&
+              converter &&
+              payload.engine === "v3"
+            ? { bytes, normalizeSha256: sha256 }
+            : converter && source.summary.kind === "dwg"
+              ? {
+                  bytes,
+                  qualification: {
+                    converter,
+                    original: { sha256, sizeBytes: bytes.length, revision },
+                  },
+                }
+              : undefined;
+        if (!deps.cad || !input)
           throw new SourceProcessingError(
             "SOURCE_NOT_READY",
             "The CAD worker or verified artifact is unavailable.",
@@ -296,10 +335,31 @@ export function createSourceProcessor(
           publication = await processCad(
             deps.cad,
             attempt,
-            { bytes, artifact: source.verified.cadArtifact },
+            input,
             signal,
             progress,
-            undefined,
+            async (artifact, path) => {
+              signal.throwIfAborted();
+              const data = await readFile(path);
+              if (
+                createHash("sha256").update(data).digest("hex") !==
+                artifact.sha256
+              )
+                throw new SourceProcessingError(
+                  "DWG_INVALID_DXF",
+                  "The converted drawing changed before storage.",
+                );
+              await storage.writeDerivedObject({
+                key: derivativeKey(
+                  storageKey,
+                  payload.jobId,
+                  attempt.attempt,
+                  artifact.sha256,
+                ),
+                contentType: "application/dxf",
+                bytes: data,
+              });
+            },
             timing,
           );
           signal.throwIfAborted();

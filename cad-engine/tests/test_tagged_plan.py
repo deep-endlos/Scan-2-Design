@@ -72,6 +72,16 @@ class TaggedDrawing(unittest.TestCase):
             request = request_for(path, "AC1024", "extract")
             return read_dxf(path, request), request
 
+    def test_confirming_units_preserves_layer_zero_geometry(self):
+        drawing, request = self.drawing(shift=-125000)
+        declared = extract_publication(drawing, request, 0)
+        drawing["records"]["insunits"] = 0
+        request["overrides"] = {"unit": "mm"}
+        confirmed = extract_publication(drawing, request, 0)
+        self.assertEqual(confirmed["status"], "ok")
+        self.assertEqual(confirmed["draft"], declared["draft"])
+        self.assertEqual(confirmed["trace"]["selected"]["unitEvidence"], "user")
+
     def test_translated_measured_plan_preserves_lineage(self):
         for offset in (0, -125000):
             drawing, request = self.drawing(shift=offset)

@@ -46,7 +46,8 @@ export interface SourceRecord {
     storageKey: string;
     sha256: string;
     validation: SourceValidation & { ok: true };
-    cadArtifact?: Extract<CadArtifactIdentity, { sourceKind: "dxf" }>;
+    cadArtifact?: CadArtifactIdentity;
+    derivativeKey?: string;
   };
   dxfInfo?: DxfInfo;
   layerPreview?: LayerPreview;

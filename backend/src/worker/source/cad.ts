@@ -26,6 +26,7 @@ import {
   type JobAttempt,
   type WorkerResult,
 } from "@scan-design/shared";
+import { normalizeDxfArtifact } from "../../cad/dwg/index.js";
 import { SourceProcessingError } from "./error.js";
 import { CAD_V3_ENGINE_VERSION, cadV3ConfigSha256 } from "./cad-v3-config.js";
 
@@ -70,6 +71,7 @@ const ENGINE_ERRORS = {
 } as const satisfies Record<string, ErrorCode>;
 
 export interface CadRuntime {
+  converter?: CadDwgConverter;
   python: string;
   scratch: string;
   v3?: boolean;
@@ -479,11 +481,11 @@ export async function detectHints(
   }
 }
 
-type NativeArtifact = Extract<CadArtifactIdentity, { sourceKind: "dxf" }>;
 export type CadInput =
+  | { bytes: Uint8Array; normalizeSha256: string }
   | {
       bytes: Uint8Array;
-      artifact: NativeArtifact;
+      artifact: CadArtifactIdentity;
     }
   | {
       bytes: Uint8Array;
@@ -508,6 +510,31 @@ export async function withCadArtifact<T>(
       await writeFile(dxf, input.bytes, { mode: 0o400, flag: "wx" });
       return await use(input.artifact, dxf);
     }
+    if ("normalizeSha256" in input) {
+      const bytes = Buffer.from(
+        input.bytes.buffer,
+        input.bytes.byteOffset,
+        input.bytes.byteLength,
+      );
+      const source = bytes.subarray(0, 3).equals(Buffer.from([239, 187, 191]))
+        ? bytes.subarray(3)
+        : bytes;
+      await writeFile(join(directory, "input.dxf"), source, {
+        mode: 0o400,
+        flag: "wx",
+      });
+      const artifact = await normalizeDxfArtifact(
+        directory,
+        input.normalizeSha256,
+        signal,
+      );
+      if (!artifact)
+        throw new SourceProcessingError(
+          "DXF_PARSE_FAILED",
+          "Unable to verify this DXF. Check the original for damaged records or external references.",
+        );
+      return await use(artifact, join(directory, "derived.dxf"));
+    }
     const originalPath = join(directory, "original.dwg");
     const { converter, original } = input.qualification;
     await writeFile(originalPath, input.bytes, { mode: 0o400, flag: "wx" });
@@ -519,7 +546,10 @@ export async function withCadArtifact<T>(
     });
     signal.throwIfAborted();
     if (result.status === "error")
-      throw new SourceProcessingError("JOB_FAILED", result.code);
+      throw new SourceProcessingError(
+        result.code,
+        `The local DWG reader could not verify this drawing (${result.code}).`,
+      );
     const artifact = result.artifact;
     const stat = await lstat(dxf);
     if (
@@ -549,7 +579,7 @@ export async function processCad(
   signal: AbortSignal,
   progress: (value: number) => Promise<void>,
   retainDerivative?: (
-    artifact: Extract<CadArtifactIdentity, { sourceKind: "dwg" }>,
+    artifact: CadArtifactIdentity,
     path: string,
   ) => Promise<void>,
   timing?: CadTiming,
@@ -557,7 +587,7 @@ export async function processCad(
   const { payload } = attempt;
   if (payload.kind !== "cad-process") throw new Error("CAD job required.");
   return withCadArtifact(runtime, input, signal, async (artifact, path) => {
-    if (artifact.sourceKind === "dwg") {
+    if (artifact.conversion && !("artifact" in input)) {
       if (!retainDerivative)
         throw new Error("DWG qualification requires derivative retention.");
       await retainDerivative(artifact, path);
@@ -596,10 +626,10 @@ export async function processCad(
         },
       }) as const;
     if (engine === "v3") {
-      if (!runtime.v3 || artifact.sourceKind !== "dxf" || editableDraft)
+      if (!runtime.v3 || editableDraft)
         throw new SourceProcessingError(
           "SOURCE_NOT_READY",
-          "CAD V3 requires the opted-in worker and a verified original DXF.",
+          "CAD V3 requires the opted-in worker and a verified DXF.",
         );
       const request: CadEngineRequest = {
         schemaVersion: 1,

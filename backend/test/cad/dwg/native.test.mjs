@@ -92,7 +92,7 @@ test("disabled release, missing runtime, and unsupported revisions are distinct"
   );
   await expectFailure(
     probe(),
-    await workspace(t, "AC1018P", "AC1018"),
+    await workspace(t, "AC9999P", "AC9999"),
     "DWG_UNSUPPORTED_REVISION",
   );
   await expectFailure(

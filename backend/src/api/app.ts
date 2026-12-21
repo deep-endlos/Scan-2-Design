@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   API_BASE_PATH,
   CAD_MM_PER_UNIT,
+  MAX_DWG_BYTES,
   apiRoutes,
   idSchema,
   inferSourceKind,
@@ -50,6 +51,7 @@ interface ApiDependencies {
   presignTtl: number;
   cadV2?: boolean;
   cadV3?: boolean;
+  dwgQualification?: boolean;
   uploadRateLimit: number;
   readiness?: () => Promise<boolean>;
   shutdown?: AbortSignal;
@@ -367,7 +369,10 @@ export function createApp(deps: ApiDependencies) {
     enforceUploadRate(res);
     const project = await getProject(req);
     const body = parse(apiRoutes.presignSource.body, req.body);
-    if (/\.dwg$/iu.test(body.fileName))
+    if (
+      /\.dwg$/iu.test(body.fileName) &&
+      !(deps.cadV3 && deps.dwgQualification)
+    )
       throw new ApiError(
         415,
         "UNSUPPORTED_FORMAT",
@@ -380,6 +385,12 @@ export function createApp(deps: ApiDependencies) {
         415,
         "UNSUPPORTED_FORMAT",
         "Upload a PDF, PNG, JPEG, or ASCII DXF.",
+      );
+    if (kind === "dwg" && body.sizeBytes > MAX_DWG_BYTES)
+      throw new ApiError(
+        413,
+        "FILE_TOO_LARGE",
+        "DWG files must be 50 MB or smaller.",
       );
     if (body.sizeBytes > deps.maxUploadBytes)
       throw new ApiError(
@@ -440,12 +451,22 @@ export function createApp(deps: ApiDependencies) {
     }
     activeVerifications++;
     try {
+      if (
+        source.summary.kind === "dwg" &&
+        !(deps.cadV3 && deps.dwgQualification)
+      )
+        throw new ApiError(
+          415,
+          "UNSUPPORTED_FORMAT",
+          "DWG qualification is disabled.",
+        );
       const verified = await verifyUpload(
         storage,
         source,
         deps.objectPrefix,
         deps.maxUploadBytes,
         deps.cadV2 || deps.cadV3,
+        Boolean(deps.cadV3 && deps.dwgQualification),
       );
       const job = await repository.completeSource(
         scope,
@@ -461,6 +482,7 @@ export function createApp(deps: ApiDependencies) {
           "FILE_TOO_LARGE",
           "UPLOAD_SIZE_MISMATCH",
           "UNSUPPORTED_FORMAT",
+          "DWG_UNSUPPORTED_REVISION",
           "DXF_BINARY_NOT_SUPPORTED",
           "SOURCE_ALREADY_ACTIVE",
           "UPLOAD_FAILED",
@@ -515,7 +537,7 @@ export function createApp(deps: ApiDependencies) {
   register("getCadArtifact", async (req, res) => {
     const { source } = await getSource(req);
     res.setHeader("Cache-Control", "private, no-store");
-    if (source.summary.kind !== "dxf")
+    if (source.summary.kind !== "dxf" && source.summary.kind !== "dwg")
       throw new ApiError(
         415,
         "UNSUPPORTED_FORMAT",
@@ -527,7 +549,16 @@ export function createApp(deps: ApiDependencies) {
         "SOURCE_NOT_READY",
         "A verified CAD V2 artifact is unavailable.",
       );
-    const { storageKey, cadArtifact } = source.verified;
+    const { cadArtifact, derivativeKey } = source.verified;
+    const storageKey = cadArtifact.conversion
+      ? derivativeKey
+      : source.verified.storageKey;
+    if (!storageKey)
+      throw new ApiError(
+        409,
+        "SOURCE_NOT_READY",
+        "Drawing conversion is incomplete.",
+      );
     const expiresAt = new Date(
       Date.now() + deps.presignTtl * 1000,
     ).toISOString();

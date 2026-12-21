@@ -187,9 +187,9 @@ def parse_request(value: object, operation: Operation) -> Request:
     _require(_matches(artifact["sha256"], r"[0-9a-f]{64}"))
     _require(_matches(artifact["dxfRevision"], r"AC[0-9]{4}"))
     _require(_positive_int(artifact["sizeBytes"], DXF_MAX_BYTES))
-    if artifact["sourceKind"] == "dwg":
+    if artifact["sourceKind"] == "dwg" or "conversion" in artifact:
         conversion = _object(artifact.get("conversion"), {"provider", "providerVersion", "originalSha256", "originalRevision"})
-        _require(conversion["provider"] in ("libredwg", "libredwg-web", "acadsharp"))
+        _require(conversion["provider"] in (("libredwg", "libredwg-web", "acadsharp") if artifact["sourceKind"] == "dwg" else ("ezdxf",)))
         _require(_identifier(conversion["providerVersion"]))
         _require(_matches(conversion["originalSha256"], r"[0-9a-f]{64}") and conversion["originalSha256"] != artifact["sha256"])
         _require(_matches(conversion["originalRevision"], r"AC[0-9]{4}"))

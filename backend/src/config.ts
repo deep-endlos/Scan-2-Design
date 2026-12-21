@@ -50,6 +50,10 @@ const baseSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
+  CAD_DWG_QUALIFICATION: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   CAD_V3_ENABLED: z
     .enum(["true", "false"])
     .default("false")

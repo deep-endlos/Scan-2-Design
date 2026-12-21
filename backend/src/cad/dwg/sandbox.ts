@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import type { CadDwgFailureCode } from "@scan-design/shared";
 
-export type SandboxOperation = "version" | "convert" | "verify";
+export type SandboxOperation =
+  "version" | "convert" | "legacy" | "normalize" | "verify";
 const MAX_DIAGNOSTIC_BYTES = 32 * 1024;
 
 export interface SandboxResult {
@@ -26,7 +27,12 @@ export function runSandbox(
       stdio: ["ignore", "pipe", "pipe"],
     });
     let failure: CadDwgFailureCode | undefined;
-    let bytes = 0;
+    // Complex custom objects can each emit a diagnostic. Bound stderr
+    // separately so a verbose converter cannot relax the stdout limit.
+    let outputBytes = 0;
+    let errorBytes = 0;
+    const errorLimit = operation === "convert" || operation === "legacy"
+      ? 2 * 1024 * 1024 : MAX_DIAGNOSTIC_BYTES;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
 
@@ -40,8 +46,9 @@ export function runSandbox(
       }
     };
     const capture = (target: Buffer[]) => (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes > MAX_DIAGNOSTIC_BYTES) {
+      if (target === stderr) errorBytes += chunk.length;
+      else outputBytes += chunk.length;
+      if (outputBytes > MAX_DIAGNOSTIC_BYTES || errorBytes > errorLimit) {
         failure = "DWG_LIMIT_EXCEEDED";
         stop();
       } else {

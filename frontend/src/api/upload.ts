@@ -1,5 +1,6 @@
 import {
   DEFAULT_MAX_UPLOAD_BYTES,
+  MAX_DWG_BYTES,
   inferSourceKind,
   presignSourceRequestSchema,
   type PresignSourceResponse,
@@ -7,6 +8,8 @@ import {
 
 export const uploadLimit =
   Number(import.meta.env.VITE_SD_MAX_UPLOAD_BYTES) || DEFAULT_MAX_UPLOAD_BYTES;
+export const dwgQualification =
+  import.meta.env.VITE_SD_DWG_QUALIFICATION === "true";
 const fallbackTypes: Record<string, string> = {
   dxf: "application/dxf",
   pdf: "application/pdf",
@@ -17,10 +20,18 @@ const fallbackTypes: Record<string, string> = {
 
 export function checkFile(file: File) {
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const mimeType = inferSourceKind(file.name, file.type)
-    ? file.type
-    : fallbackTypes[extension];
-  if (!mimeType) throw new Error("Choose an ASCII DXF, PDF, JPG, or PNG file.");
+  if (extension === "dwg" && !dwgQualification)
+    throw new Error("DWG uploads are disabled on this server.");
+  const mimeType =
+    extension === "dwg"
+      ? "application/octet-stream"
+      : inferSourceKind(file.name, file.type)
+        ? file.type
+        : fallbackTypes[extension];
+  if (!mimeType)
+    throw new Error("Choose a supported CAD drawing, PDF, JPG, or PNG file.");
+  if (extension === "dwg" && file.size > MAX_DWG_BYTES)
+    throw new Error("DWG files must be 50 MB or smaller.");
   if (!file.size) throw new Error("The selected file is empty.");
   if (file.size > uploadLimit)
     throw new Error("The selected file exceeds the upload limit.");

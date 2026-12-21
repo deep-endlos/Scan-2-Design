@@ -12,8 +12,8 @@ from .extraction.integration_v3 import Qualification, qualify_drawing
 from .extraction.model import Budget, DEFAULT_WALL_THICKNESS, geometry_id, point, refs_union
 from .ingest.metadata import drawing_metadata
 
-# v3.9 recovers repeated paired faces, untagged jambs and outdoor areas.
-ENGINE_VERSION = __version__ + "-v3.9"
+# v3.10 preserves full-plan recognition after a unit confirmation.
+ENGINE_VERSION = __version__ + "-v3.10"
 # Bump the profile whenever fixed producer defaults or publication decisions change.
 CONFIG_PROFILE = "scan-design/cad-v3-config/1"
 REF_LIMIT = 512
@@ -204,8 +204,6 @@ def _canonical(run: Qualification, selected: dict, common: dict, request: Reques
 def extract_publication(
     drawing: IngestedDrawing, request: Request, read_ms: int, *, hints: tuple = (), vision: dict | None = None,
 ) -> dict:
-    if request["context"]["artifact"]["sourceKind"] != "dxf":
-        raise EngineError("UNSUPPORTED_FORMAT")
     run = qualify_drawing(drawing, request, hints=hints)
     choices = request.get("overrides", {})
     evidence = run.evidence

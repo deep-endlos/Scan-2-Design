@@ -458,6 +458,91 @@ test("decodes legacy fractions, renders MTEXT stacks and uses a catalogued SHX f
   await writeFile(new URL("annotation-control.png", output), shot);
 });
 
+test("fits visible geometry on a non-plotting model layer", async ({
+  page,
+}) => {
+  await openHarness(page);
+  const bytes = Buffer.from(
+    [
+      0,
+      "SECTION",
+      2,
+      "HEADER",
+      9,
+      "$ACADVER",
+      1,
+      "AC1015",
+      0,
+      "ENDSEC",
+      0,
+      "SECTION",
+      2,
+      "TABLES",
+      0,
+      "TABLE",
+      2,
+      "LAYER",
+      70,
+      1,
+      0,
+      "LAYER",
+      5,
+      "20",
+      100,
+      "AcDbSymbolTableRecord",
+      100,
+      "AcDbLayerTableRecord",
+      2,
+      "PLAN",
+      70,
+      0,
+      62,
+      7,
+      6,
+      "CONTINUOUS",
+      290,
+      0,
+      0,
+      "ENDTAB",
+      0,
+      "ENDSEC",
+      0,
+      "SECTION",
+      2,
+      "ENTITIES",
+      0,
+      "LINE",
+      5,
+      "100",
+      8,
+      "PLAN",
+      10,
+      -8500,
+      20,
+      22000,
+      11,
+      -8200,
+      21,
+      22400,
+      0,
+      "ENDSEC",
+      0,
+      "EOF",
+      "",
+    ].join("\n"),
+  );
+  await page.route("**/local-fixture/noplot", (route) =>
+    route.fulfill({ body: bytes }),
+  );
+  await select(page, input("noplot", bytes, "AC1015"));
+  await ready(page);
+  const center = await page.evaluate(
+    () => window.cadTest.view!.modelViewport!.getCamera().centerWcs,
+  );
+  expect(center.x).toBeCloseTo(-8350, 0);
+  expect(center.y).toBeCloseTo(22200, 0);
+});
+
 test("measures a drawing with 50,000 visible line entities", async ({
   page,
 }) => {

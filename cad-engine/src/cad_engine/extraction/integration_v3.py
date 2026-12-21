@@ -260,7 +260,8 @@ def _recognize(drawing, request, budget, hints):
     if transform is None or "layerRoles" in choices or choices.get("manualLayerReview"):
         return baseline
 
-    if (baseline.review == ("AMBIGUOUS_ROLE",) and not choices and not hints
+    # A unit confirmation changes scale only. Keep the same full-plan search as a declared unit.
+    if (baseline.review == ("AMBIGUOUS_ROLE",) and not set(choices) - {"unit"} and not hints
             and not baseline.structure.candidates and not baseline.openings.candidates):
         tagged = _tagged_qualification(baseline, request, budget)
         if tagged:

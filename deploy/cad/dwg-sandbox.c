@@ -30,6 +30,7 @@
 #define ALL_FS ((LANDLOCK_ACCESS_FS_TRUNCATE << 1) - 1)
 #define INPUT "original.dwg"
 #define OUTPUT "derived.dxf"
+#define INTERMEDIATE "input.dxf"
 #ifndef CONVERTER
 #define CONVERTER "/opt/sd-dwg/bin/dwg2dxf"
 #endif
@@ -60,7 +61,7 @@ static void allow_path(int rules, const char *path, unsigned long long access) {
     close(fd);
 }
 
-static void restrict_files(int convert, int verify) {
+static void restrict_files(int convert, int verify, int normalize) {
     const struct landlock_ruleset_attr ruleset = {.handled_access_fs = ALL_FS};
     if (syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) < 3)
         unavailable();
@@ -82,7 +83,12 @@ static void restrict_files(int convert, int verify) {
         allow_path(rules, VERIFIER, LANDLOCK_ACCESS_FS_READ_FILE);
         allow_path(rules, "/opt/sd-dwg/cache/ezdxf/font_manager_cache.json",
                    LANDLOCK_ACCESS_FS_READ_FILE);
-        allow_path(rules, OUTPUT, LANDLOCK_ACCESS_FS_READ_FILE);
+        if (normalize) {
+            allow_path(rules, INTERMEDIATE, LANDLOCK_ACCESS_FS_READ_FILE);
+            allow_path(rules, OUTPUT, WRITE_OUTPUT);
+        } else {
+            allow_path(rules, OUTPUT, LANDLOCK_ACCESS_FS_READ_FILE);
+        }
     }
     if (syscall(SYS_landlock_restrict_self, rules, 0) < 0)
         unavailable();
@@ -154,16 +160,20 @@ int main(int argc, char **argv) {
     if (*argv[2] == '\0' || *end != '\0' || parent < 1 || parent != getppid() ||
         prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) < 0 || parent != getppid())
         unavailable();
-    const int convert = strcmp(argv[1], "convert") == 0;
-    const int verify = strcmp(argv[1], "verify") == 0;
+    const int legacy = strcmp(argv[1], "legacy") == 0;
+    const int normalize = strcmp(argv[1], "normalize") == 0;
+    const int convert = legacy || strcmp(argv[1], "convert") == 0;
+    const int verify = normalize || strcmp(argv[1], "verify") == 0;
     const int version = strcmp(argv[1], "version") == 0;
     if (!convert && !verify && !version)
         unavailable();
 
     if (convert)
         check_file(INPUT, -1);
+    if (normalize)
+        check_file(INTERMEDIATE, -1);
     if (convert || verify)
-        check_file(OUTPUT, convert ? 0 : -1);
+        check_file(OUTPUT, (convert || normalize) ? 0 : -1);
     if (syscall(SYS_close_range, 3U, ~0U, 0) < 0 ||
         prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0)
         unavailable();
@@ -181,11 +191,11 @@ int main(int argc, char **argv) {
         "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", NULL,
     };
     char *const convert_args[] = {
-        CONVERTER, "--as", "r2018", "--overwrite", "--file", OUTPUT, INPUT, NULL,
+        CONVERTER, "--as", legacy ? "r2000" : "r2018", "--overwrite", "--file", OUTPUT, INPUT, NULL,
     };
     char *const version_args[] = {CONVERTER, "--version", NULL};
-    char *const verify_args[] = {PYTHON, "-I", "-B", VERIFIER, OUTPUT, NULL};
-    restrict_files(convert, verify);
+    char *const verify_args[] = {PYTHON, "-I", "-B", VERIFIER, OUTPUT, normalize ? INTERMEDIATE : NULL, NULL};
+    restrict_files(convert, verify, normalize);
     restrict_syscalls();
     if (verify)
         execve(PYTHON, verify_args, env);

@@ -117,6 +117,43 @@ describe("outdoor areas", () => {
     expect(twice).toBeGreaterThan(0);
     expect(pick(next, { x: 2000, y: 1500 }, 10)).toBe(id);
   });
+  it("picks a wall endpoint under a column, and the column elsewhere", () => {
+    const column = {
+      id: "col_1",
+      kind: "column",
+      geometry: {
+        shape: "rect",
+        center: { x: 0, y: 0 },
+        widthMm: 600,
+        depthMm: 600,
+        rotationDeg: 0,
+      },
+      elevation: { bottomMm: 0, topMm: 2700 },
+      status: "confirmed",
+      detectedBy: "user",
+      confidence: 1,
+    } as const;
+    const under = {
+      ...level,
+      nodes: [
+        { id: "node_a", x: 0, y: 0 },
+        { id: "node_b", x: 5000, y: 0 },
+      ],
+      walls: [
+        {
+          id: "wall_a",
+          startNodeId: "node_a",
+          endNodeId: "node_b",
+          thicknessMm: 115,
+          loadBearing: null,
+          source: { kind: "trace" },
+        },
+      ],
+      structural: [column],
+    } as unknown as Level;
+    expect(pick(under, { x: 20, y: -10 }, 50)).toBe("node_a");
+    expect(pick(under, { x: -250, y: 250 }, 50)).toBe("col_1");
+  });
   it("rejects crossing edges and slivers", () => {
     expect(() =>
       addOutdoor(empty, [

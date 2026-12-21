@@ -4,12 +4,13 @@ import { errorCodeSchema } from "./errors.js";
 import { timestampSchema } from "./validation.js";
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_DWG_BYTES = 50 * 1024 * 1024;
 export const DEFAULT_MAX_PDF_PAGES = 20;
 export const DEFAULT_MAX_DXF_ENTITIES = 500_000;
 export const DEFAULT_CEILING_HEIGHT_MM = 2700;
 export const MAX_LAYER_PREVIEW_PRIMITIVES = 2_000;
 
-export const sourceKindSchema = z.enum(["pdf", "png", "jpg", "dxf"]);
+export const sourceKindSchema = z.enum(["pdf", "png", "jpg", "dxf", "dwg"]);
 export const uploadMimeTypeSchema = z.enum([
   "application/pdf",
   "image/png",
@@ -138,6 +139,8 @@ export function inferSourceKind(
   fileName: string,
   mimeType: string,
 ): SourceKind | undefined {
+  if (/\.dwg$/iu.test(fileName))
+    return mimeType === "application/octet-stream" ? "dwg" : undefined;
   switch (mimeType) {
     case "application/pdf":
       return "pdf";

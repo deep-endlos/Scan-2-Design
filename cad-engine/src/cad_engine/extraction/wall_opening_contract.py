@@ -263,7 +263,7 @@ def frame_for(evidence: NormalizedEvidence) -> Frame:
     if (
         not re.fullmatch(r"[0-9a-f]{64}", source.sha256) or source.size_bytes <= 0 or not source.dxf_revision
         or source.source_kind not in ("dxf", "dwg")
-        or (source.source_kind == "dxf" and source.original_sha256 is not None)
+        or (source.source_kind == "dxf" and source.original_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", source.original_sha256))
         or (source.source_kind == "dwg" and not re.fullmatch(r"[0-9a-f]{64}", source.original_sha256 or ""))
     ):
         raise EngineError("ARTIFACT_MISMATCH")

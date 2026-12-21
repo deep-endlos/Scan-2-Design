@@ -6,6 +6,7 @@ import type {
   SourceRecord,
   SourceSummary,
 } from "@scan-design/shared";
+import { LIBREDWG_QUALIFICATION_REVISIONS } from "../cad/dwg/index.js";
 import { ApiError } from "../api/errors.js";
 
 export interface UploadStorage extends SourceObjectStorage {
@@ -24,6 +25,15 @@ export interface UploadStorage extends SourceObjectStorage {
   deleteStagedObject(key: string): Promise<void>;
 }
 
+export function derivativeKey(
+  rawKey: string,
+  jobId: string,
+  attempt: number,
+  sha256: string,
+) {
+  return [rawKey, "derived", jobId, attempt, sha256 + ".dxf"].join("/");
+}
+
 export const uploadKey = (prefix: string, source: SourceSummary) =>
   [prefix, "staging", source.projectId, source.id].join("/");
 
@@ -34,6 +44,7 @@ export function verifyBytes(kind: SourceKind, bytes: Buffer) {
       .subarray(0, 8)
       .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
     jpg: bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])),
+    dwg: bytes.length >= 64 && /^AC[0-9]{4}\x00/u.test(ascii),
     pdf: ascii.startsWith("%PDF-"),
     dxf: /^(?:[ \t]*999[ \t]*\r?\n[^\r\n]*\r?\n)*[ \t]*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n[ \t]*2[ \t]*\r?\n/i.test(
       ascii,
@@ -59,6 +70,7 @@ export async function verifyUpload(
   prefix: string,
   limit: number,
   verifiedCad = false,
+  normalizeDxf = false,
 ): Promise<NonNullable<SourceRecord["verified"]>> {
   const bytes = await storage.readStagedObject(
     source.uploadKey,
@@ -70,10 +82,34 @@ export async function verifyUpload(
       "UPLOAD_SIZE_MISMATCH",
       "The uploaded size differs from the declared size.",
     );
-  verifyBytes(source.summary.kind, bytes);
+  const dxf = source.summary.kind === "dxf";
+  const binary =
+    dxf &&
+    bytes
+      .subarray(0, 22)
+      .equals(Buffer.from("AutoCAD Binary DXF\r\n\x1a\0", "latin1"));
+  const bom = dxf && bytes.subarray(0, 3).equals(Buffer.from([239, 187, 191]));
+  const canNormalize = verifiedCad && normalizeDxf && dxf;
+  if (!(binary && canNormalize))
+    verifyBytes(
+      source.summary.kind,
+      canNormalize && bom ? bytes.subarray(3) : bytes,
+    );
+  if (
+    source.summary.kind === "dwg" &&
+    (!verifiedCad ||
+      !LIBREDWG_QUALIFICATION_REVISIONS.some(
+        (rev) => rev === bytes.toString("latin1", 0, 6),
+      ))
+  )
+    throw new ApiError(
+      415,
+      "DWG_UNSUPPORTED_REVISION",
+      "This drawing has an unrecognized DWG revision.",
+    );
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   let cadArtifact: NonNullable<SourceRecord["verified"]>["cadArtifact"];
-  if (verifiedCad && source.summary.kind === "dxf") {
+  if (verifiedCad && dxf && !binary && !bom) {
     const lines = bytes
       .subarray(0, 128 * 1024)
       .toString("latin1")
@@ -101,13 +137,14 @@ export async function verifyUpload(
       sizeBytes: bytes.length,
       dxfRevision,
     });
-    if (!identity.success || identity.data.sourceKind !== "dxf")
+    if (identity.success && identity.data.sourceKind === "dxf")
+      cadArtifact = identity.data;
+    else if (!canNormalize || dxfRevision || bytes.length > 100 * 1024 * 1024)
       throw new ApiError(
         415,
         "UNSUPPORTED_FORMAT",
-        "CAD processing requires an ASCII DXF with a revision in its header.",
+        "The drawing header or file size could not be validated.",
       );
-    cadArtifact = identity.data;
   }
   const storageKey = [
     prefix,

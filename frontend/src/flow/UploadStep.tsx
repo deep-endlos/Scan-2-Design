@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { idSchema } from "@scan-design/shared";
+import { idSchema, MAX_DWG_BYTES } from "@scan-design/shared";
 import { errorMessage, request, RequestError } from "../api/client";
-import { checkFile, putUpload, uploadLimit } from "../api/upload";
+import {
+  dwgQualification,
+  checkFile,
+  putUpload,
+  uploadLimit,
+} from "../api/upload";
 
 type Stage = "preparing" | "uploading" | "submitting";
 const limitLabel = Math.round(uploadLimit / 1024 / 1024);
@@ -123,43 +128,22 @@ export function UploadStep({
     <section className="panel upload-panel" aria-labelledby="upload-heading">
       <h2 id="upload-heading">Upload a floor plan</h2>
       <p>
-        Upload a single floor in model space as an ASCII DXF. We check the
-        scale, wall outlines and enclosed rooms before opening a preview. If
-        recognition is incomplete, repair the draft or trace over the original
-        CAD drawing. Images and PDFs open for calibrated tracing.
+        Upload a floor plan{dwgQualification && " directly from AutoCAD"}. We
+        check the scale, walls and rooms before opening a preview. Images and
+        PDFs open for calibrated tracing.
       </p>
       <details className="notice">
-        <summary>CAD requirements and drawing examples</summary>
-        <ol>
-          <li>
-            Keep one floor plan in model space, drawn at real size with the
-            units set (mm, cm, m, inches or feet). Bind external references.
-            Save as ASCII DXF.
-          </li>
-          <li>
-            Put walls on a layer called <strong>WALLS</strong> and windows on a
-            layer called <strong>WINDOWS</strong>.
-          </li>
-          <li>
-            Use straight, axis-aligned walls. Draw each wall as a closed
-            outline, 75–400 mm thick, with no gaps at the corners.
-          </li>
-          <li>
-            Draw a swing arc on every door. Fill each window gap with two to
-            four parallel lines.
-          </li>
-          <li>
-            Write a name inside every room. Put the room size on a separate
-            line.
-          </li>
-          <li>
-            Delete furniture, fittings, plot lines, title blocks and other
-            floors from your copy.
-          </li>
-        </ol>
+        <summary>Tips for reviewing CAD drawings</summary>
         <p>
-          Sliding doors and open archways need to be added in 2D after import.
-          Check the model against your drawing before designing with it.
+          {dwgQualification &&
+            "DWG and DXF drawings are processed locally, including binary DXF. "}
+          Use one floor in model space. If the drawing has no units, confirm the
+          scale during review. External references must be embedded in the
+          drawing.
+        </p>
+        <p>
+          Check openings, walls and room boundaries against the original. You
+          can adjust them in the editor.
         </p>
       </details>
       <div
@@ -176,13 +160,19 @@ export function UploadStep({
         </span>
         <strong>Drop your floor plan here</strong>
         <span id="upload-formats">
-          ASCII DXF, PDF, JPG or PNG · up to {limitLabel} MB
+          {dwgQualification &&
+            `DWG up to ${Math.min(limitLabel, MAX_DWG_BYTES / 1024 / 1024)} MB \u00b7 `}
+          DXF, PDF, JPG or PNG · up to {limitLabel} MB
         </span>
         <label className="file-field">
           <span className="visually-hidden">Choose a floor plan file</span>
           <input
             type="file"
-            accept=".dxf,.pdf,.jpg,.jpeg,.png"
+            accept={
+              dwgQualification
+                ? ".dwg,.dxf,.pdf,.jpg,.jpeg,.png"
+                : ".dxf,.pdf,.jpg,.jpeg,.png"
+            }
             aria-describedby="upload-formats"
             disabled={!!phase}
             onChange={(event) => select(event.currentTarget.files?.[0])}
