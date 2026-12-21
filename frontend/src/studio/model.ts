@@ -107,14 +107,17 @@ export function pick(l: Level, p: Point, r: number, cad?: DraftLevel) {
   if (opening) return opening.id;
   const fixture = l.fixtures?.findLast((f) => strictlyInside(p, footprint(f)));
   if (fixture) return fixture.id;
-  const structure = (cad ?? l).structural.find(
-    (s) => s.status !== "dismissed" && strictlyInside(p, structureOutline(s)),
-  );
-  if (structure) return structure.id;
+  // A wall endpoint under a column or beam stays reachable: it is only hit
+  // within the pick radius, so the rest of the footprint still selects the
+  // structure.
   // An arc's inner points are part of one curved wall, not separate corners.
   const inner = new Set(findArcs(l).flatMap((a) => a.nodeIds.slice(1, -1)));
   const node = l.nodes.find((n) => !inner.has(n.id) && dist(p, n) < r);
   if (node) return node.id;
+  const structure = (cad ?? l).structural.find(
+    (s) => s.status !== "dismissed" && strictlyInside(p, structureOutline(s)),
+  );
+  if (structure) return structure.id;
   if (host) return host.wall.id;
   const area = l.outdoorAreas?.findLast((a) => strictlyInside(p, a.polygon));
   const room = l.rooms.find(
