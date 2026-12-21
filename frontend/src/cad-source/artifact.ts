@@ -22,9 +22,10 @@ function sameArtifact(
     a.sha256 === b.sha256 &&
     a.sizeBytes === b.sizeBytes &&
     a.dxfRevision === b.dxfRevision &&
-    (a.sourceKind === "dxf"
-      ? b.sourceKind === "dxf"
-      : b.sourceKind === "dwg" &&
+    a.sourceKind === b.sourceKind &&
+    (!a.conversion
+      ? !b.conversion
+      : !!b.conversion &&
         a.conversion.originalSha256 === b.conversion.originalSha256 &&
         a.conversion.originalRevision === b.conversion.originalRevision &&
         a.conversion.provider === b.conversion.provider &&

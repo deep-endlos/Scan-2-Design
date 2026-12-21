@@ -6,6 +6,7 @@ import {
   mkdtemp,
   open,
   readdir,
+  rename,
   realpath,
   rm,
   unlink,
@@ -16,17 +17,22 @@ import { pipeline } from "node:stream/promises";
 import { performance } from "node:perf_hooks";
 import {
   CAD_DXF_MAX_BYTES,
+  MAX_DWG_BYTES,
   cadArtifactIdentitySchema,
 } from "@scan-design/shared";
 import type { CadDwgConverter, CadDwgFailureCode } from "@scan-design/shared";
 import { runSandbox } from "./sandbox.js";
+import { canAuditConversion, graphicDigest } from "./diagnostics.js";
 import type { SandboxResult } from "./sandbox.js";
 
 export const LIBREDWG_VERSION = "0.15";
 export const LIBREDWG_QUALIFICATION_REVISIONS = [
   "AC1014", // R14
   "AC1015", // R2000
+  "AC1018", // R2004
   "AC1021", // R2007
+  "AC1024", // R2010
+  "AC1027", // R2013
   "AC1032", // R2018 and later releases sharing the format
 ] as const;
 
@@ -34,7 +40,6 @@ export const LIBREDWG_QUALIFICATION_REVISIONS = [
 export const LIBREDWG_RELEASE_REVISIONS: readonly string[] = [];
 const OUTPUT_REVISION = "AC1032";
 const DEFAULT_SANDBOX = "/opt/sd-dwg/bin/dwg-sandbox";
-const MAX_DWG_BYTES = 50 * 1024 * 1024;
 const DEADLINE_MS = 45_000;
 const INPUT = "original.dwg";
 const OUTPUT = "derived.dxf";
@@ -160,6 +165,58 @@ async function identifyOutput(path: string, signal: AbortSignal) {
   }
 }
 
+/** Normalize binary or nonstandard DXF inside the same isolated worker. */
+export async function normalizeDxfArtifact(
+  directory: string,
+  originalSha256: string,
+  signal: AbortSignal,
+) {
+  const path = join(directory, OUTPUT);
+  const target = await open(path, "wx", 0o600);
+  const { ino } = await target.stat();
+  await target.close();
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(DEADLINE_MS)]);
+  const result = await runSandbox(
+    DEFAULT_SANDBOX,
+    "normalize",
+    directory,
+    bounded,
+  );
+  signal.throwIfAborted();
+  if (result.code !== 0 || result.failure || result.stderr.trim()) return null;
+  const metadata = JSON.parse(result.stdout) as {
+    revision: string;
+    version: string;
+  };
+  const stat = await lstat(path);
+  if (stat.ino !== ino || !stat.isFile() || stat.nlink !== 1) return null;
+  const verified = await runSandbox(
+    DEFAULT_SANDBOX,
+    "verify",
+    directory,
+    bounded,
+  );
+  signal.throwIfAborted();
+  if (
+    verified.code !== 0 ||
+    verified.failure ||
+    verified.stderr.trim() ||
+    verified.stdout.trim() !== `{"revision": "${OUTPUT_REVISION}"}`
+  )
+    return null;
+  return cadArtifactIdentitySchema.parse({
+    sourceKind: "dxf",
+    ...(await identifyOutput(path, bounded)),
+    dxfRevision: OUTPUT_REVISION,
+    conversion: {
+      provider: "ezdxf",
+      providerVersion: metadata.version,
+      originalRevision: metadata.revision,
+      originalSha256,
+    },
+  });
+}
+
 /** The release factory is disabled until a source revision passes the acceptance gates. */
 export function createLibreDwgConverter(
   options: {
@@ -241,7 +298,7 @@ export function createLibreDwgConverter(
         const output = join(scratch, OUTPUT);
         const empty = await open(output, "wx", 0o600);
         await empty.close();
-        const outputInode = (await lstat(output)).ino;
+        let outputInode = (await lstat(output)).ino;
 
         diagnostics.stage = "provider";
         signal.throwIfAborted();
@@ -261,9 +318,10 @@ export function createLibreDwgConverter(
 
         diagnostics.stage = "conversion";
         signal.throwIfAborted();
+        const legacy = ["AC1014", "AC1015"].includes(input.original.revision);
         const conversion = await runSandbox(
           executable,
-          "convert",
+          legacy ? "legacy" : "convert",
           scratch,
           signal,
         );
@@ -273,7 +331,45 @@ export function createLibreDwgConverter(
         diagnostics.converterDiagnosticLines = warnings.length;
         checkedChild(conversion, "DWG_CONVERSION_FAILED");
         // LibreDWG can emit a complete-looking DXF and exit 0 after noncritical losses.
-        if (warnings.length) throw new ConversionFailure("DWG_INVALID_DXF");
+        if (
+          warnings.length &&
+          (options.mode !== "qualification" ||
+            !canAuditConversion(warnings, input.original.sizeBytes))
+        )
+          throw new ConversionFailure("DWG_INVALID_DXF");
+        {
+          // Every conversion is normalized: LibreDWG can carry over a paper-space
+          // active tab, and legacy output silently discards model space.
+          // Check block inventory across the audit before verification.
+          const intermediate = join(scratch, "input.dxf");
+          const originalOutput = await lstat(output);
+          if (
+            !originalOutput.isFile() ||
+            originalOutput.nlink !== 1 ||
+            originalOutput.ino !== outputInode ||
+            !originalOutput.size
+          )
+            throw new ConversionFailure("DWG_INVALID_DXF");
+          await rename(output, intermediate);
+          const before = await graphicDigest(intermediate, signal);
+          if (!before) throw new ConversionFailure("DWG_INVALID_DXF");
+          const target = await open(output, "wx", 0o600);
+          await target.close();
+          outputInode = (await lstat(output)).ino;
+          const normalized = await runSandbox(
+            executable,
+            "normalize",
+            scratch,
+            signal,
+          );
+          diagnostics.externalReferenceDetected = normalized.code === 122;
+          checkedChild(normalized, "DWG_INVALID_DXF");
+          const saved = await lstat(output);
+          if (!saved.isFile() || saved.nlink !== 1 || saved.ino !== outputInode ||
+              saved.size > CAD_DXF_MAX_BYTES || (await graphicDigest(output, signal)) !== before)
+            throw new ConversionFailure("DWG_INVALID_DXF");
+          await unlink(intermediate);
+        }
         const files = await readdir(scratch);
         const stat = await lstat(output);
         if (

@@ -143,6 +143,7 @@ async function start() {
       presignTtl: config.PRESIGN_TTL_SECONDS,
       cadV2: config.CAD_V2_ENABLED,
       cadV3: config.CAD_V3_ENABLED,
+      dwgQualification: config.CAD_DWG_QUALIFICATION,
       uploadRateLimit: config.UPLOAD_RATE_LIMIT_PER_MINUTE,
       shutdown: shutdownSignal.signal,
       async readiness() {

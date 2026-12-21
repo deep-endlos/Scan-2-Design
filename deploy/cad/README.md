@@ -1,6 +1,20 @@
 # Native DWG conversion
 
-This worker component pins GNU LibreDWG 0.15 and emits full ASCII DXF R2018 (`AC1032`). The production allowlist ships empty. Qualification mode tries `AC1014`, `AC1015`, `AC1021`, and `AC1032`. Those revisions still require independent acceptance. `AC1012`, `AC1018`, `AC1024`, `AC1027`, earlier revisions, and unknown signatures are outside the candidate set. The converter stays entirely server-side.
+This worker component pins GNU LibreDWG 0.15 and emits full ASCII DXF R2018 (`AC1032`). The production allowlist ships empty. Local qualification recognizes AC1014, AC1015, AC1018, AC1021, AC1024, AC1027 and AC1032. These revisions still require independent acceptance. Pre-R14 and unknown signatures remain unsupported. The converter stays entirely server-side.
+
+## Local Studio qualification
+
+The optional `compose.dwg.yaml` overlay enables local DWG and binary DXF uploads. Legacy DWGs use an R2000 intermediate to preserve model space. The sandbox uses ezdxf to normalize that intermediate and binary DXF to R2018 text DXF. It rejects external references, drops unused raster definitions and permits only invalid-owner fixes with unchanged block entity inventories. A separate read-only process verifies the result. Build the pinned runtime image below first. Combine the overlay with the usual Compose file and local project name when rebuilding the API, worker and frontend. The overlay enables CAD V3 and `CAD_DWG_QUALIFICATION` in the API and worker and sets `VITE_SD_DWG_QUALIFICATION` at frontend build time. Keep this configuration local. The standard stack leaves uploads disabled.
+
+The API retains the original and the worker stores a verified DXF for the current attempt. The viewer and subsequent extractions use that derivative. Compare the preview against the original before accepting geometry. Check scale, block placement and openings before accepting a layout. A recognized file revision does not guarantee faithful conversion.
+
+After building both pinned images below, run the generated drawing test from the repository root.
+
+```sh
+docker build --platform linux/amd64 --target dwg-worker-test --output type=cacheonly -f deploy/backend.Dockerfile .
+```
+
+This exercises the real converter, CAD V3 worker and repository against in-memory storage and database substitutes. It does not establish independent export fidelity or test a deployed stack.
 
 ## Build and verify
 

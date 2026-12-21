@@ -44,6 +44,11 @@ export async function processSourceTask(
   const { payload, bytes, sourceKind, maxDxfEntities, maxPdfPages } = task;
   switch (payload.kind) {
     case "source-validate": {
+      if (sourceKind === "dwg")
+        throw new SourceProcessingError(
+          "UNSUPPORTED_FORMAT",
+          "DWG requires the CAD worker.",
+        );
       sniffSource(bytes, sourceKind);
       if (sourceKind === "dxf")
         inspectDrawing(bytes, payload.sourceId, maxDxfEntities);

@@ -20,7 +20,8 @@ const identity = {
 const inspect = { ...identity, kind: "dxf-inspect" } as const;
 
 function setup(
-  payload: SourcePayload,
+  payload:
+    SourcePayload | Extract<JobAttempt["payload"], { kind: "cad-process" }>,
   bytes: Uint8Array,
   kind: SourceRecord["summary"]["kind"] = "dxf",
 ) {
@@ -148,6 +149,17 @@ const dxf = () =>
   );
 
 describe("source worker repository integration", () => {
+  it("fails closed on a DWG when the local provider is disabled", async () => {
+    const payload = { ...identity, kind: "cad-process", engine: "v3" } as const;
+    const mock = setup(payload, Buffer.from("AC1032".padEnd(128, "\0")), "dwg");
+    const process = createSourceProcessor(mock.dependencies);
+    await expect(process(payload)).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "DWG_PROVIDER_UNAVAILABLE" },
+    });
+    expect(mock.repository.publishJob).not.toHaveBeenCalled();
+    expect(mock.storage.writeDerivedObject).not.toHaveBeenCalled();
+  });
   it("reads verified bytes, publishes inspect metadata and bounds progress", async () => {
     const mock = setup(inspect, await dxf());
     const process = createSourceProcessor(mock.dependencies, processSourceTask);

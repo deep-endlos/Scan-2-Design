@@ -39,7 +39,7 @@ RUN test "$CAD_VISION" = true || test "$CAD_VISION" = false \
     && /opt/sd-cad/bin/python -m pip install --no-cache-dir --no-deps --no-build-isolation '/build/cad-engine[engine]' \
     && /opt/sd-cad/bin/python -m pip check
 
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS cad-worker
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS cad-worker-base
 ENV NODE_ENV=production
 COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=runtime /app /app
@@ -48,3 +48,22 @@ RUN test -x /usr/bin/prlimit && /opt/sd-cad/bin/python -I -c 'import cad_engine.
 WORKDIR /app/backend
 USER 1000:1000
 CMD ["node", "dist/worker/main.js"]
+
+# Local qualification only. The default worker never includes LibreDWG.
+FROM sd-dwg:0.15 AS dwg-worker
+ENV NODE_ENV=production
+COPY deploy/cad/verify-dxf.py /opt/sd-dwg/verify-dxf.py
+COPY --from=cad-worker-base /usr/local/bin/node /usr/local/bin/node
+COPY --from=cad-worker-base /app /app
+COPY --from=cad-worker-base /opt/sd-cad /opt/sd-cad
+WORKDIR /app/backend
+USER 1000:1000
+ENTRYPOINT []
+CMD ["node", "dist/worker/main.js"]
+
+FROM dwg-worker AS dwg-worker-test
+COPY --from=sd-dwg-qualification:0.15 /opt/sd-dwg/bin/dxf2dwg /opt/sd-dwg/bin/
+COPY backend/test/cad/dwg/worker.mjs test/cad/dwg/worker.mjs
+RUN --network=none node test/cad/dwg/worker.mjs
+
+FROM cad-worker-base AS cad-worker

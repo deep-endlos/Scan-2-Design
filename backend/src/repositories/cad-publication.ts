@@ -55,8 +55,12 @@ export function validateCadPublication(
     context.baseVersion !== payload.baseVersion ||
     source?.summary.projectId !== payload.projectId ||
     source.summary.id !== payload.sourceId ||
-    source.summary.kind !== "dxf" ||
-    source.verified?.sha256 !== sourceSha256 ||
+    source.summary.kind !== context.artifact.sourceKind ||
+    !source.verified ||
+    (context.artifact.conversion
+      ? source.verified.sha256 !== context.artifact.conversion.originalSha256 ||
+        !source.verified.derivativeKey
+      : source.verified.sha256 !== sourceSha256) ||
     !isDeepStrictEqual(source.verified.cadArtifact, context.artifact) ||
     !isDeepStrictEqual(payload.overrides ?? {}, overrides)
   ) {
@@ -286,10 +290,10 @@ export function prepareCadDraftEdit(
       throw protectedEvidence(structure.id, "structural.confidence");
   }
   const planar = projectCadDraft(draft).levels[0]!;
-  const options = {cadStructures:level.structural};
+  const options = { cadStructures: level.structural };
   const sameWalls =
-    !columnJunctions(planar,options).joins.length &&
-    isDeepStrictEqual(level.structural,previous.structural) &&
+    !columnJunctions(planar, options).joins.length &&
+    isDeepStrictEqual(level.structural, previous.structural) &&
     isDeepStrictEqual(level.nodes, previous.nodes) &&
     isDeepStrictEqual(level.walls, previous.walls);
   const edits = new Map(level.rooms.map((room) => [room.id, room]));

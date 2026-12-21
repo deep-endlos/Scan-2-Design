@@ -94,6 +94,8 @@ async function open(
     opened = await manager.openDocument("source.dxf", bytes, {
       mode: AcEdOpenMode.Read,
       openViewMode: AcApOpenViewMode.Extents,
+      // Plot flags control printing. On-screen visibility still follows layer on/frozen state.
+      drawNoPlotLayers: true,
       convertInvisibleLayers: true,
       progressiveRendering: false,
       sysVars: { ucsicon: 0 },

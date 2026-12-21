@@ -30,5 +30,5 @@ Peak resident memory and elapsed time used Linux wait4 on each native stage. In 
 ## Remaining gates
 
 - Obtain approved independently exported equivalents for each candidate revision and the actual office DWG. Confirm units, block and annotation fidelity, architectural tolerances and a source display comparison using the stored derivative.
-- Wire the adapter into the existing BullMQ flow with the current-source, attempt, dispatch and base-version fences. Verify that RustFS serves the exact bytes used by Python and exercise stale jobs, reset, retry, and cancellation across the integrated components in an isolated environment.
+- The opt-in Studio worker now runs conversion inside the existing CAD job. Exercise the current-source, attempt, dispatch and base-version fences against live infrastructure. Verify that RustFS serves the exact bytes used by Python and exercise stale jobs, reset, retry, and cancellation across the integrated components in an isolated environment.
 - The native provider lost material content on legacy and complex samples. A backend-only fallback merits coordinator review if those revisions or drawings are needed. The approved candidates are libredwg-web and ACadSharp. This branch retains the native provider and its empty production allowlist.

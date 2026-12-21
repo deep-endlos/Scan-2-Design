@@ -76,6 +76,7 @@ interface ListOptions {
 interface SourceFields extends Omit<SourceRecord, "summary" | "verified"> {
   storageKey?: string;
   sha256?: string;
+  derivativeKey?: string;
   cadArtifact?: NonNullable<SourceRecord["verified"]>["cadArtifact"];
 }
 
@@ -142,6 +143,7 @@ function writeRow(collection: Collection, value: Collections[Collection]) {
         storageKey: verified?.storageKey,
         sha256: verified?.sha256,
         cadArtifact: verified?.cadArtifact,
+        derivativeKey: verified?.derivativeKey,
       };
     }
     case "floorplan_versions": {
@@ -212,6 +214,7 @@ function readRow<K extends Collection>(
         storageKey,
         sha256,
         cadArtifact,
+        derivativeKey,
         dxfInfo,
         layerPreview,
         pdf,
@@ -235,6 +238,7 @@ function readRow<K extends Collection>(
                 storageKey,
                 sha256,
                 ...(cadArtifact ? { cadArtifact } : {}),
+                ...(derivativeKey ? { derivativeKey } : {}),
                 validation: { ...summary.validation, ok: true as const },
               },
             }
@@ -323,6 +327,7 @@ export async function createMongoDatabase(
       storageKey: String,
       sha256: String,
       cadArtifact: mixed,
+      derivativeKey: String,
       uploadKey: requiredString,
       expiresAt: requiredString,
       validation: mixed,

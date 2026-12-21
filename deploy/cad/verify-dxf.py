@@ -1,4 +1,4 @@
-"""Read-only artifact verification. Never repair, expand INSERTs, or resolve references."""
+"""Convert in a separate sandbox invocation before read-only artifact verification."""
 
 import json
 import sys
@@ -12,7 +12,7 @@ MAX_GROUPS = 8_000_000
 MAX_RECORDS = 500_000
 REVISION = b"AC1032"
 REQUIRED_SECTIONS = {b"HEADER", b"CLASSES", b"TABLES", b"BLOCKS", b"ENTITIES", b"OBJECTS"}
-RECORD_SECTIONS = REQUIRED_SECTIONS - {b"HEADER"}
+RECORD_SECTIONS = (REQUIRED_SECTIONS - {b"HEADER"}) | {b"ACDSDATA"}
 EXTERNAL_TYPES = {
     b"IMAGE", b"IMAGEDEF", b"PDFUNDERLAY", b"PDFDEFINITION", b"DWFUNDERLAY",
     b"DWFDEFINITION", b"DGNUNDERLAY", b"DGNDEFINITION", b"POINTCLOUD",
@@ -108,9 +108,59 @@ def verify(path):
     return revision
 
 
+def normalize(source, output):
+    from ezdxf.audit import AuditError
+    if source.stat().st_size > MAX_BYTES:
+        raise LimitReached
+    drawing = ezdxf.readfile(source, errors="strict")
+    if len(drawing.entitydb) > MAX_RECORDS:
+        raise LimitReached
+    if not len(drawing.modelspace()):
+        raise Rejected
+    # AutoCAD can keep unused raster definitions after all images were erased.
+    # Never resolve their paths. Reject actual image references below.
+    images = drawing.rootdict.get("ACAD_IMAGE_DICT")
+    if images and not any(e.dxftype() == "IMAGE" for e in drawing.entitydb.values()):
+        for name, definition in list(images.items()):
+            if definition.dxftype() == "IMAGEDEF":
+                images.remove(name)
+                if definition.is_alive:
+                    drawing.objects.delete_entity(definition)
+    if any(e.dxftype().encode() in EXTERNAL_TYPES for e in drawing.entitydb.values()):
+        raise ExternalReference
+    inserted = {e.dxf.name.casefold() for e in drawing.entitydb.values()
+                if e.dxftype() == "INSERT"}
+    for block in drawing.blocks:
+        if block.block.dxf.flags & 124:
+            raise ExternalReference
+        if block.block.dxf.get("xref_path"):
+            # Bound, unused definitions can retain an obsolete source path.
+            # Never follow it or remove geometry from the definition.
+            if block.block.dxf.flags or not len(block) or block.name.casefold() in inserted:
+                raise ExternalReference
+            block.block.dxf.discard("xref_path")
+    # R14 conversion can leave stale object owners. No geometry repairs permitted.
+    inventory = [(e.dxf.handle, e.dxftype()) for b in drawing.blocks for e in b]
+    audit = drawing.audit()
+    if audit.errors or any(f.code != AuditError.INVALID_OWNER_HANDLE for f in audit.fixes):
+        raise Rejected
+    if inventory != [(e.dxf.handle, e.dxftype()) for b in drawing.blocks for e in b]:
+        raise Rejected
+    # AutoCAD stores the last viewed tab here and LibreDWG copies it, so a DWG
+    # saved from a layout opens on empty paper space. The plan lives in model space.
+    drawing.header["$TILEMODE"] = 1
+    original = drawing.dxfversion
+    drawing.dxfversion = REVISION.decode()
+    drawing.saveas(output, fmt="asc")
+    return {"revision": original, "version": ezdxf.__version__}
+
+
 def main():
     try:
-        print(json.dumps({"revision": verify(Path(sys.argv[1]))}))
+        if len(sys.argv) == 3:
+            print(json.dumps(normalize(Path(sys.argv[2]), Path(sys.argv[1]))))
+        else:
+            print(json.dumps({"revision": verify(Path(sys.argv[1]))}))
         return 0
     except (MemoryError, LimitReached):
         return 121

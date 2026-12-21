@@ -1,3 +1,4 @@
+import { derivativeKey } from "../storage/upload.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -595,7 +596,9 @@ export class ScanRepository
       const payload: JobPayload =
         source.summary.kind === "pdf"
           ? { ...identity, kind: "pdf-rasterize", page: 1 }
-          : verified.cadArtifact
+          : verified.cadArtifact ||
+              source.summary.kind === "dwg" ||
+              (source.summary.kind === "dxf" && engine === "v3")
             ? {
                 ...identity,
                 kind: "cad-process",
@@ -670,6 +673,15 @@ export class ScanRepository
             "This PDF does not contain that page.",
           );
       } else if (request.kind === "cad-process") {
+        if (
+          (source.summary.kind === "dwg" || source.verified.derivativeKey) &&
+          request.engine !== "v3"
+        )
+          throw new ApiError(
+            415,
+            "UNSUPPORTED_FORMAT",
+            "Converted drawings require CAD V3.",
+          );
         if (!source.verified.cadArtifact)
           throw new ApiError(
             409,
@@ -1416,15 +1428,49 @@ export class ScanRepository
               canTransition(project, null, null, { event: "source_inspected" }),
             );
           } else if ("publication" in result) {
-            const source = await db.get("sources", {
+            let source = await db.get("sources", {
               _id: payload.sourceId,
               projectId: project.id,
             });
+            const artifact = result.publication.context.artifact;
+            const verified = source?.verified;
+            const firstConversion =
+              source?.summary.kind === artifact.sourceKind &&
+              verified &&
+              !verified.cadArtifact;
+            if (
+              source &&
+              firstConversion &&
+              artifact.conversion &&
+              payload.kind === "cad-process" &&
+              payload.engine === "v3"
+            ) {
+              source = {
+                ...source,
+                verified: {
+                  ...verified,
+                  cadArtifact: artifact,
+                  derivativeKey: derivativeKey(
+                    verified.storageKey,
+                    payload.jobId,
+                    attempt.attempt,
+                    artifact.sha256,
+                  ),
+                },
+              };
+            }
             const extracted = validateCadPublication(
               attempt,
               result.publication,
               source,
             );
+            if (firstConversion && source)
+              await db.put(
+                "sources",
+                payload.sourceId,
+                { projectId: project.id },
+                source,
+              );
             if (extracted.status === "review_required") {
               output = jobResultSchema.parse({
                 kind: result.kind,

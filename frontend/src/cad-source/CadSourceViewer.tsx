@@ -28,8 +28,7 @@ export function CadSourceViewer(props: CadSourceViewerProps) {
   if (!source)
     return <p role="status">No verified CAD drawing is available.</p>;
   const { sourceId, artifact } = source;
-  const conversion =
-    artifact.sourceKind === "dwg" ? artifact.conversion : undefined;
+  const conversion = artifact.conversion;
   const identity = [
     sourceId,
     artifact.sourceKind,

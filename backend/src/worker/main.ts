@@ -1,3 +1,4 @@
+import { createLibreDwgConverter } from "../cad/dwg/index.js";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import {
@@ -63,6 +64,11 @@ async function run() {
             python: config.CAD_PYTHON,
             scratch: config.CAD_SCRATCH,
             v3: config.CAD_V3_ENABLED,
+            ...(config.CAD_DWG_QUALIFICATION && config.CAD_V3_ENABLED
+              ? {
+                  converter: createLibreDwgConverter({ mode: "qualification" }),
+                }
+              : {}),
             // Direct CAD import uses drawing evidence only. Keep the offline
             // detector tools separate from the production job path.
           }

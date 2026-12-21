@@ -25,12 +25,22 @@ const region = bounds2dSchema.refine(
 );
 
 export const cadArtifactIdentitySchema = z.discriminatedUnion("sourceKind", [
-  z.strictObject({
-    sourceKind: z.literal("dxf"),
-    sha256: digest,
-    sizeBytes: z.int().positive().max(CAD_DXF_MAX_BYTES),
-    dxfRevision: revision,
-  }),
+  z
+    .strictObject({
+      sourceKind: z.literal("dxf"),
+      conversion: z
+        .strictObject({
+          provider: z.literal("ezdxf"),
+          providerVersion: id,
+          originalSha256: digest,
+          originalRevision: revision,
+        })
+        .optional(),
+      sha256: digest,
+      sizeBytes: z.int().positive().max(CAD_DXF_MAX_BYTES),
+      dxfRevision: revision,
+    })
+    .refine(({ sha256, conversion }) => sha256 !== conversion?.originalSha256),
   z
     .strictObject({
       sourceKind: z.literal("dwg"),
