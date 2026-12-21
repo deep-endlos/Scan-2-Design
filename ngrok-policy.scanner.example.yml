@@ -1,0 +1,17 @@
+# Tunnel policy for testing the iPhone scanner against the local Compose stack.
+# See SCANNER_PAIRING_AND_HANDOFF.md, "Test over ngrok".
+#
+#   ngrok http <WEB_PORT> --url=<your-name>.ngrok-free.dev --traffic-policy-file ngrok-policy.scanner.example.yml
+#
+# Do NOT use basic auth here (ngrok-policy.example.yml does): the app sends its own
+# "Authorization: Bearer" header, and iOS cannot fetch the association file behind
+# basic auth. Use only with compose.auth.yaml, so the API requires sign-in.
+# Only the paths the phone needs are reachable; the web app stays on localhost.
+# Replace scan-design-local below if you changed S3_BUCKET.
+on_http_request:
+  - expressions:
+      - "!(req.url.path == '/pair' || req.url.path == '/.well-known/apple-app-site-association' || req.url.path == '/health/ready' || req.url.path.startsWith('/assets/') || req.url.path.startsWith('/api/auth/') || req.url.path.startsWith('/api/user/') || req.url.path.startsWith('/api/v1/scan-design/') || req.url.path.startsWith('/scan-design-local/'))"
+    actions:
+      - type: deny
+        config:
+          status_code: 404

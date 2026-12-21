@@ -8,6 +8,7 @@ import {
   type ErrorBody,
   type ListProjectsQuery,
 } from "@scan-design/shared";
+import { fetchWithNestlikeSession } from "./nestlike";
 
 type HttpRoute = Exclude<keyof ApiRoutes, "projectEvents">;
 type Parameters<Path extends string> =
@@ -77,10 +78,37 @@ export async function request<K extends HttpRoute>(
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);
   }
-  const response = await fetch(
-    base + path + (query.size ? `?${query}` : ""),
-    init,
-  );
+  const url = base + path + (query.size ? `?${query}` : "");
+  const response = await fetchWithNestlikeSession(url, init);
+  const payload = await readPayload(response);
+  const schema = (
+    route.responses as Record<number, { parse: (value: unknown) => unknown }>
+  )[response.status];
+  if (!schema)
+    throw new Error("The Scan To Design API returned an unexpected response.");
+  return schema.parse(payload) as ApiResponseBody<K>;
+}
+
+/** Scanner lifecycle calls, which sit outside the typed route table. */
+export async function scanRequest<T>(
+  path: string,
+  schema: { parse: (value: unknown) => T },
+  body?: object,
+): Promise<T> {
+  const response = await fetchWithNestlikeSession(base + path, {
+    cache: "no-store",
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  return schema.parse(await readPayload(response));
+}
+
+async function readPayload(response: Response) {
   const payload: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
     const parsed = apiErrorSchema.safeParse(payload);
@@ -90,10 +118,5 @@ export async function request<K extends HttpRoute>(
       `The Scan To Design API returned HTTP ${response.status}. Check that the local API is running.`,
     );
   }
-  const schema = (
-    route.responses as Record<number, { parse: (value: unknown) => unknown }>
-  )[response.status];
-  if (!schema)
-    throw new Error("The Scan To Design API returned an unexpected response.");
-  return schema.parse(payload) as ApiResponseBody<K>;
+  return payload;
 }

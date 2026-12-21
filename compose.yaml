@@ -43,9 +43,10 @@ services:
       args:
         MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
     environment:
-      NGINX_ENVSUBST_FILTER: ^(S3_BUCKET|SD_EXTRA_SERVER_NAMES)$
+      NGINX_ENVSUBST_FILTER: ^(S3_BUCKET|SD_EXTRA_SERVER_NAMES|SD_IOS_APP_ID)$
       S3_BUCKET: ${S3_BUCKET:-scan-design-local}
       SD_EXTRA_SERVER_NAMES: ${SD_EXTRA_SERVER_NAMES:-}
+      SD_IOS_APP_ID: ${SD_IOS_APP_ID:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     networks: [edge, sd]

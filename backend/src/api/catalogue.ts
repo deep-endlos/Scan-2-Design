@@ -1,0 +1,239 @@
+import { pipeline } from "node:stream/promises";
+import { Router } from "express";
+import { z } from "zod";
+import { idSchema, type CatalogueAsset } from "@scan-design/shared";
+import { ApiError, parse } from "./errors.js";
+import { fileKey, type catalogue } from "../catalogue.js";
+import type { ScanRepository } from "../repositories/scan-repository.js";
+
+export interface CatalogueServices {
+  db: ReturnType<typeof catalogue>;
+  read: (key: string) => Promise<ReadableStream<Uint8Array>>;
+}
+const slug = z.string().regex(/^[a-z0-9-]{1,100}$/);
+const positive = z.number().int().positive();
+const ref = z.object({ assetId: slug, revision: positive });
+const common = {
+  versionId: idSchema,
+  baseRevision: z.number().int().nonnegative(),
+  levelId: idSchema,
+  asset: ref.nullable(),
+};
+const change = z.union([
+  z.strictObject({ ...common, roomId: idSchema }),
+  z.strictObject({ ...common, wallId: idSchema, side: z.enum(["A", "B"]) }),
+]);
+const projection = { _id: 0 };
+export function catalogueRoutes(
+  { db, read }: CatalogueServices,
+  repository: ScanRepository,
+  prefix: string,
+) {
+  const router = Router();
+  const { assets, categories, collections, designs } = db;
+  router.get("/catalogue", async (req, res) => {
+    const { q, category, collection, offset } = parse(
+      z.strictObject({
+        q: z.string().trim().max(80).default(""),
+        category: slug.optional(),
+        collection: slug.optional(),
+        offset: z.coerce.number().int().min(0).default(0),
+      }),
+      req.query,
+    );
+    const tree = await categories
+      .find({}, { projection })
+      .sort({ name: 1 })
+      .toArray();
+    const groups = await collections.find({}, { projection }).toArray();
+    const ids = new Set([category]);
+    if (category)
+      for (const parent of ids)
+        for (const node of tree) if (node.parentId === parent) ids.add(node.id);
+    const items = await assets
+      .aggregate<CatalogueAsset>([
+        { $sort: { assetId: 1, revision: -1 } },
+        { $group: { _id: "$assetId", latest: { $first: "$$ROOT" } } },
+        { $replaceWith: "$latest" },
+        {
+          $match: {
+            ...(category ? { categoryId: { $in: [...ids] } } : {}),
+            ...(collection
+              ? {
+                  assetId: {
+                    $in:
+                      groups.find((g) => g.id === collection)?.assetIds ?? [],
+                  },
+                }
+              : {}),
+            ...(q
+              ? {
+                  name: {
+                    $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+                    $options: "i",
+                  },
+                }
+              : {}),
+          },
+        },
+        { $sort: { name: 1, assetId: 1 } },
+        { $skip: offset },
+        { $limit: 25 },
+        { $project: projection },
+      ])
+      .toArray();
+    res.json({
+      categories: tree,
+      collections: groups,
+      items: items.slice(0, 24),
+      more: items.length > 24,
+    });
+  });
+  router.get("/catalogue/:assetId/:revision/:file", async (req, res) => {
+    const { assetId, revision, file } = parse(
+      z.object({
+        assetId: slug,
+        revision: z.coerce.number().int().positive(),
+        file: z.enum([
+          "thumbnail",
+          "color",
+          "normalGL",
+          "roughness",
+          "displacement",
+          "occlusion",
+        ]),
+      }),
+      req.params,
+    );
+    const asset = await assets.findOne({ assetId, revision });
+    const blob = file === "thumbnail" ? asset?.thumbnail : asset?.maps[file];
+    if (!blob)
+      throw new ApiError(404, "INVALID_REQUEST", "Catalogue file unavailable.");
+    const stream = await read(fileKey(prefix, blob.sha256));
+    res
+      .set("Cache-Control", "private, max-age=31536000, immutable")
+      .type(blob.mime);
+
+    await pipeline(stream, res);
+  });
+  router.route("/projects/:id/design").get(design).post(design);
+  async function design(
+    req: import("express").Request,
+    res: import("express").Response,
+  ) {
+    const projectId = parse(idSchema, req.params.id);
+    const project = await repository.getProject({ projectId });
+    const plan = await repository.getCurrentFloorplan({ projectId });
+    if (
+      !plan ||
+      project?.status !== "ready_for_design" ||
+      !plan.validation?.final?.report.passed
+    )
+      throw new ApiError(
+        409,
+        "VERSION_CONFLICT",
+        "Open an approved floor plan.",
+      );
+    const scope = { projectId, versionId: plan.id };
+    const previous = await designs.findOne(scope, { sort: { revision: -1 } });
+    let revision = previous?.revision ?? 0;
+    let finishes = previous?.finishes ?? [];
+    if (req.method === "POST") {
+      const input = parse(change, req.body);
+      const { levelId, asset } = input;
+      if (input.versionId !== plan.id || input.baseRevision !== revision)
+        throw new ApiError(
+          409,
+          "VERSION_CONFLICT",
+          "Design changed. Reload before editing.",
+        );
+      const level = plan.document.levels.find((l) => l.id === levelId);
+      const target = "roomId" in input ? "floor" : "wall";
+      if (
+        !level ||
+        !("roomId" in input
+          ? level.rooms.some((r) => r.id === input.roomId)
+          : level.walls.some((w) => w.id === input.wallId))
+      )
+        throw new ApiError(400, "INVALID_REQUEST", "Unknown surface.");
+      if (
+        asset &&
+        !(await assets.findOne({
+          ...asset,
+          type: "pbr",
+          targets: target,
+          "maps.color": { $exists: true },
+        }))
+      )
+        throw new ApiError(
+          400,
+          "INVALID_REQUEST",
+          "Choose a compatible surface finish.",
+        );
+      if ("roomId" in input) {
+        finishes = finishes.filter(
+          (f) =>
+            f.levelId !== levelId ||
+            !("roomId" in f) ||
+            f.roomId !== input.roomId,
+        );
+        if (asset) finishes.push({ levelId, roomId: input.roomId, ...asset });
+      } else {
+        finishes = finishes.filter(
+          (f) =>
+            f.levelId !== levelId ||
+            !("wallId" in f) ||
+            f.wallId !== input.wallId ||
+            f.side !== input.side,
+        );
+        if (asset)
+          finishes.push({
+            levelId,
+            wallId: input.wallId,
+            side: input.side,
+            ...asset,
+          });
+      }
+      revision++;
+      const changed = () =>
+        new ApiError(
+          409,
+          "VERSION_CONFLICT",
+          "Design changed. Reload before editing.",
+        );
+      // Under the project lock a design save cannot interleave with a layout
+      // replacement such as publishing a house scan.
+      await repository.withProjectLock(projectId, async (_db, record) => {
+        if (record.project.currentFloorplanVersionId !== plan.id)
+          throw changed();
+        try {
+          await designs.insertOne({
+            ...scope,
+            finishes,
+            revision,
+            createdAt: new Date(),
+          });
+        } catch (error) {
+          if ((error as { code?: number }).code === 11000) throw changed();
+          throw error;
+        }
+        return { project: record.project, value: undefined };
+      });
+    }
+    const used = finishes.length
+      ? await assets
+          .find(
+            {
+              $or: finishes.map(({ assetId, revision }) => ({
+                assetId,
+                revision,
+              })),
+            },
+            { projection },
+          )
+          .toArray()
+      : [];
+    res.json({ versionId: plan.id, revision, finishes, assets: used });
+  }
+  return router;
+}

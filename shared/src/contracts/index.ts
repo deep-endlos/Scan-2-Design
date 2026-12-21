@@ -10,6 +10,8 @@ export * from "./geometry.js";
 export * from "./jobs.js";
 export * from "./projects.js";
 export * from "./repositories.js";
+export * from "./scan.js";
 export * from "./scene.js";
 export * from "./source.js";
 export * from "./validation.js";
+export type * from "./catalogue.js";

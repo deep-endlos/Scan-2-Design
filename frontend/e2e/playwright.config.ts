@@ -2,11 +2,13 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: process.env.SD_STUDIO_ACCEPTANCE
-    ? "studio.spec.ts"
-    : process.env.SD_CAD_ACCEPTANCE
-      ? "cad.spec.ts"
-      : "product.spec.ts",
+  testMatch: process.env.SD_CATALOGUE_ACCEPTANCE
+    ? "catalogue.spec.ts"
+    : process.env.SD_STUDIO_ACCEPTANCE
+      ? "studio.spec.ts"
+      : process.env.SD_CAD_ACCEPTANCE
+        ? "cad.spec.ts"
+        : "product.spec.ts",
   outputDir: process.env.SD_PRODUCT_OUTPUT_DIR ?? "../test-results/product",
   timeout: 90_000,
   expect: { timeout: 20_000 },

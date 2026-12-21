@@ -12,6 +12,7 @@ import {
   RequestError,
 } from "../api/client";
 import { activeJob } from "../flow/status";
+import { accountCredentials } from "../api/nestlike";
 
 interface Snapshot {
   project: ProjectDetails;
@@ -51,7 +52,9 @@ function useProjectEvents(
         stream.removeEventListener(type, onMessage);
     }
     function open() {
-      stream = new EventSource(projectEventsUrl(id));
+      stream = new EventSource(projectEventsUrl(id), {
+        withCredentials: accountCredentials === "include",
+      });
       stream.onopen = () => {
         backoff = 1000;
         setConnected(true);
@@ -150,7 +153,16 @@ export function useProject(id: string) {
               setError(undefined);
             }
           } catch (error) {
-            if (!controller.signal.aborted) setError(errorMessage(error));
+            if (!controller.signal.aborted) {
+              if (
+                error instanceof RequestError &&
+                [401, 403, 404].includes(error.status)
+              ) {
+                observed.current = undefined;
+                setSnapshot(undefined);
+              }
+              setError(errorMessage(error));
+            }
           }
         }
       })().finally(() => {

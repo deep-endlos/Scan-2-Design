@@ -250,6 +250,7 @@ export const viewerTest = {
       } as React.ComponentProps<typeof Studio>["save"];
       return (
         <Studio
+          projectId="test" approvedVersion={undefined} designing={false} switchMode={()=>{}}
           name="Camera test"
           save={save}
           review={null}
@@ -291,6 +292,9 @@ export const viewerTest = {
       z: c.position.z,
       fov: c.fov,
       alpha: camera().alpha,
+      yaw: (c as { rotation?: { y: number } }).rotation?.y,
+      tx: camera().target?.x,
+      tz: camera().target?.z,
       walls: walls.length,
       edge: walls.find((m) => m.edgesRenderer)?.edgesColor.r,
     };

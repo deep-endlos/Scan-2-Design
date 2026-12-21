@@ -26,9 +26,11 @@ function recordPending(key: string, sourceId: string | null) {
 export function UploadStep({
   id,
   onSubmitted,
+  onBusyChange,
 }: {
   id: string;
   onSubmitted: () => Promise<void>;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const key = `scan-design:upload:${id}`;
   const [file, setFile] = useState<File>();
@@ -41,6 +43,9 @@ export function UploadStep({
   const running = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => {
+    onBusyChange?.(!!phase);
+  }, [phase, onBusyChange]);
 
   function select(next: File | undefined) {
     if (!next || running.current) return;

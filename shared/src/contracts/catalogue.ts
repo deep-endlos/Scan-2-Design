@@ -1,0 +1,65 @@
+export interface Category {
+  id: string;
+  name: string;
+  parentId: string | null;
+}
+export interface AssetCollection {
+  id: string;
+  name: string;
+  assetIds: string[];
+}
+export interface AssetFile {
+  sha256: string;
+  mime: string;
+  widthPx?: number;
+  heightPx?: number;
+  colorSpace?: "srgb" | "linear";
+}
+export interface AssetRef {
+  assetId: string;
+  revision: number;
+}
+export interface CatalogueAsset extends AssetRef {
+  name: string;
+  categoryId: string;
+  type: "pbr" | "furniture" | "architectural" | "lighting";
+  source: { creator: string; url: string; license: string; licenseUrl: string };
+  dimensions: {
+    widthMm: number;
+    heightMm: number;
+    depthMm?: number;
+    estimated: boolean;
+  };
+  products?: { productId: string; sku?: string }[];
+  thumbnail: AssetFile;
+  model?: AssetFile;
+  maps: Partial<
+    Record<
+      "color" | "normalGL" | "roughness" | "displacement" | "occlusion",
+      AssetFile
+    >
+  >;
+  targets: ("floor" | "wall")[];
+}
+export interface CataloguePage {
+  categories: Category[];
+  collections: AssetCollection[];
+  items: CatalogueAsset[];
+  more: boolean;
+}
+export interface FloorFinish extends AssetRef {
+  levelId: string;
+  roomId: string;
+}
+export interface WallFinish extends AssetRef {
+  levelId: string;
+  wallId: string;
+  side: "A" | "B";
+}
+export type SurfaceFinish = FloorFinish | WallFinish;
+export interface DesignState {
+  versionId: string;
+  revision: number;
+  finishes: SurfaceFinish[];
+  assets: CatalogueAsset[];
+}

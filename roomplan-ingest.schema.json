@@ -1,0 +1,598 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.nestlike.example/roomplan-ingest.schema.json",
+  "title": "Finalized single-floor full-house RoomPlan ingest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "sourceType": {
+      "const": "roomplan"
+    },
+    "scanId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "captureType": {
+      "const": "full_house"
+    },
+    "captureMethod": {
+      "const": "continuous_ar_session"
+    },
+    "floorCount": {
+      "const": 1
+    },
+    "capturedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "iosVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scannerAppVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deviceModel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "roomPlanDataVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "units": {
+      "const": "m"
+    },
+    "coordinateSystem": {
+      "const": "apple_rh_y_up_column_major"
+    },
+    "original": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52428800
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "assetId",
+        "byteLength",
+        "sha256"
+      ]
+    },
+    "optionalAssets": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "usdz"
+              },
+              "mediaType": {
+                "const": "model/vnd.usdz+zip"
+              },
+              "byteLength": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 52428800
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "kind",
+              "mediaType",
+              "byteLength",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "thumbnail"
+              },
+              "mediaType": {
+                "enum": [
+                  "image/jpeg",
+                  "image/png"
+                ]
+              },
+              "byteLength": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5242880
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "kind",
+              "mediaType",
+              "byteLength",
+              "sha256"
+            ]
+          }
+        ]
+      },
+      "maxItems": 2,
+      "minItems": 0
+    },
+    "structure": {
+      "$ref": "#/$defs/structure"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "sourceType",
+    "scanId",
+    "projectId",
+    "captureType",
+    "captureMethod",
+    "floorCount",
+    "capturedAt",
+    "iosVersion",
+    "scannerAppVersion",
+    "deviceModel",
+    "roomPlanDataVersion",
+    "units",
+    "coordinateSystem",
+    "original",
+    "optionalAssets",
+    "structure"
+  ],
+  "$defs": {
+    "surface": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "appleId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "transform": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "unknown"
+          ]
+        },
+        "parentAppleId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "story": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extensions": {
+          "type": "object"
+        },
+        "polygonCorners": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "maxItems": 256,
+              "minItems": 3
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "curve": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "centerXZ": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "radius": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "startAngleRad": {
+                  "type": "number"
+                },
+                "endAngleRad": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "centerXZ",
+                "radius",
+                "startAngleRad",
+                "endAngleRad"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completedEdges": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 32,
+          "minItems": 0
+        },
+        "doorIsOpen": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "appleId",
+        "category",
+        "dimensions",
+        "transform",
+        "confidence",
+        "parentAppleId",
+        "story",
+        "polygonCorners",
+        "curve"
+      ]
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "appleId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "transform": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "unknown"
+          ]
+        },
+        "parentAppleId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "story": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extensions": {
+          "type": "object"
+        },
+        "attributes": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "appleId",
+        "category",
+        "dimensions",
+        "transform",
+        "confidence",
+        "parentAppleId",
+        "story"
+      ]
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "story": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extensions": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "category",
+        "center",
+        "story"
+      ]
+    },
+    "room": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "appleId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "story": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedEntityIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "maxItems": 4000,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "mergedEntityIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "maxItems": 4000,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "entityMappings": {
+          "type": "array",
+          "maxItems": 4000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "observedAppleId",
+              "mergedAppleIds"
+            ],
+            "properties": {
+              "observedAppleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "mergedAppleIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4000,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "appleId",
+        "story",
+        "observedEntityIds",
+        "mergedEntityIds"
+      ]
+    },
+    "structure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "appleId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "rooms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/room"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          },
+          "maxItems": 128,
+          "minItems": 0
+        },
+        "walls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "maxItems": 2000,
+          "minItems": 1
+        },
+        "doors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "maxItems": 2000,
+          "minItems": 0
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "maxItems": 2000,
+          "minItems": 0
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "maxItems": 2000,
+          "minItems": 0
+        },
+        "floors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "maxItems": 2000,
+          "minItems": 0
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/object"
+          },
+          "maxItems": 2000,
+          "minItems": 0
+        },
+        "extensions": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "appleId",
+        "rooms",
+        "sections",
+        "walls",
+        "doors",
+        "windows",
+        "openings",
+        "floors",
+        "objects"
+      ]
+    }
+  }
+}

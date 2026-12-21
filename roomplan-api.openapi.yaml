@@ -1,0 +1,3325 @@
+openapi: "3.1.0"
+info:
+  title: "NestLIKE Scan-to-Design scanner integration"
+  version: "1.0.0"
+  description: "Proposed full-house integration. Existing routes marked x-repository-status. The implemented web mode verifies existing NestLIKE customer cookies; Native sign-in (password or pairing code) and phone publication are implemented. All routes require TLS and ownership."
+servers:
+  - url: "https://api.example.invalid/api/v1/scan-design"
+    description: "Placeholder authenticated deployment origin"
+paths:
+  "/projects":
+    get:
+      operationId: "listProjects"
+      summary: "List own projects"
+      x-repository-status: "existing route; ownership and scanner extensions required"
+      security:
+        - NestlikeAccount: []
+      parameters:
+        - name: "page"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+        - name: "pageSize"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ProjectList"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+    post:
+      operationId: "createProject"
+      summary: "Create a project through the existing web flow"
+      x-repository-status: "existing route; ownership required"
+      security:
+        - NestlikeAccount: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, propertyType]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                propertyType: { enum: [apartment, villa, bungalow, office] }
+                starter: { enum: [rectangle, one-bedroom] }
+      responses:
+        "201":
+          description: "Project created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+  "/projects/{projectId}/draw/start":
+    post:
+      operationId: "startDraftDrawing"
+      summary: "Start the existing Draw template in a newly created draft"
+      x-repository-status: "implemented web addition; reuses create-with-starter mechanics"
+      security:
+        - NestlikeAccount: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [starter]
+              properties:
+                starter: { enum: [rectangle, one-bedroom] }
+      responses:
+        "200":
+          description: "Existing draft initialized with same Draw starter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+  "/projects/{projectId}":
+    get:
+      operationId: "getProject"
+      summary: "Get project details"
+      x-repository-status: "existing route; ownership and scanner extensions required"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ProjectDetails"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scan-readiness":
+    get:
+      operationId: "scanReadiness"
+      summary: "Inspect current model and design revision"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/intent":
+    post:
+      operationId: "startIntent"
+      summary: "Confirm replacement and reserve or renew scan intent"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/IntentRequest"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/assets/presign":
+    post:
+      operationId: "presignScanAsset"
+      summary: "Reserve or renew staged upload"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/AssetRequest"
+      responses:
+        "201":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/AssetReservation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/assets/{assetId}/complete":
+    post:
+      operationId: "completeScanAsset"
+      summary: "Verify optional reference asset"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        - name: "assetId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/Empty"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/AssetComplete"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/ingest":
+    post:
+      operationId: "ingest"
+      summary: "Accept immutable finalized structure"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "./roomplan-ingest.schema.json"
+            examples:
+              fullHouse:
+                summary: "Synthetic connected two-space structure"
+                externalValue: "./roomplan-ingest.example.json"
+      responses:
+        "202":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/IngestAccepted"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/ingest-native":
+    post:
+      operationId: "ingestNative"
+      summary: "Accept an uploaded CapturedRoom or CapturedStructure export as Apple encodes it"
+      description: "Alternative to ingest. The captured_structure_json asset is converted by the server; no DTO is sent. Repeating the same asset returns the same receipt."
+      x-repository-status: "implemented"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                assetId:
+                  type: "string"
+                  minLength: 1
+                autoPublish:
+                  type: "boolean"
+                  description: "Publish without review. The scanner app sends true."
+              required: ["assetId"]
+              additionalProperties: false
+      responses:
+        "202":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/IngestAccepted"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/latest":
+    get:
+      operationId: "latestPhoneScan"
+      summary: "Newest scan sent with autoPublish, for the web to report its outcome"
+      x-repository-status: "implemented"
+      security:
+        - NestlikeAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "{ scan: scan status or null }"
+  "/projects/{projectId}/scans/{scanId}":
+    get:
+      operationId: "getScan"
+      summary: "Read scan status and candidate"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/publish":
+    post:
+      operationId: "publishScan"
+      summary: "Confirm assumptions and atomically replace active model"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/PublishRequest"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scans/{scanId}/cancel":
+    post:
+      operationId: "cancelScan"
+      summary: "Cancel an unpublished scan"
+      x-repository-status: "required addition"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "scanId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/Empty"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/jobs/{jobId}":
+    get:
+      operationId: "getJob"
+      summary: "Read owned job"
+      x-repository-status: "existing route; ownership and scanner extensions required"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "jobId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/jobs/{jobId}/retry":
+    post:
+      operationId: "retryJob"
+      summary: "Retry a recoverable failed job"
+      x-repository-status: "existing route; ownership and scanner extensions required"
+      security:
+        - NestlikeAccount: []
+        - ScannerAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+        - name: "jobId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/Retry"
+      responses:
+        "202":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/JobAccepted"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/projects/{projectId}/scanner-pairing":
+    post:
+      operationId: "createPairing"
+      summary: "Create single-use pairing invitation as owner"
+      x-repository-status: "web issuance implemented; native redemption pending"
+      security:
+        - NestlikeAccount: []
+      parameters:
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/PairRequest"
+      responses:
+        "201":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PairCode"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  "/api/auth/pairing/redeem":
+    servers:
+      - url: "/"
+    post:
+      operationId: "redeemPairing"
+      summary: "Redeem a pairing code; signs a signed-out app in to the account that created it"
+      description: "Native clients only (no Origin header). Send the Bearer token when signed in: another account is refused with PAIRING_ACCOUNT_MISMATCH and the code stays unused."
+      x-repository-status: "implemented"
+      security:
+        - {}
+        - ScannerAccount: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/Redeem"
+      responses:
+        "200":
+          description: "Success"
+          headers:
+            X-Request-Id:
+              schema:
+                type: "string"
+                minLength: 1
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Paired"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "410":
+          $ref: "#/components/responses/Error410"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "422":
+          $ref: "#/components/responses/Error422"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+components:
+  securitySchemes:
+    NestlikeAccount:
+      type: "apiKey"
+      in: "cookie"
+      name: "accessToken"
+      description: "Existing NestLIKE customer access cookie verified using GET /api/auth/me and s2dVerified; native session transport requires implementation."
+    ScannerAccount:
+      type: "http"
+      scheme: "bearer"
+      description: "Account access token from password sign-in or pairing redemption."
+  schemas:
+    Error:
+      type: "object"
+      properties:
+        error:
+          type: "object"
+          properties:
+            code:
+              type: "string"
+              minLength: 1
+            message:
+              type: "string"
+              minLength: 1
+            details: {}
+          required: ["code", "message"]
+          additionalProperties: false
+      required: ["error"]
+      additionalProperties: false
+    Project:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          minLength: 1
+        name:
+          type: "string"
+          minLength: 1
+        propertyType:
+          type: "string"
+          enum: ["apartment", "villa", "bungalow", "office"]
+        source:
+          type: "string"
+          enum: ["upload", "scan", "draw"]
+        status:
+          type: "string"
+          enum:
+            [
+              "draft",
+              "source_uploaded",
+              "processing",
+              "source_review",
+              "layout_review",
+              "model_review",
+              "validation_failed",
+              "ready_for_design",
+            ]
+        currentSourceId:
+          type: "string"
+          minLength: 1
+        currentFloorplanVersionId:
+          type: "string"
+          minLength: 1
+        currentJobId:
+          type: "string"
+          minLength: 1
+        thumbnailKey:
+          type: "string"
+          minLength: 1
+        createdAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        updatedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      required:
+        [
+          "id",
+          "name",
+          "propertyType",
+          "source",
+          "status",
+          "createdAt",
+          "updatedAt",
+        ]
+      additionalProperties: false
+    ProjectDetails:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          minLength: 1
+        name:
+          type: "string"
+          minLength: 1
+        propertyType:
+          type: "string"
+          enum: ["apartment", "villa", "bungalow", "office"]
+        source:
+          type: "string"
+          enum: ["upload", "scan", "draw"]
+        status:
+          type: "string"
+          enum:
+            [
+              "draft",
+              "source_uploaded",
+              "processing",
+              "source_review",
+              "layout_review",
+              "model_review",
+              "validation_failed",
+              "ready_for_design",
+            ]
+        currentSourceId:
+          type: "string"
+          minLength: 1
+        currentFloorplanVersionId:
+          type: "string"
+          minLength: 1
+        currentJobId:
+          type: "string"
+          minLength: 1
+        thumbnailKey:
+          type: "string"
+          minLength: 1
+        createdAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        updatedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        currentSource:
+          $ref: "#/components/schemas/SourceSummary"
+        currentJob:
+          $ref: "#/components/schemas/Job"
+      required:
+        [
+          "id",
+          "name",
+          "propertyType",
+          "source",
+          "status",
+          "createdAt",
+          "updatedAt",
+        ]
+      additionalProperties: false
+    ProjectList:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                minLength: 1
+              name:
+                type: "string"
+                minLength: 1
+              propertyType:
+                type: "string"
+                enum: ["apartment", "villa", "bungalow", "office"]
+              source:
+                type: "string"
+                enum: ["upload", "scan", "draw"]
+              status:
+                type: "string"
+                enum:
+                  [
+                    "draft",
+                    "source_uploaded",
+                    "processing",
+                    "source_review",
+                    "layout_review",
+                    "model_review",
+                    "validation_failed",
+                    "ready_for_design",
+                  ]
+              currentSourceId:
+                type: "string"
+                minLength: 1
+              currentFloorplanVersionId:
+                type: "string"
+                minLength: 1
+              currentJobId:
+                type: "string"
+                minLength: 1
+              thumbnailKey:
+                type: "string"
+                minLength: 1
+              createdAt:
+                type: "string"
+                format: "date-time"
+                pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              updatedAt:
+                type: "string"
+                format: "date-time"
+                pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            required:
+              [
+                "id",
+                "name",
+                "propertyType",
+                "source",
+                "status",
+                "createdAt",
+                "updatedAt",
+              ]
+            additionalProperties: false
+        page:
+          type: "integer"
+          exclusiveMinimum: 0
+          maximum: 9007199254740991
+        pageSize:
+          type: "integer"
+          exclusiveMinimum: 0
+          maximum: 9007199254740991
+        total:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+      required: ["items", "page", "pageSize", "total"]
+      additionalProperties: false
+    SourceSummary:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          minLength: 1
+        projectId:
+          type: "string"
+          minLength: 1
+        kind:
+          type: "string"
+          enum: ["pdf", "png", "jpg", "dxf", "roomplan"]
+        originalName:
+          type: "string"
+          minLength: 1
+        mimeType:
+          type: "string"
+          enum:
+            [
+              "application/pdf",
+              "image/png",
+              "image/jpeg",
+              "application/dxf",
+              "image/vnd.dxf",
+              "application/octet-stream",
+              "application/json",
+            ]
+        sizeBytes:
+          type: "integer"
+          exclusiveMinimum: 0
+          maximum: 9007199254740991
+        validation:
+          type: "object"
+          properties:
+            ok:
+              type: "boolean"
+            errors:
+              type: "array"
+              items:
+                type: "string"
+                enum:
+                  [
+                    "INVALID_REQUEST",
+                    "PROJECT_NOT_FOUND",
+                    "SOURCE_NOT_FOUND",
+                    "JOB_NOT_FOUND",
+                    "FLOORPLAN_NOT_FOUND",
+                    "INVALID_TRANSITION",
+                    "VERSION_CONFLICT",
+                    "STALE_JOB",
+                    "SOURCE_NOT_READY",
+                    "SOURCE_ALREADY_ACTIVE",
+                    "JOB_NOT_RETRYABLE",
+                    "UPLOAD_NOT_FOUND",
+                    "UPLOAD_SIZE_MISMATCH",
+                    "UPLOAD_FAILED",
+                    "UNSUPPORTED_FORMAT",
+                    "FILE_TOO_LARGE",
+                    "DXF_BINARY_NOT_SUPPORTED",
+                    "DXF_PARSE_FAILED",
+                    "DXF_ENTITY_LIMIT_EXCEEDED",
+                    "PDF_ENCRYPTED",
+                    "PDF_TOO_MANY_PAGES",
+                    "PDF_PAGE_OUT_OF_RANGE",
+                    "PDF_RASTERIZE_FAILED",
+                    "IMAGE_TOO_SMALL",
+                    "IMAGE_DECODE_FAILED",
+                    "JOB_TIMEOUT",
+                    "JOB_MEMORY_LIMIT_EXCEEDED",
+                    "JOB_FAILED",
+                    "QUEUE_UNAVAILABLE",
+                    "STORAGE_UNAVAILABLE",
+                    "RATE_LIMITED",
+                    "INVALID_FLOORPLAN_SCHEMA",
+                    "INVALID_FLOORPLAN_INTEGRITY",
+                    "CAD_V3_INVALID_PUBLICATION",
+                    "CAD_V3_LINEAGE_MISMATCH",
+                    "CAD_V3_INVALID_DRAFT",
+                    "CAD_V3_3D_DEPENDENCIES",
+                    "VALIDATION_REQUIRED",
+                    "VALIDATION_FAILED",
+                    "NOT_IMPLEMENTED",
+                    "INTERNAL_ERROR",
+                  ]
+          required: ["ok", "errors"]
+          additionalProperties: false
+        createdAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+      required:
+        [
+          "id",
+          "projectId",
+          "kind",
+          "originalName",
+          "mimeType",
+          "sizeBytes",
+          "createdAt",
+        ]
+      additionalProperties: false
+    Readiness:
+      type: "object"
+      properties:
+        expectedRevision:
+          type: "string"
+          minLength: 1
+        replacementRequired:
+          type: "boolean"
+        existingArchitecture:
+          type: "boolean"
+        existingDesign:
+          type: "boolean"
+        activeProcessing:
+          type: "boolean"
+      required:
+        [
+          "expectedRevision",
+          "replacementRequired",
+          "existingArchitecture",
+          "existingDesign",
+          "activeProcessing",
+        ]
+      additionalProperties: false
+    IntentRequest:
+      type: "object"
+      properties:
+        expectedRevision:
+          type: "string"
+          minLength: 1
+        confirmReplacement:
+          type: "boolean"
+      required: ["expectedRevision", "confirmReplacement"]
+      additionalProperties: false
+    ScanStatus:
+      type: "object"
+      properties:
+        projectId:
+          type: "string"
+          minLength: 1
+        scanId:
+          type: "string"
+          format: "uuid"
+        expectedRevision:
+          type: "string"
+          minLength: 1
+        status:
+          enum:
+            [
+              "capturing",
+              "queued",
+              "processing",
+              "candidate_ready",
+              "published",
+              "failed",
+              "cancelled",
+              "expired",
+              "conflict",
+            ]
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        sourceId:
+          type: "string"
+          minLength: 1
+        jobId:
+          type: "string"
+          minLength: 1
+        progress:
+          type: "integer"
+          minimum: 0
+          maximum: 100
+        candidate:
+          $ref: "#/components/schemas/Candidate"
+        error:
+          type: "object"
+          properties:
+            code:
+              type: "string"
+              minLength: 1
+            message:
+              type: "string"
+              minLength: 1
+            details: {}
+          required: ["code", "message"]
+          additionalProperties: false
+        retryable:
+          type: "boolean"
+        publication:
+          $ref: "#/components/schemas/Publication"
+      required:
+        ["projectId", "scanId", "expectedRevision", "status", "expiresAt"]
+      additionalProperties: false
+      description: "Candidate required when candidate_ready; publication required when published; jobId and sourceId required after ingest acceptance. Error and retryable required when failed. Candidate geometry remains staged until explicit publication."
+    Candidate:
+      type: "object"
+      properties:
+        candidateId:
+          type: "string"
+          minLength: 1
+        ceilingHeightMm:
+          type: "number"
+          exclusiveMinimum: 0
+        defaultWallThicknessMm:
+          type: "number"
+          exclusiveMinimum: 0
+        roomCount:
+          type: "integer"
+          minimum: 1
+        wallCount:
+          type: "integer"
+          minimum: 1
+        warnings:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+      required:
+        [
+          "candidateId",
+          "ceilingHeightMm",
+          "defaultWallThicknessMm",
+          "roomCount",
+          "wallCount",
+          "warnings",
+        ]
+      additionalProperties: false
+    Publication:
+      type: "object"
+      properties:
+        floorplanVersionId:
+          type: "string"
+          minLength: 1
+        version:
+          type: "integer"
+          minimum: 1
+      required: ["floorplanVersionId", "version"]
+      additionalProperties: false
+    PublishRequest:
+      type: "object"
+      properties:
+        candidateId:
+          type: "string"
+          minLength: 1
+        expectedRevision:
+          type: "string"
+          minLength: 1
+        confirmAssumptions:
+          const: true
+      required: ["candidateId", "expectedRevision", "confirmAssumptions"]
+      additionalProperties: false
+    AssetRequest:
+      oneOf:
+        - type: "object"
+          properties:
+            kind:
+              const: "captured_structure_json"
+            mediaType:
+              enum: ["application/json"]
+            byteLength:
+              type: "integer"
+              minimum: 1
+              maximum: 52428800
+            sha256:
+              type: "string"
+              pattern: "^[a-f0-9]{64}$"
+          required: ["kind", "mediaType", "byteLength", "sha256"]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            kind:
+              const: "usdz"
+            mediaType:
+              enum: ["model/vnd.usdz+zip"]
+            byteLength:
+              type: "integer"
+              minimum: 1
+              maximum: 52428800
+            sha256:
+              type: "string"
+              pattern: "^[a-f0-9]{64}$"
+          required: ["kind", "mediaType", "byteLength", "sha256"]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            kind:
+              const: "thumbnail"
+            mediaType:
+              enum: ["image/png", "image/jpeg"]
+            byteLength:
+              type: "integer"
+              minimum: 1
+              maximum: 5242880
+            sha256:
+              type: "string"
+              pattern: "^[a-f0-9]{64}$"
+          required: ["kind", "mediaType", "byteLength", "sha256"]
+          additionalProperties: false
+    AssetReservation:
+      type: "object"
+      properties:
+        assetId:
+          type: "string"
+          minLength: 1
+        uploadUrl:
+          type: "string"
+          format: "uri"
+        headers:
+          type: "object"
+          additionalProperties:
+            type: "string"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+      required: ["assetId", "uploadUrl", "headers", "expiresAt"]
+      additionalProperties: false
+    AssetComplete:
+      type: "object"
+      properties:
+        assetId:
+          type: "string"
+          minLength: 1
+        status:
+          const: "verified"
+      required: ["assetId", "status"]
+      additionalProperties: false
+    IngestAccepted:
+      type: "object"
+      properties:
+        projectId:
+          type: "string"
+          minLength: 1
+        scanId:
+          type: "string"
+          format: "uuid"
+        sourceId:
+          type: "string"
+          minLength: 1
+        jobId:
+          type: "string"
+          minLength: 1
+      required: ["projectId", "scanId", "sourceId", "jobId"]
+      additionalProperties: false
+    Retry:
+      type: "object"
+      properties:
+        failedAttempt:
+          type: "integer"
+          minimum: 1
+      required: ["failedAttempt"]
+      additionalProperties: false
+    JobAccepted:
+      type: "object"
+      properties:
+        jobId:
+          type: "string"
+          minLength: 1
+      required: ["jobId"]
+      additionalProperties: false
+    PairRequest:
+      type: "object"
+      properties:
+        channel:
+          enum: ["qr", "universal_link"]
+      required: ["channel"]
+      additionalProperties: false
+    PairCode:
+      type: "object"
+      properties:
+        code:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        handoffUrl:
+          type: "string"
+          format: "uri"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+      required: ["code", "handoffUrl", "expiresAt"]
+      additionalProperties: false
+    Redeem:
+      type: "object"
+      properties:
+        code:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{43}$"
+      required: ["code"]
+      additionalProperties: false
+    Paired:
+      type: "object"
+      description: "user, accessToken and refreshToken are present only when the request carried no token."
+      properties:
+        projectId:
+          type: "string"
+          minLength: 1
+        user:
+          type: "object"
+        accessToken:
+          type: "string"
+        refreshToken:
+          type: "string"
+      required: ["projectId"]
+      additionalProperties: false
+    Empty:
+      type: "object"
+      properties: {}
+      required: []
+      additionalProperties: false
+    Job:
+      description: "Existing job schema plus required scanner candidate staging job extension."
+      oneOf:
+        - $ref: "#/components/schemas/ExistingJob"
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              const: "roomplan-ingest"
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+            createdAt:
+              type: "string"
+              format: "date-time"
+            startedAt:
+              type: "string"
+              format: "date-time"
+            status:
+              enum: ["queued", "running"]
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+            ]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              const: "roomplan-ingest"
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+            createdAt:
+              type: "string"
+              format: "date-time"
+            startedAt:
+              type: "string"
+              format: "date-time"
+            status:
+              const: "done"
+            finishedAt:
+              type: "string"
+              format: "date-time"
+            result:
+              type: "object"
+              properties:
+                kind:
+                  const: "roomplan-ingest"
+                candidateId:
+                  type: "string"
+                  minLength: 1
+              required: ["kind", "candidateId"]
+              additionalProperties: false
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+              "finishedAt",
+              "result",
+            ]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              const: "roomplan-ingest"
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+            createdAt:
+              type: "string"
+              format: "date-time"
+            startedAt:
+              type: "string"
+              format: "date-time"
+            status:
+              const: "failed"
+            finishedAt:
+              type: "string"
+              format: "date-time"
+            error:
+              type: "object"
+              properties:
+                code:
+                  type: "string"
+                  minLength: 1
+                message:
+                  type: "string"
+                  minLength: 1
+                details: {}
+              required: ["code", "message"]
+              additionalProperties: false
+            retryable:
+              type: "boolean"
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+              "finishedAt",
+              "error",
+              "retryable",
+            ]
+          additionalProperties: false
+    ExistingJob:
+      oneOf:
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              type: "string"
+              enum:
+                [
+                  "source-validate",
+                  "dxf-inspect",
+                  "image-inspect",
+                  "pdf-rasterize",
+                  "dxf-normalize",
+                  "cad-process",
+                  "validate",
+                ]
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            createdAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            startedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            status:
+              type: "string"
+              const: "queued"
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+            ]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              type: "string"
+              enum:
+                [
+                  "source-validate",
+                  "dxf-inspect",
+                  "image-inspect",
+                  "pdf-rasterize",
+                  "dxf-normalize",
+                  "cad-process",
+                  "validate",
+                ]
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            createdAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            startedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            status:
+              type: "string"
+              const: "running"
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+            ]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              type: "string"
+              enum:
+                [
+                  "source-validate",
+                  "dxf-inspect",
+                  "image-inspect",
+                  "pdf-rasterize",
+                  "dxf-normalize",
+                  "cad-process",
+                  "validate",
+                ]
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            createdAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            startedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            status:
+              type: "string"
+              const: "done"
+            finishedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            result:
+              oneOf:
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "source-validate"
+                    validation:
+                      type: "object"
+                      properties:
+                        ok:
+                          type: "boolean"
+                        errors:
+                          type: "array"
+                          items:
+                            type: "string"
+                            enum:
+                              [
+                                "INVALID_REQUEST",
+                                "PROJECT_NOT_FOUND",
+                                "SOURCE_NOT_FOUND",
+                                "JOB_NOT_FOUND",
+                                "FLOORPLAN_NOT_FOUND",
+                                "INVALID_TRANSITION",
+                                "VERSION_CONFLICT",
+                                "STALE_JOB",
+                                "SOURCE_NOT_READY",
+                                "SOURCE_ALREADY_ACTIVE",
+                                "JOB_NOT_RETRYABLE",
+                                "UPLOAD_NOT_FOUND",
+                                "UPLOAD_SIZE_MISMATCH",
+                                "UPLOAD_FAILED",
+                                "UNSUPPORTED_FORMAT",
+                                "FILE_TOO_LARGE",
+                                "DXF_BINARY_NOT_SUPPORTED",
+                                "DXF_PARSE_FAILED",
+                                "DXF_ENTITY_LIMIT_EXCEEDED",
+                                "PDF_ENCRYPTED",
+                                "PDF_TOO_MANY_PAGES",
+                                "PDF_PAGE_OUT_OF_RANGE",
+                                "PDF_RASTERIZE_FAILED",
+                                "IMAGE_TOO_SMALL",
+                                "IMAGE_DECODE_FAILED",
+                                "JOB_TIMEOUT",
+                                "JOB_MEMORY_LIMIT_EXCEEDED",
+                                "JOB_FAILED",
+                                "QUEUE_UNAVAILABLE",
+                                "STORAGE_UNAVAILABLE",
+                                "RATE_LIMITED",
+                                "INVALID_FLOORPLAN_SCHEMA",
+                                "INVALID_FLOORPLAN_INTEGRITY",
+                                "CAD_V3_INVALID_PUBLICATION",
+                                "CAD_V3_LINEAGE_MISMATCH",
+                                "CAD_V3_INVALID_DRAFT",
+                                "CAD_V3_3D_DEPENDENCIES",
+                                "VALIDATION_REQUIRED",
+                                "VALIDATION_FAILED",
+                                "NOT_IMPLEMENTED",
+                                "INTERNAL_ERROR",
+                              ]
+                      required: ["ok", "errors"]
+                      additionalProperties: false
+                  required: ["kind", "validation"]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "dxf-inspect"
+                    dxfInfo:
+                      type: "object"
+                      properties:
+                        units:
+                          type: "string"
+                          enum: ["in", "ft", "mm", "cm", "m"]
+                        unitSource:
+                          type: "string"
+                          enum: ["insunits", "user", "guess"]
+                        layers:
+                          type: "array"
+                          items:
+                            type: "object"
+                            properties:
+                              name:
+                                type: "string"
+                                minLength: 1
+                              entityCounts:
+                                type: "object"
+                                propertyNames:
+                                  type: "string"
+                                  minLength: 1
+                                additionalProperties:
+                                  type: "integer"
+                                  minimum: 0
+                                  maximum: 9007199254740991
+                              color:
+                                anyOf:
+                                  - type: "string"
+                                    pattern: "^#[\\da-f]{6}$"
+                                  - type: "null"
+                              suggestedRole:
+                                type: "string"
+                                enum:
+                                  [
+                                    "wall",
+                                    "door",
+                                    "window",
+                                    "column",
+                                    "beam",
+                                    "ignore",
+                                  ]
+                            required:
+                              ["name", "entityCounts", "color", "suggestedRole"]
+                            additionalProperties: false
+                        bbox:
+                          anyOf:
+                            - type: "object"
+                              properties:
+                                min:
+                                  type: "object"
+                                  properties:
+                                    x:
+                                      type: "number"
+                                    y:
+                                      type: "number"
+                                  required: ["x", "y"]
+                                  additionalProperties: false
+                                max:
+                                  type: "object"
+                                  properties:
+                                    x:
+                                      type: "number"
+                                    y:
+                                      type: "number"
+                                  required: ["x", "y"]
+                                  additionalProperties: false
+                              required: ["min", "max"]
+                              additionalProperties: false
+                            - type: "null"
+                      required: ["units", "unitSource", "layers", "bbox"]
+                      additionalProperties: false
+                    layerPreview:
+                      type: "object"
+                      properties:
+                        sourceId:
+                          type: "string"
+                          minLength: 1
+                        bbox:
+                          anyOf:
+                            - type: "object"
+                              properties:
+                                min:
+                                  type: "object"
+                                  properties:
+                                    x:
+                                      type: "number"
+                                    y:
+                                      type: "number"
+                                  required: ["x", "y"]
+                                  additionalProperties: false
+                                max:
+                                  type: "object"
+                                  properties:
+                                    x:
+                                      type: "number"
+                                    y:
+                                      type: "number"
+                                  required: ["x", "y"]
+                                  additionalProperties: false
+                              required: ["min", "max"]
+                              additionalProperties: false
+                            - type: "null"
+                        primitives:
+                          maxItems: 2000
+                          type: "array"
+                          items:
+                            oneOf:
+                              - type: "object"
+                                properties:
+                                  layer:
+                                    type: "string"
+                                    minLength: 1
+                                  kind:
+                                    type: "string"
+                                    const: "segment"
+                                  a:
+                                    type: "object"
+                                    properties:
+                                      x:
+                                        type: "number"
+                                      y:
+                                        type: "number"
+                                    required: ["x", "y"]
+                                    additionalProperties: false
+                                  b:
+                                    type: "object"
+                                    properties:
+                                      x:
+                                        type: "number"
+                                      y:
+                                        type: "number"
+                                    required: ["x", "y"]
+                                    additionalProperties: false
+                                required: ["layer", "kind", "a", "b"]
+                                additionalProperties: false
+                              - type: "object"
+                                properties:
+                                  layer:
+                                    type: "string"
+                                    minLength: 1
+                                  kind:
+                                    type: "string"
+                                    const: "polyline"
+                                  points:
+                                    minItems: 2
+                                    maxItems: 128
+                                    type: "array"
+                                    items:
+                                      type: "object"
+                                      properties:
+                                        x:
+                                          type: "number"
+                                        y:
+                                          type: "number"
+                                      required: ["x", "y"]
+                                      additionalProperties: false
+                                  closed:
+                                    type: "boolean"
+                                required: ["layer", "kind", "points", "closed"]
+                                additionalProperties: false
+                              - type: "object"
+                                properties:
+                                  layer:
+                                    type: "string"
+                                    minLength: 1
+                                  kind:
+                                    type: "string"
+                                    const: "circle"
+                                  center:
+                                    type: "object"
+                                    properties:
+                                      x:
+                                        type: "number"
+                                      y:
+                                        type: "number"
+                                    required: ["x", "y"]
+                                    additionalProperties: false
+                                  radius:
+                                    type: "number"
+                                    exclusiveMinimum: 0
+                                required: ["layer", "kind", "center", "radius"]
+                                additionalProperties: false
+                        truncated:
+                          type: "boolean"
+                      required: ["sourceId", "bbox", "primitives", "truncated"]
+                      additionalProperties: false
+                  required: ["kind", "dxfInfo", "layerPreview"]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "image-inspect"
+                    raster:
+                      type: "object"
+                      properties:
+                        widthPx:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        heightPx:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        derivedFromPdfPage:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        rasterKey:
+                          type: "string"
+                          minLength: 1
+                      required: ["widthPx", "heightPx", "rasterKey"]
+                      additionalProperties: false
+                  required: ["kind", "raster"]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "pdf-rasterize"
+                    pdf:
+                      type: "object"
+                      properties:
+                        pageCount:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                      required: ["pageCount"]
+                      additionalProperties: false
+                    raster:
+                      type: "object"
+                      properties:
+                        widthPx:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        heightPx:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        derivedFromPdfPage:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        rasterKey:
+                          type: "string"
+                          minLength: 1
+                      required: ["widthPx", "heightPx", "rasterKey"]
+                      additionalProperties: false
+                  required: ["kind", "pdf", "raster"]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "dxf-normalize"
+                    floorplanVersionId:
+                      type: "string"
+                      minLength: 1
+                    version:
+                      type: "integer"
+                      exclusiveMinimum: 0
+                      maximum: 9007199254740991
+                    normalizationReport:
+                      type: "object"
+                      properties:
+                        counts:
+                          type: "object"
+                          properties:
+                            walls:
+                              type: "integer"
+                              minimum: 0
+                              maximum: 9007199254740991
+                            openings:
+                              type: "integer"
+                              minimum: 0
+                              maximum: 9007199254740991
+                            structuralHints:
+                              type: "integer"
+                              minimum: 0
+                              maximum: 9007199254740991
+                          required: ["walls", "openings", "structuralHints"]
+                          additionalProperties: false
+                        warnings:
+                          type: "array"
+                          items:
+                            type: "object"
+                            properties:
+                              code:
+                                type: "string"
+                                enum:
+                                  [
+                                    "CURVE_FLATTENED",
+                                    "UNPAIRED_WALL_SEGMENT",
+                                    "OPENING_UNATTACHED",
+                                    "DEGENERATE_SEGMENT",
+                                    "BLOCK_UNRESOLVED",
+                                    "UNSUPPORTED_ENTITY",
+                                    "DUPLICATE_WALL",
+                                    "INVALID_STRUCTURAL_HINT",
+                                  ]
+                              message:
+                                type: "string"
+                                minLength: 1
+                              layer:
+                                type: "string"
+                              ref:
+                                type: "string"
+                            required: ["code", "message"]
+                            additionalProperties: false
+                        droppedEntities:
+                          type: "integer"
+                          minimum: 0
+                          maximum: 9007199254740991
+                      required: ["counts", "warnings", "droppedEntities"]
+                      additionalProperties: false
+                  required:
+                    [
+                      "kind",
+                      "floorplanVersionId",
+                      "version",
+                      "normalizationReport",
+                    ]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "cad-process"
+                    outcome:
+                      oneOf:
+                        - type: "object"
+                          properties:
+                            status:
+                              type: "string"
+                              const: "review_required"
+                            inspection:
+                              type: "object"
+                              properties:
+                                modelBoundsWcs:
+                                  anyOf:
+                                    - type: "object"
+                                      properties:
+                                        min:
+                                          type: "object"
+                                          properties:
+                                            x:
+                                              type: "number"
+                                            y:
+                                              type: "number"
+                                          required: ["x", "y"]
+                                          additionalProperties: false
+                                        max:
+                                          type: "object"
+                                          properties:
+                                            x:
+                                              type: "number"
+                                            y:
+                                              type: "number"
+                                          required: ["x", "y"]
+                                          additionalProperties: false
+                                      required: ["min", "max"]
+                                      additionalProperties: false
+                                    - type: "null"
+                                suggestedUnits:
+                                  maxItems: 5
+                                  type: "array"
+                                  items:
+                                    type: "object"
+                                    properties:
+                                      unit:
+                                        type: "string"
+                                        enum: ["in", "ft", "mm", "cm", "m"]
+                                      evidence:
+                                        minItems: 1
+                                        maxItems: 4
+                                        type: "array"
+                                        items:
+                                          type: "string"
+                                          enum:
+                                            [
+                                              "header",
+                                              "dimension",
+                                              "geometry",
+                                              "user",
+                                            ]
+                                    required: ["unit", "evidence"]
+                                    additionalProperties: false
+                                suggestedWallMode:
+                                  anyOf:
+                                    - type: "string"
+                                      enum: ["centerline", "double_line"]
+                                    - type: "null"
+                                suggestedRegionWcs:
+                                  anyOf:
+                                    - type: "object"
+                                      properties:
+                                        min:
+                                          type: "object"
+                                          properties:
+                                            x:
+                                              type: "number"
+                                            y:
+                                              type: "number"
+                                          required: ["x", "y"]
+                                          additionalProperties: false
+                                        max:
+                                          type: "object"
+                                          properties:
+                                            x:
+                                              type: "number"
+                                            y:
+                                              type: "number"
+                                          required: ["x", "y"]
+                                          additionalProperties: false
+                                      required: ["min", "max"]
+                                      additionalProperties: false
+                                    - type: "null"
+                                candidateRegionsWcs:
+                                  maxItems: 8
+                                  type: "array"
+                                  items:
+                                    type: "object"
+                                    properties:
+                                      min:
+                                        type: "object"
+                                        properties:
+                                          x:
+                                            type: "number"
+                                          y:
+                                            type: "number"
+                                        required: ["x", "y"]
+                                        additionalProperties: false
+                                      max:
+                                        type: "object"
+                                        properties:
+                                          x:
+                                            type: "number"
+                                          y:
+                                            type: "number"
+                                        required: ["x", "y"]
+                                        additionalProperties: false
+                                    required: ["min", "max"]
+                                    additionalProperties: false
+                                layers:
+                                  maxItems: 4096
+                                  type: "array"
+                                  items:
+                                    type: "object"
+                                    properties:
+                                      name:
+                                        type: "string"
+                                        minLength: 1
+                                        maxLength: 1024
+                                      modelEntityCount:
+                                        type: "integer"
+                                        minimum: 0
+                                        maximum: 9007199254740991
+                                      paperEntityCount:
+                                        type: "integer"
+                                        minimum: 0
+                                        maximum: 9007199254740991
+                                    required:
+                                      [
+                                        "name",
+                                        "modelEntityCount",
+                                        "paperEntityCount",
+                                      ]
+                                    additionalProperties: false
+                              required:
+                                [
+                                  "modelBoundsWcs",
+                                  "suggestedUnits",
+                                  "suggestedWallMode",
+                                  "suggestedRegionWcs",
+                                  "layers",
+                                ]
+                              additionalProperties: false
+                            reasons:
+                              minItems: 1
+                              maxItems: 8
+                              type: "array"
+                              items:
+                                type: "string"
+                                enum:
+                                  [
+                                    "AMBIGUOUS_UNITS",
+                                    "AMBIGUOUS_REGION",
+                                    "AMBIGUOUS_WALL_MODE",
+                                    "AMBIGUOUS_ROLE",
+                                    "AMBIGUOUS_OPENING",
+                                    "MISSING_DIMENSION",
+                                    "AMBIGUOUS_ROOM_LABEL",
+                                    "INCOMPLETE_TOPOLOGY",
+                                  ]
+                            overrides:
+                              type: "object"
+                              properties:
+                                manualLayerReview:
+                                  type: "boolean"
+                                  const: true
+                                unit:
+                                  type: "string"
+                                  enum: ["in", "ft", "mm", "cm", "m"]
+                                wallMode:
+                                  type: "string"
+                                  enum: ["centerline", "double_line"]
+                                regionWcs:
+                                  type: "object"
+                                  properties:
+                                    min:
+                                      type: "object"
+                                      properties:
+                                        x:
+                                          type: "number"
+                                        y:
+                                          type: "number"
+                                      required: ["x", "y"]
+                                      additionalProperties: false
+                                    max:
+                                      type: "object"
+                                      properties:
+                                        x:
+                                          type: "number"
+                                        y:
+                                          type: "number"
+                                      required: ["x", "y"]
+                                      additionalProperties: false
+                                  required: ["min", "max"]
+                                  additionalProperties: false
+                                layerRoles:
+                                  type: "object"
+                                  propertyNames:
+                                    type: "string"
+                                    minLength: 1
+                                  additionalProperties:
+                                    type: "string"
+                                    enum:
+                                      [
+                                        "wall",
+                                        "door",
+                                        "window",
+                                        "column",
+                                        "beam",
+                                        "ignore",
+                                      ]
+                              additionalProperties: false
+                            v3:
+                              type: "object"
+                              properties:
+                                engineVersion:
+                                  type: "string"
+                                  minLength: 1
+                                  maxLength: 128
+                                evidence:
+                                  type: "object"
+                                  properties:
+                                    schemaVersion:
+                                      type: "number"
+                                      const: 1
+                                    sourceSha256:
+                                      type: "string"
+                                      pattern: "^[\\da-f]{64}$"
+                                    configSha256:
+                                      type: "string"
+                                      pattern: "^[\\da-f]{64}$"
+                                    overrides:
+                                      type: "object"
+                                      properties:
+                                        manualLayerReview:
+                                          type: "boolean"
+                                          const: true
+                                        unit:
+                                          type: "string"
+                                          enum: ["in", "ft", "mm", "cm", "m"]
+                                        wallMode:
+                                          type: "string"
+                                          enum: ["centerline", "double_line"]
+                                        regionWcs:
+                                          type: "object"
+                                          properties:
+                                            min:
+                                              type: "object"
+                                              properties:
+                                                x:
+                                                  type: "number"
+                                                y:
+                                                  type: "number"
+                                              required: ["x", "y"]
+                                              additionalProperties: false
+                                            max:
+                                              type: "object"
+                                              properties:
+                                                x:
+                                                  type: "number"
+                                                y:
+                                                  type: "number"
+                                              required: ["x", "y"]
+                                              additionalProperties: false
+                                          required: ["min", "max"]
+                                          additionalProperties: false
+                                        layerRoles:
+                                          type: "object"
+                                          propertyNames:
+                                            type: "string"
+                                            minLength: 1
+                                          additionalProperties:
+                                            type: "string"
+                                            enum:
+                                              [
+                                                "wall",
+                                                "door",
+                                                "window",
+                                                "column",
+                                                "beam",
+                                                "ignore",
+                                              ]
+                                      additionalProperties: false
+                                    strategy:
+                                      type: "string"
+                                      enum: ["step1", "geometry", "confirmed"]
+                                    vision:
+                                      type: "object"
+                                      properties:
+                                        modelSha256:
+                                          type: "string"
+                                          pattern: "^[\\da-f]{64}$"
+                                        hintCount:
+                                          type: "integer"
+                                          exclusiveMinimum: 0
+                                          maximum: 100000
+                                      required: ["modelSha256", "hintCount"]
+                                      additionalProperties: false
+                                    selected:
+                                      type: "object"
+                                      properties:
+                                        unit:
+                                          type: "string"
+                                          enum: ["in", "ft", "mm", "cm", "m"]
+                                        unitEvidence:
+                                          type: "string"
+                                          enum:
+                                            [
+                                              "header",
+                                              "dimension",
+                                              "geometry",
+                                              "user",
+                                            ]
+                                        wallMode:
+                                          type: "string"
+                                          enum: ["centerline", "double_line"]
+                                        wallModeDecision:
+                                          type: "string"
+                                          enum: ["automatic", "user"]
+                                        regionWcs:
+                                          type: "object"
+                                          properties:
+                                            min:
+                                              type: "object"
+                                              properties:
+                                                x:
+                                                  type: "number"
+                                                y:
+                                                  type: "number"
+                                              required: ["x", "y"]
+                                              additionalProperties: false
+                                            max:
+                                              type: "object"
+                                              properties:
+                                                x:
+                                                  type: "number"
+                                                y:
+                                                  type: "number"
+                                              required: ["x", "y"]
+                                              additionalProperties: false
+                                          required: ["min", "max"]
+                                          additionalProperties: false
+                                        regionDecision:
+                                          type: "string"
+                                          enum: ["automatic", "user"]
+                                      additionalProperties: false
+                                    unresolved:
+                                      maxItems: 2048
+                                      type: "array"
+                                      items:
+                                        type: "object"
+                                        properties:
+                                          code:
+                                            type: "string"
+                                            minLength: 1
+                                            maxLength: 128
+                                          messageKey:
+                                            type: "string"
+                                            minLength: 1
+                                            maxLength: 128
+                                          state:
+                                            type: "string"
+                                            enum:
+                                              [
+                                                "warning",
+                                                "unresolved",
+                                                "unsupported",
+                                              ]
+                                          sourceRefs:
+                                            maxItems: 512
+                                            type: "array"
+                                            items:
+                                              anyOf:
+                                                - type: "object"
+                                                  properties:
+                                                    handle:
+                                                      type: "string"
+                                                      pattern: "^[1-9a-f][a-f0-9]{0,15}$"
+                                                    insertPath:
+                                                      maxItems: 32
+                                                      type: "array"
+                                                      items:
+                                                        anyOf:
+                                                          - type: "object"
+                                                            properties:
+                                                              handle:
+                                                                type: "string"
+                                                                pattern: "^[1-9a-f][a-f0-9]{0,15}$"
+                                                              block:
+                                                                type: "string"
+                                                                minLength: 1
+                                                                maxLength: 1024
+                                                              row:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              column:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                            required:
+                                                              [
+                                                                "handle",
+                                                                "block",
+                                                                "row",
+                                                                "column",
+                                                              ]
+                                                            additionalProperties: false
+                                                          - type: "object"
+                                                            properties:
+                                                              handle:
+                                                                type: "string"
+                                                                pattern: "^~[0-9a-f]{16}$"
+                                                              block:
+                                                                type: "string"
+                                                                minLength: 1
+                                                                maxLength: 1024
+                                                              row:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              column:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              provenance:
+                                                                type: "string"
+                                                                const: "derived"
+                                                            required:
+                                                              [
+                                                                "handle",
+                                                                "block",
+                                                                "row",
+                                                                "column",
+                                                                "provenance",
+                                                              ]
+                                                            additionalProperties: false
+                                                  required:
+                                                    ["handle", "insertPath"]
+                                                  additionalProperties: false
+                                                - type: "object"
+                                                  properties:
+                                                    handle:
+                                                      type: "string"
+                                                      pattern: "^~[0-9a-f]{16}$"
+                                                    provenance:
+                                                      type: "string"
+                                                      const: "derived"
+                                                    ordinal:
+                                                      type: "integer"
+                                                      minimum: 0
+                                                      maximum: 9007199254740991
+                                                    insertPath:
+                                                      maxItems: 32
+                                                      type: "array"
+                                                      items:
+                                                        anyOf:
+                                                          - type: "object"
+                                                            properties:
+                                                              handle:
+                                                                type: "string"
+                                                                pattern: "^[1-9a-f][a-f0-9]{0,15}$"
+                                                              block:
+                                                                type: "string"
+                                                                minLength: 1
+                                                                maxLength: 1024
+                                                              row:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              column:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                            required:
+                                                              [
+                                                                "handle",
+                                                                "block",
+                                                                "row",
+                                                                "column",
+                                                              ]
+                                                            additionalProperties: false
+                                                          - type: "object"
+                                                            properties:
+                                                              handle:
+                                                                type: "string"
+                                                                pattern: "^~[0-9a-f]{16}$"
+                                                              block:
+                                                                type: "string"
+                                                                minLength: 1
+                                                                maxLength: 1024
+                                                              row:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              column:
+                                                                type: "integer"
+                                                                minimum: 0
+                                                                maximum: 9007199254740991
+                                                              provenance:
+                                                                type: "string"
+                                                                const: "derived"
+                                                            required:
+                                                              [
+                                                                "handle",
+                                                                "block",
+                                                                "row",
+                                                                "column",
+                                                                "provenance",
+                                                              ]
+                                                            additionalProperties: false
+                                                  required:
+                                                    [
+                                                      "handle",
+                                                      "provenance",
+                                                      "ordinal",
+                                                      "insertPath",
+                                                    ]
+                                                  additionalProperties: false
+                                          candidateIds:
+                                            maxItems: 512
+                                            type: "array"
+                                            items:
+                                              type: "string"
+                                              minLength: 1
+                                              maxLength: 128
+                                          pointMm:
+                                            type: "object"
+                                            properties:
+                                              x:
+                                                type: "number"
+                                                minimum: -1000000000
+                                                maximum: 1000000000
+                                              y:
+                                                type: "number"
+                                                minimum: -1000000000
+                                                maximum: 1000000000
+                                            required: ["x", "y"]
+                                            additionalProperties: false
+                                        required:
+                                          [
+                                            "code",
+                                            "messageKey",
+                                            "state",
+                                            "sourceRefs",
+                                            "candidateIds",
+                                          ]
+                                        additionalProperties: false
+                                  required:
+                                    [
+                                      "schemaVersion",
+                                      "sourceSha256",
+                                      "configSha256",
+                                      "overrides",
+                                      "selected",
+                                      "unresolved",
+                                    ]
+                                  additionalProperties: false
+                              required: ["engineVersion", "evidence"]
+                              additionalProperties: false
+                          required: ["status", "inspection", "reasons"]
+                          additionalProperties: false
+                        - type: "object"
+                          properties:
+                            status:
+                              type: "string"
+                              const: "extracted"
+                            floorplanVersionId:
+                              type: "string"
+                              minLength: 1
+                            version:
+                              type: "integer"
+                              exclusiveMinimum: 0
+                              maximum: 9007199254740991
+                            strategy:
+                              type: "string"
+                              enum: ["step1", "geometry", "confirmed"]
+                          required: ["status", "floorplanVersionId", "version"]
+                          additionalProperties: false
+                  required: ["kind", "outcome"]
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    kind:
+                      type: "string"
+                      const: "validate"
+                    validation:
+                      type: "object"
+                      properties:
+                        floorplanVersionId:
+                          type: "string"
+                          minLength: 1
+                        version:
+                          type: "integer"
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        stage:
+                          type: "string"
+                          enum: ["review", "final"]
+                        report:
+                          type: "object"
+                          properties:
+                            passed:
+                              type: "boolean"
+                            issues:
+                              type: "array"
+                              items:
+                                type: "object"
+                                properties:
+                                  code:
+                                    type: "string"
+                                    enum:
+                                      [
+                                        "NO_CEILING_HEIGHT",
+                                        "INVALID_FLOOR_OPENING",
+                                        "OPEN_ROOM_LOOP",
+                                        "DANGLING_WALL",
+                                        "OVERLAPPING_WALLS",
+                                        "ZERO_LENGTH_WALL",
+                                        "WALL_TOO_THIN",
+                                        "WALL_TOO_THICK",
+                                        "ROOM_TOO_SMALL",
+                                        "ROOM_UNTYPED",
+                                        "OPENING_OUT_OF_WALL",
+                                        "OPENINGS_OVERLAP",
+                                        "OPENING_TOO_LARGE",
+                                        "OPENING_ABOVE_WALL",
+                                        "OPENING_STRUCTURE_CLASH",
+                                        "STRUCTURAL_CLEARANCE_LIMIT",
+                                        "STRUCTURE_ABOVE_CEILING",
+                                        "STRUCTURAL_UNRESOLVED",
+                                        "SCALE_SUSPICIOUS",
+                                      ]
+                                  severity:
+                                    type: "string"
+                                    enum: ["error", "warning", "info"]
+                                  message:
+                                    type: "string"
+                                    minLength: 1
+                                  ref:
+                                    type: "object"
+                                    properties:
+                                      type:
+                                        type: "string"
+                                        enum:
+                                          [
+                                            "wall",
+                                            "node",
+                                            "room",
+                                            "opening",
+                                            "structural",
+                                          ]
+                                      id:
+                                        type: "string"
+                                        minLength: 1
+                                    required: ["type", "id"]
+                                    additionalProperties: false
+                                  point:
+                                    type: "object"
+                                    properties:
+                                      x:
+                                        type: "number"
+                                      y:
+                                        type: "number"
+                                    required: ["x", "y"]
+                                    additionalProperties: false
+                                required: ["code", "severity", "message"]
+                                additionalProperties: false
+                          required: ["passed", "issues"]
+                          additionalProperties: false
+                        createdAt:
+                          type: "string"
+                          format: "date-time"
+                          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      required:
+                        [
+                          "floorplanVersionId",
+                          "version",
+                          "stage",
+                          "report",
+                          "createdAt",
+                        ]
+                      additionalProperties: false
+                  required: ["kind", "validation"]
+                  additionalProperties: false
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+              "finishedAt",
+              "result",
+            ]
+          additionalProperties: false
+        - type: "object"
+          properties:
+            id:
+              type: "string"
+              minLength: 1
+            projectId:
+              type: "string"
+              minLength: 1
+            sourceId:
+              type: "string"
+              minLength: 1
+            kind:
+              type: "string"
+              enum:
+                [
+                  "source-validate",
+                  "dxf-inspect",
+                  "image-inspect",
+                  "pdf-rasterize",
+                  "dxf-normalize",
+                  "cad-process",
+                  "validate",
+                ]
+            progress:
+              type: "integer"
+              minimum: 0
+              maximum: 100
+            attempts:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            createdAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            startedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            status:
+              type: "string"
+              const: "failed"
+            finishedAt:
+              type: "string"
+              format: "date-time"
+              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            error:
+              type: "object"
+              properties:
+                code:
+                  type: "string"
+                  enum:
+                    [
+                      "INVALID_REQUEST",
+                      "PROJECT_NOT_FOUND",
+                      "SOURCE_NOT_FOUND",
+                      "JOB_NOT_FOUND",
+                      "FLOORPLAN_NOT_FOUND",
+                      "INVALID_TRANSITION",
+                      "VERSION_CONFLICT",
+                      "STALE_JOB",
+                      "SOURCE_NOT_READY",
+                      "SOURCE_ALREADY_ACTIVE",
+                      "JOB_NOT_RETRYABLE",
+                      "UPLOAD_NOT_FOUND",
+                      "UPLOAD_SIZE_MISMATCH",
+                      "UPLOAD_FAILED",
+                      "UNSUPPORTED_FORMAT",
+                      "FILE_TOO_LARGE",
+                      "DXF_BINARY_NOT_SUPPORTED",
+                      "DXF_PARSE_FAILED",
+                      "DXF_ENTITY_LIMIT_EXCEEDED",
+                      "PDF_ENCRYPTED",
+                      "PDF_TOO_MANY_PAGES",
+                      "PDF_PAGE_OUT_OF_RANGE",
+                      "PDF_RASTERIZE_FAILED",
+                      "IMAGE_TOO_SMALL",
+                      "IMAGE_DECODE_FAILED",
+                      "JOB_TIMEOUT",
+                      "JOB_MEMORY_LIMIT_EXCEEDED",
+                      "JOB_FAILED",
+                      "QUEUE_UNAVAILABLE",
+                      "STORAGE_UNAVAILABLE",
+                      "RATE_LIMITED",
+                      "INVALID_FLOORPLAN_SCHEMA",
+                      "INVALID_FLOORPLAN_INTEGRITY",
+                      "CAD_V3_INVALID_PUBLICATION",
+                      "CAD_V3_LINEAGE_MISMATCH",
+                      "CAD_V3_INVALID_DRAFT",
+                      "CAD_V3_3D_DEPENDENCIES",
+                      "VALIDATION_REQUIRED",
+                      "VALIDATION_FAILED",
+                      "NOT_IMPLEMENTED",
+                      "INTERNAL_ERROR",
+                    ]
+                message:
+                  type: "string"
+                  minLength: 1
+                details:
+                  $ref: "#/components/schemas/ExistingJob/$defs/__schema0"
+              required: ["code", "message"]
+              additionalProperties: false
+            retryable:
+              type: "boolean"
+          required:
+            [
+              "id",
+              "projectId",
+              "sourceId",
+              "kind",
+              "progress",
+              "attempts",
+              "createdAt",
+              "status",
+              "finishedAt",
+              "error",
+              "retryable",
+            ]
+          additionalProperties: false
+      $defs:
+        __schema0:
+          anyOf:
+            - type: "string"
+            - type: "number"
+            - type: "boolean"
+            - type: "null"
+            - type: "array"
+              items:
+                $ref: "#/components/schemas/ExistingJob/$defs/__schema0"
+            - type: "object"
+              propertyNames:
+                type: "string"
+              additionalProperties:
+                $ref: "#/components/schemas/ExistingJob/$defs/__schema0"
+  responses:
+    Error400:
+      description: "INVALID_REQUEST (malformed request or idempotency key)"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error401:
+      description: "AUTH_REQUIRED (invalid/expired credential)"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error403:
+      description: "FORBIDDEN (verification missing, or PAIRING_ACCOUNT_MISMATCH)"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error404:
+      description: "PROJECT_NOT_FOUND / JOB_NOT_FOUND / SCAN_NOT_FOUND / UPLOAD_NOT_FOUND (including inaccessible resources) / PAIRING_NOT_FOUND / SCAN_ASSET_NOT_FOUND"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error409:
+      description: "VERSION_CONFLICT / REPLACEMENT_CONFIRMATION_REQUIRED / SCAN_ID_CONFLICT / SCAN_STATE_CONFLICT / STALE_JOB / JOB_NOT_RETRYABLE / PAIRING_REPLAY / SOURCE_ALREADY_ACTIVE / INVALID_TRANSITION"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error410:
+      description: "SCAN_EXPIRED / PAIRING_EXPIRED"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error413:
+      description: "FILE_TOO_LARGE"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error415:
+      description: "UNSUPPORTED_FORMAT"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error422:
+      description: "UNSUPPORTED_SCAN_VERSION / SCAN_ASSET_CHECKSUM_MISMATCH / INVALID_FLOORPLAN_INTEGRITY / VALIDATION_FAILED / INVALID_FLOORPLAN_SCHEMA / SCAN_GEOMETRY_INVALID"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error429:
+      description: "RATE_LIMITED; Retry-After"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+        Retry-After:
+          schema:
+            type: "string"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error500:
+      description: "INTERNAL_ERROR"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"
+    Error503:
+      description: "QUEUE_UNAVAILABLE / STORAGE_UNAVAILABLE"
+      headers:
+        X-Request-Id:
+          schema:
+            type: "string"
+            minLength: 1
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Error"

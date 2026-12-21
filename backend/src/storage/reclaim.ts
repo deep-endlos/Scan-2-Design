@@ -61,6 +61,18 @@ export async function reclaimStorage(
     }
   }
 
+  // Scan uploads are copied to their verified keys on completion, so anything
+  // still staged after the retention period was abandoned.
+  for await (const { key, lastModified } of storage.listObjects(
+    prefix + "/scan-staging/",
+  )) {
+    if (
+      key.startsWith(prefix + "/scan-staging/") &&
+      lastModified.getTime() <= cutoff
+    )
+      await storage.deleteStagedObject(key);
+  }
+
   for await (const { key, lastModified } of storage.listObjects(raw)) {
     const path = key.slice(raw.length);
     if (

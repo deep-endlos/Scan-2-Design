@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p src/editor2d/tsconfig.editor.json --noEmit && tsc -p src/viewer3d/test/tsconfig.json --noEmit",
     "lint": "node ../shared/node_modules/eslint/bin/eslint.js --config ../shared/eslint.config.js \"src/**/*.{ts,tsx,mts}\" \"e2e/**/*.{ts,mjs}\" vite.config.ts",
-    "test": "cd src/editor2d && vitest run --config vitest.editor.config.mts",
+    "test": "vitest run src/api/nestlike.test.ts && cd src/editor2d && vitest run --config vitest.editor.config.mts",
     "test:editor": "cd src/editor2d && playwright test --config playwright.editor.config.mts --workers=1",
     "test:viewer": "playwright test --config src/viewer3d/test/playwright.config.ts",
     "test:product": "node e2e/live.mjs",
@@ -30,6 +30,7 @@
     "@mlightcad/three-renderer": "1.8.2",
     "@scan-design/shared": "file:../shared",
     "pixi.js": "8.23.0",
+    "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.186.1"
@@ -37,6 +38,7 @@
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@types/node": "24.19.4",
+    "@types/qrcode": "1.5.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "6.0.3",

@@ -89,3 +89,20 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - The studio's 3D view uses one finish theme: columns and beams match the walls, doors and window frames share a charcoal finish, and glass is a light neutral. The small 2D preview beside the 3D view is view-and-select only.
 - A niche is a blind recess on a straight wall. Its optional `opening.niche` data records the face, depth, arch rise, count and spacing. Face A lies to the left when looking from the start node to the end node. Face B lies to the right. The stored opening height covers the entire vertical stack, including gaps. The editor shows the height per niche, including its arch. The distance from the floor sets the lowest sill.
 - The placement defaults are 400 mm wide, 400 mm high, 51 mm deep and 1000 mm above the floor. The editor allows 1 to 20 niches in a stack with 20 mm default spacing. It reserves half the wall thickness at either end and rejects overlapping opening spans. These are modeling choices, with no assessment of construction suitability. Catalog items and showpiece placement remain deferred.
+
+## Scanner backend
+
+- Local accounts live in this service's database, never NestLIKE's. The `users`, `authsessions` and `s2dotpchallenges` collections keep NestLIKE's names and schemas rather than the `sd_` prefix, so records can move across later. Login codes use a separate `sd_login_challenges` collection so they never overwrite a verification code. An unknown email or phone that requests a code gets an inactive account, as NestLIKE does.
+- A published scan has no `sd_sources` row and no `roomplan` source kind. The project records source `scan` with the logical id `scan_<scanId>`; the capture, its digests and the audit trail stay on the `sd_scans` record, and the files under `scans/<projectId>/<scanId>/`.
+- `expectedRevision` is a digest of project status, current source, floorplan version, current job and design revision, not a stored counter. Design saves take the project lock so they serialize with publication.
+- A live intent that expired, or whose revision no longer matches, is replaced by the next intent.
+- The server compares only the native JSON `identifier`, when present, with the DTO structure id. The native `CapturedStructure` layout is not qualified against real captures.
+- Wall thickness is always 150 mm and the ceiling proposal is the median measured wall height. A phone scan applies both without confirmation; corrections happen on the web. Objects are kept as evidence only, and USDZ and thumbnails are stored but not yet shown.
+- A raw Apple export needs only `walls`; doors, windows, openings, floors, objects, sections and rooms are optional. Curved walls are refused from a raw export until a real capture shows how Swift encodes them. Scanned wall faces are treated as centrelines, so a single room comes out about one wall thickness narrower each way than measured.
+- Curve angle conventions, the 10 mm snap, 50 mm floor variation and 100 mm opening host limits need qualification on supported devices.
+- Rate limits are kept in memory per API process. Behind the bundled proxy the per-network limits apply to all callers together.
+- Tunnel testing exposes only the phone's paths (`ngrok-policy.scanner.example.yml`) and relies on the app's own sign-in, without tunnel basic auth, which would collide with `Authorization: Bearer`. The web app stays on localhost, so `console` code delivery is still accepted by configuration. Sign-in routes are public while the tunnel is up.
+- The scanner app only captures and uploads: it sends `autoPublish`, the worker publishes, and the web reports failures. It lists only projects without a layout and never replaces one.
+- A pairing code redeemed by a signed-out app issues a full account session, so the QR code is a sign-in credential for 5 minutes. A signed-in app of another account is refused without using the code.
+- The app signs in with email and password. The web can set a first password only; change and reset are not offered.
+- nginx serves the Apple association file for one app identifier, `SD_IOS_APP_ID`, and returns 404 when it is unset.

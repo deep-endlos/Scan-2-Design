@@ -1,0 +1,17 @@
+# Optional overlay: verify sessions against an existing NestLIKE API instead of
+# holding accounts here. Web pairing codes are issued, but the scanner lifecycle
+# needs local accounts (compose.auth.yaml).
+services:
+  api:
+    # The API needs access to the configured NestLIKE session service.
+    networks: [sd, edge]
+    environment:
+      NESTLIKE_AUTH_ORIGIN: ${NESTLIKE_AUTH_ORIGIN:?set the NestLIKE API origin}
+      SCANNER_HANDOFF_ORIGIN: ${SCANNER_HANDOFF_ORIGIN:?set the HTTPS scanner handoff origin}
+  frontend:
+    build:
+      args:
+        VITE_SD_NESTLIKE_AUTH_ORIGIN: ${VITE_SD_NESTLIKE_AUTH_ORIGIN:?set the browser-accessible NestLIKE API origin}
+        VITE_SD_NESTLIKE_LOGIN_URL: ${VITE_SD_NESTLIKE_LOGIN_URL:?set the existing NestLIKE S2D login URL}
+        VITE_SD_WEB_ORIGIN: ${VITE_SD_WEB_ORIGIN:?set the browser-accessible S2D web origin}
+        VITE_SD_SCANNER_APP_STORE_URL: ${VITE_SD_SCANNER_APP_STORE_URL:-}

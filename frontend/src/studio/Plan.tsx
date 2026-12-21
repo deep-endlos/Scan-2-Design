@@ -1,3 +1,6 @@
+import {FloorPatterns,FinishOutlines} from "./PlanFinishes";
+import { ViewMarker } from "./ViewMarker";
+import type { ViewControl } from "../viewer3d/pose";
 import type {NicheDimensions} from "./niche";
 import type { CadEditableDraft } from "@scan-design/shared";
 import { cadOpeningFit } from "@scan-design/shared/scene";
@@ -8,7 +11,7 @@ import { fitPlan, cadPlanForCamera } from "../editor2d/coordinates";
 import { wallEndpoint } from "../editor2d/commands";
 import type { PlanCanvasProps } from "../editor2d/PlanCanvas";
 import { pairedWall } from "../editor2d/cad-tools";
-import { useMemo, useEffect, useRef, useState, type ReactNode } from "react";
+import { useMemo, useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
 import { insideRoom, roomSides } from "./dimensions";
 import { Application, Graphics } from "pixi.js";
 import {
@@ -76,6 +79,8 @@ type Settings = {
   length: number | undefined;
 };
 type Props = {
+  design?:import("@scan-design/shared").DesignState|undefined;
+  readOnly?:boolean;
   settings?: Settings;
   grid?: boolean;
   issue?: Point | undefined;
@@ -85,6 +90,8 @@ type Props = {
 
   level: Level;
   mini: boolean;
+  /** With `mini`, draws the 3D camera on the plan and lets it be dragged. */
+  viewer?: ViewControl | undefined;
   tool: Tool;
   points: Point[];
   selected: string | undefined;
@@ -95,9 +102,9 @@ type Props = {
   click: (p: Point, r: number) => void;
   move: (id: string, p: Point) => void;
   /** Commits a moved or stretched column, beam or fixture footprint. */
-  reshape?: (id: string, shape: Shape) => void;
+  reshape?: ((id: string, shape: Shape) => void)|undefined;
   /** Saves a dragged room name position; undefined resets it. */
-  moveLabel?: (roomId: string, p: Point | undefined) => void;
+  moveLabel?: ((roomId: string, p: Point | undefined) => void)|undefined;
   /** Light wash over the CAD source (0 = CAD at full strength). */
   wash?: number;
 };
@@ -145,6 +152,7 @@ function draw(
   floorsAlpha: number,
   invalid: boolean,
   extra: {
+    finished?: Set<string>;
     ceilingPlan?: boolean;
     footprint?: Point[] | undefined;
     handles?: Point[] | undefined;
@@ -201,6 +209,7 @@ function draw(
       for (const hole of room.holes ?? []) poly(hole, 0xe4eaf2);
       continue;
     }
+    if (extra.finished?.has(room.id)) continue;
     if (extra.traced) {
       // Konva overlay palette: bright, slightly translucent rooms over the
       // blueprint so the CAD reads through without fighting the plan.
@@ -549,12 +558,15 @@ function draw(
 export function Plan({
   level: l,
   settings,
+  design,
+  readOnly,
   grid = true,
   issue,
   external,
   underlayUrl,
   cadLevel,
   mini,
+  viewer,
   tool,
   selected,
   points,
@@ -577,6 +589,12 @@ export function Plan({
   const [app, setApp] = useState<{ a: Application; g: Graphics }>();
   const [error, setError] = useState(false);
   const [{ width, height }, size] = useState({ width: 800, height: 600 });
+  // Measure the new grid cell before accepting a click after swapping views.
+  useLayoutEffect(() => {
+    const host = el.current;
+    if (host?.clientWidth && host.clientHeight)
+      size({width:host.clientWidth, height:host.clientHeight});
+  }, [mini]);
   const [view, storeView] = useState<CadPlanCamera>();
   const [cursor, point] = useState<Point>();
   const pointer = useRef<Point | undefined>(undefined);
@@ -853,6 +871,7 @@ export function Plan({
       (settings?.floors ?? (trace || image ? 25 : 100)) / 100,
       !!external?.invalidGuide || target?.valid===false,
       {
+        finished:new Set(design?.finishes.flatMap(f=>"roomId" in f&&f.levelId===l.id?[f.roomId]:[])),
         ceilingPlan: !!settings?.ceilingPlan,
         footprint: placed ? outline(placed.box) : undefined,
         handles: grips.filter((h) => h.key !== "rot").map((h) => h.at),
@@ -911,6 +930,7 @@ export function Plan({
     return () => clearTimeout(timer);
   });
   function zoom(k: number, at = center) {
+    if (mini) return;
     const next = Math.max(0.1, Math.min(5000, mm * k));
     setView({
       centerMm: {
@@ -923,6 +943,9 @@ export function Plan({
   const spacing =
     (500 * Math.pow(2, Math.round(Math.log2((45 * mm) / 500)))) / mm;
   const zero = screen({ x: 0, y: 0 });
+  const finishView = design && !settings?.ceilingPlan
+    ? { design, level: l, mm, width, height, screen }
+    : undefined;
   return (
     <div
       className="fp-plane"
@@ -964,10 +987,14 @@ export function Plan({
           Could not load the calibrated underlay. Refresh its link in Review.
         </p>
       )}
+      {finishView && (
+        <FloorPatterns {...finishView} opacity={(settings?.floors ?? 100) / 100} />
+      )}
       <div
         data-overlay={trace || undefined}
         tabIndex={mini ? -1 : 0}
         onKeyDown={(e) => {
+          if (mini) return;
           const amount = (e.shiftKey ? 100 : 30) * mm;
           const offsets: Record<string, [number, number]> = {
             ArrowLeft: [-amount, 0],
@@ -1041,7 +1068,7 @@ export function Plan({
           // The small 2D preview beside the 3D view is for looking and
           // selecting only; nothing can be dragged there.
           const canDrag =
-            !mini && tool === "select" && id && !l.rooms.some((r) => r.id === id);
+            !readOnly && !mini && tool === "select" && id && !l.rooms.some((r) => r.id === id);
           drag.current = {
             start,
             origin,
@@ -1153,10 +1180,13 @@ export function Plan({
             return;
           }
           if (dist(p, d.start) > 4 && (d.pan || mini)) return;
-          if (!view) setView(cam);
+          if (!view && !mini) setView(cam);
           click(tool === "select" ? at : snap(at), mm * 9);
         }}
       >
+        {finishView && (
+          <FinishOutlines {...finishView} selected={selected} />
+        )}
         {issue && (
           <span
             className="fp-marker"
@@ -1438,6 +1468,13 @@ export function Plan({
           >
             {Math.round(dist(points[0], cursor))} mm
           </span>
+        )}
+        {mini && viewer && (
+          <ViewMarker
+            control={viewer}
+            screen={screen}
+            toPlan={(e) => world(local(e))}
+          />
         )}
       </div>
       {!mini && (

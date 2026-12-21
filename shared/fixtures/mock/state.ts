@@ -39,6 +39,7 @@ import {
 } from "./assets.js";
 import { inspectMockDxf, normalizeMockDxf } from "./dxf.js";
 import { deriveMockRooms, validateMockFloorplan } from "./geometry.js";
+import { starterPlan } from "../../src/geometry/index.js";
 
 export interface MockApiOptions {
   origin?: string;
@@ -249,9 +250,10 @@ export class MockState {
   }
 
   create(input: CreateProjectRequest): Project {
+    const { starter, ...details } = input;
     const date = now();
     const project: Project = {
-      ...input,
+      ...details,
       id: resourceId("project"),
       source: "upload",
       status: "draft",
@@ -259,6 +261,39 @@ export class MockState {
       updatedAt: date,
     };
     this.projects.set(project.id, project);
+    if (starter) return this.startDrawing(project, starter);
+    this.persist();
+    return project;
+  }
+
+  startDrawing(
+    project: Project,
+    starter: NonNullable<CreateProjectRequest["starter"]>,
+  ): Project {
+    if (
+      project.source === "draw" &&
+      this.listVersions(project).items.some(
+        (version) =>
+          version.sourceId === project.currentSourceId &&
+          version.changeNote === "Draw from " + starter,
+      )
+    )
+      return project;
+    requireStatus(project, "draft");
+    const sourceId = resourceId("draw");
+    this.publish(
+      project,
+      sourceId,
+      starterPlan(starter),
+      "system",
+      "Draw from " + starter,
+    );
+    Object.assign(project, {
+      source: "draw",
+      status: "layout_review",
+      currentSourceId: sourceId,
+      updatedAt: now(),
+    });
     this.persist();
     return project;
   }

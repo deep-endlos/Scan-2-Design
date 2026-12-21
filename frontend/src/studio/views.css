@@ -141,3 +141,73 @@
     left: 0;
   }
 }
+
+/* The 3D camera drawn on the small plan. Selectors are long enough to beat
+   the studio-wide button and hover rules. */
+.fp-studio .fp-viewer {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 3;
+}
+.fp-studio .fp-viewer svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.fp-studio .fp-viewer svg path {
+  fill: #2f7de12e;
+  stroke: #2f7de1;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.fp-studio .fp-viewer button,
+.fp-studio .fp-viewer button:hover:not(:disabled) {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0;
+  min-width: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  touch-action: none;
+}
+.fp-studio .fp-viewer button.fp-viewer__body,
+.fp-studio .fp-viewer button.fp-viewer__body:hover:not(:disabled) {
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  background: #2f7de1;
+  border: 3px solid #fff;
+  box-shadow: 0 1px 5px #14233a66;
+  cursor: grab;
+}
+.fp-studio .fp-viewer button.fp-viewer__body:active {
+  cursor: grabbing;
+}
+.fp-studio .fp-viewer--orbit button.fp-viewer__body,
+.fp-studio .fp-viewer--orbit button.fp-viewer__body:hover:not(:disabled) {
+  background: #fff;
+  border: 3px solid #2f7de1;
+}
+.fp-studio .fp-viewer button.fp-viewer__turn,
+.fp-studio .fp-viewer button.fp-viewer__turn:hover:not(:disabled) {
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border: 2px solid #2f7de1;
+  box-shadow: 0 1px 3px #14233a55;
+  cursor: crosshair;
+}
+.fp-studio .fp-viewer button:hover:not(:disabled),
+.fp-studio .fp-viewer button:focus-visible {
+  box-shadow: 0 0 0 4px #2f7de14d;
+}
+.fp-studio .fp-viewer button:focus-visible {
+  outline: 2px solid #1b4fa8;
+  outline-offset: 2px;
+}

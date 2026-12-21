@@ -31,10 +31,37 @@ import {
 
 export const API_BASE_PATH = "/api/v1/scan-design";
 const nameSchema = z.string().trim().min(1).max(120);
+export const drawStarterSchema = z.enum(["rectangle", "one-bedroom"]);
+export const startDrawingRequestSchema = z.strictObject({
+  starter: drawStarterSchema,
+});
+export const scannerPairingRequestSchema = z.strictObject({
+  channel: z.enum(["qr", "universal_link"]),
+});
+export const scannerPairingResponseSchema = z
+  .strictObject({
+    code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    handoffUrl: z.url({ protocol: /^https$/ }),
+    expiresAt: timestampSchema,
+  })
+  .refine(({ code, handoffUrl }) => {
+    try {
+      const url = new URL(handoffUrl);
+      return (
+        url.pathname === "/pair" &&
+        !url.search &&
+        !url.username &&
+        !url.password &&
+        url.hash === "#code=" + code
+      );
+    } catch {
+      return false;
+    }
+  }, "Invalid scanner handoff URL.");
 export const createProjectRequestSchema = z.strictObject({
   name: nameSchema,
   propertyType: propertyTypeSchema,
-  starter: z.enum(["rectangle", "one-bedroom"]).optional(),
+  starter: drawStarterSchema.optional(),
 });
 export const patchProjectRequestSchema = createProjectRequestSchema
   .omit({ starter: true })
@@ -49,6 +76,8 @@ const pageNumber = z.int().positive();
 export const listProjectsQuerySchema = z.strictObject({
   page: pageNumber.default(1),
   pageSize: pageNumber.max(100).default(20),
+  /** "none" lists only projects that have no layout to replace. */
+  layout: z.literal("none").optional(),
 });
 export const listProjectsResponseSchema = z.strictObject({
   items: z.array(projectSchema),
@@ -134,6 +163,18 @@ export const apiRoutes = {
     method: "GET",
     path: "/projects/:id",
     responses: { 200: projectDetailsSchema },
+  },
+  startDrawing: {
+    method: "POST",
+    path: "/projects/:id/draw/start",
+    body: startDrawingRequestSchema,
+    responses: { 200: projectSchema },
+  },
+  createScannerPairing: {
+    method: "POST",
+    path: "/projects/:id/scanner-pairing",
+    body: scannerPairingRequestSchema,
+    responses: { 201: scannerPairingResponseSchema },
   },
   patchProject: {
     method: "PATCH",

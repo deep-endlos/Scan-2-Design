@@ -16,13 +16,15 @@ import {
 import { validateFloorplan } from "@scan-design/shared/geometry";
 import { cadSceneDependencies } from "@scan-design/shared/scene";
 import { errorMessage, request } from "../api/client";
+import { nestlikeLoginUrl } from "../api/nestlike";
 import { type PlanSelection } from "../editor2d";
 import type { CadSourceView } from "../cad-source";
 import { CadDrawingPanel } from "../flow/CadDrawingPanel";
 
 import { CadDraftReview } from "../flow/CadDraftReview";
 import { SourceReview } from "../flow/SourceReview";
-import { UploadStep } from "../flow/UploadStep";
+import { DraftLayoutChoice } from "../flow/DraftLayoutChoice";
+import { ScannerDialog } from "../flow/ScannerHandoff";
 import { ValidationReport } from "../flow/ValidationReport";
 import {
   activeJob,
@@ -133,6 +135,11 @@ export function ProjectPage({ id, ...route }: RouteProps) {
         {error && (
           <div role="alert">
             <p>{error}</p>
+            {nestlikeLoginUrl && (
+              <a className="button" href={nestlikeLoginUrl} target="_blank" rel="noopener noreferrer">
+                Sign in to NestLIKE
+              </a>
+            )}
             <button type="button" onClick={() => void refresh()}>
               Try again
             </button>
@@ -177,10 +184,12 @@ function ProjectFlow({
     currentJob: job,
   } = project;
   const [view, setView] = useState<ReviewStep>();
+  const initialStudio = useRef(studioRoute);
   const [selection, setSelection] = useState<PlanSelection | null>(null);
   const [issuePoint, setIssuePoint] = useState<Point>();
   const [pending, setPending] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const [scanOpen, setScanOpen] = useState(false);
   const [drawing, setDrawing] = useState<{
     view: CadSourceView;
     access: CadArtifactAccess;
@@ -321,7 +330,7 @@ function ProjectFlow({
   useEffect(() => {
     setSelection(null);
     setIssuePoint(undefined);
-    setView(undefined);
+    setView(status==="ready_for_design"&&!initialStudio.current?"layout":undefined);
     setDrawingOpen(false);
     lastCamera.current=undefined;
     setCameraLink(true);
@@ -519,13 +528,16 @@ function ProjectFlow({
   if (
     save.base &&
     editorDocument &&
-    step !== "studio" &&
     (status !== "processing" || job?.kind === "validate")
   ) {
     return (
       <Suspense fallback={<p role="status">Opening floor plan...</p>}>
         <Studio
           key={sourceId}
+          projectId={id}
+          approvedVersion={approved?saved?.id:undefined}
+          designing={approved&&step==="studio"}
+          switchMode={design=>setView(design?undefined:"layout")}
           name={project.name}
           save={save}
           camera={cadCamera}
@@ -607,10 +619,16 @@ function ProjectFlow({
                   )}
                 </>
               )}
-              {approved && (
-                <button onClick={() => setView(undefined)}>
-                  Return to Design Studio
-                </button>
+              {approved && <p>Validation passed. Open Design Studio from the toolbar.</p>}
+              <button
+                type="button"
+                disabled={busy || dirty}
+                onClick={() => setScanOpen(true)}
+              >
+                Scan house
+              </button>
+              {scanOpen && (
+                <ScannerDialog id={id} replacing onClose={() => setScanOpen(false)} />
               )}
               {cadBlocked && (
                 <p>
@@ -777,7 +795,7 @@ function ProjectFlow({
         <p role="status">Waiting for processing to start…</p>
       )}
       {status === "draft" && !save.draft && (
-        <UploadStep id={id} onSubmitted={refresh} />
+        <DraftLayoutChoice id={id} onSubmitted={refresh} />
       )}
       {status === "source_review" && !isCad && source && (
         <SourceReview
@@ -880,23 +898,7 @@ function ProjectFlow({
           </section>
         )}
       </div>
-      {step === "studio" && (
-        <section className="panel">
-          <h2>Design Studio</h2>
-          {approved ? (
-            <p>
-              {project.name} · Validated floor plan, version {saved?.version}.
-              Review the model or return to the layout to make corrections.
-            </p>
-          ) : (
-            <p role="status">Checking the approved floor plan…</p>
-          )}
-          <button type="button" onClick={() => navigate("layout")}>
-            Return to 2D layout
-          </button>
-        </section>
-      )}
-      {!directCad && modelVisible && saved && (
+      {step !== "studio" && !directCad && modelVisible && saved && (
         <div className="model-panel">
           <Suspense fallback={<p role="status">Loading the 3D viewer…</p>}>
             <ModelPreview

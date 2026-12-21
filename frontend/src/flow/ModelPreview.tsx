@@ -43,11 +43,13 @@ function mapSelection(
 }
 
 export default function ModelPreview({
+  design,
   document,
   cadDraft,
   selection,
   onSelect,
 }: {
+  design?: import("@scan-design/shared").DesignState | undefined;
   document: FloorplanDocument;
   cadDraft?: CadEditableDraft | undefined;
   selection: PlanSelection | null;
@@ -72,6 +74,7 @@ export default function ModelPreview({
   return (
     <Viewer3D
       scene={scene}
+      design={design}
       selection={
         cadDraft && selection?.type === "structural"
           ? (() => {

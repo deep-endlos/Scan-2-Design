@@ -28,6 +28,8 @@ import { createRedisEvents } from "../src/queues/events.js";
 import { createDispatcher, createJobQueues } from "../src/queues/dispatch.js";
 import { createS3Storage } from "../src/storage/s3.js";
 import { createApp } from "../src/api/app.js";
+import { createScannerPairingIssuer } from "../src/api/scanner-pairing.js";
+import { ApiError } from "../src/api/errors.js";
 import { createFloorplanDeriver } from "../src/api/derive.js";
 import {
   asciiDxf,
@@ -194,6 +196,92 @@ async function expectDone(projectId: string, jobId: string) {
 }
 
 describe("Express API with MongoDB, BullMQ and RustFS", () => {
+  it("starts drawing in the existing draft and deduplicates retries", async () => {
+    const project = await createProject("Draft drawing");
+    const path = base + "/" + project.id + "/draw/start";
+    const [first, second] = await Promise.all([
+      request(app).post(path).send({ starter: "rectangle" }).expect(200),
+      request(app).post(path).send({ starter: "rectangle" }).expect(200),
+    ]);
+    const drawn = apiRoutes.startDrawing.responses[200].parse(first.body);
+    expect(drawn.id).toBe(project.id);
+    expect(drawn.source).toBe("draw");
+    expect(drawn.currentFloorplanVersionId).toBe(
+      second.body.currentFloorplanVersionId,
+    );
+    const versions = await request(app)
+      .get(base + "/" + project.id + "/floorplan/versions")
+      .expect(200);
+    expect(versions.body.items).toHaveLength(1);
+    await request(app).post(path).send({ starter: "one-bedroom" }).expect(409);
+  });
+
+  it("issues scanner pairing only through a verified ownership callback", async () => {
+    const project = await createProject("Scanner pairing");
+    const path = base + "/" + project.id + "/scanner-pairing";
+    await request(app).post(path).send({ channel: "qr" }).expect(503);
+    const issuer = await createScannerPairingIssuer(
+      connection,
+      "https://scanner.example.invalid",
+      async (req, id) => {
+        if (!req.get("X-Test-Account"))
+          throw new ApiError(401, "AUTH_REQUIRED", "Sign in.");
+        if (req.get("X-Test-Account") !== "owner" || id !== project.id)
+          throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        return "account-owner";
+      },
+    );
+    const authenticatedApp = createApp({
+      repository,
+      events,
+      storage,
+      scannerPairing: issuer,
+      dispatch: dispatcher.dispatch,
+      origins: config.CORS_ORIGIN,
+      objectPrefix: namespace,
+      maxUploadBytes: 100_000,
+      presignTtl: 120,
+      uploadRateLimit: 200,
+      deriveFloorplan: createFloorplanDeriver(stubRooms, () => []),
+      log: () => {},
+    });
+    await request(authenticatedApp)
+      .post(path)
+      .send({ channel: "qr" })
+      .expect(401);
+    await request(authenticatedApp)
+      .post(path)
+      .set("X-Test-Account", "other")
+      .send({ channel: "qr" })
+      .expect(404);
+    const response = await request(authenticatedApp)
+      .post(path)
+      .set("X-Test-Account", "owner")
+      .send({ channel: "qr" })
+      .expect(201);
+    const pairing = apiRoutes.createScannerPairing.responses[201].parse(
+      response.body,
+    );
+    const stored = await connection
+      .db!.collection("sd_scanner_pairings")
+      .findOne({ projectId: project.id });
+    expect(stored?.codeHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(stored)).not.toContain(pairing.code);
+    expect(stored?.accountId).toBe("account-owner");
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(pairing.handoffUrl).toBe(
+      "https://scanner.example.invalid/pair#code=" + pairing.code,
+    );
+    await request(authenticatedApp)
+      .post(path)
+      .set("X-Test-Account", "owner")
+      .send({ channel: "qr" })
+      .expect(429);
+    expect(
+      (await repository.getProject({ projectId: project.id }))?.status,
+    ).toBe("draft");
+  });
+
   it("serves scoped routes, validates input and rejects disallowed browser origins", async () => {
     const first = await createProject();
     const second = await createProject("Other project");

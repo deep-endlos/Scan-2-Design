@@ -322,11 +322,13 @@ export function ViewBar({
           </details>
         </>
       )}
-      {(view === "walk" || view === "ceiling") && (
+      {view !== "floor" && (
         <div className="fp-view-hint">
           {view === "walk"
-            ? "Walk · WASD or arrows to move · Drag to look"
-            : "Ceiling plan · 1 for floor"}
+            ? "Walk · WASD or arrows to move · Drag to look · Drag the dot on the small plan to jump rooms"
+            : view === "ceiling"
+              ? "Ceiling plan · 1 for floor"
+              : "WASD or arrows to pan · Drag the dot on the small plan to move the view"}
         </div>
       )}
     </div>

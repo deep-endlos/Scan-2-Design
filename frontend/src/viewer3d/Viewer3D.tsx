@@ -1,5 +1,6 @@
 import { visible, defaultDisplay, type DisplaySettings } from "./display";
 import { defaultCamera, type CameraSettings } from "./navigation";
+import type { ViewControl } from "./pose";
 import { useEffect, useRef, useState } from "react";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type {
@@ -13,8 +14,12 @@ import { makeViewerRuntime } from "./runtime.js";
 import "./viewer3d.css";
 
 export interface Viewer3DProps {
+  design?: import("@scan-design/shared").DesignState | undefined;
   studio?: boolean;
+  isolate?: boolean;
   preset?: { mode: "orbit" | "top" | "walk" };
+  /** Publishes the camera pose and accepts placements from a 2D preview. */
+  control?: ViewControl;
   camera?: CameraSettings;
   display?: DisplaySettings;
   exterior?: ReadonlySet<string>;
@@ -30,8 +35,11 @@ export interface Viewer3DProps {
 }
 
 export function Viewer3D({
+  design,
+  isolate,
   studio = false,
   preset,
+  control,
   camera,
   display = defaultDisplay,
   exterior,
@@ -81,6 +89,7 @@ export function Viewer3D({
         (pick) => events.current.onPick?.(pick),
         overlay.current!,
         studio,
+        control,
       );
     } catch {
       setFailed(true);
@@ -96,12 +105,17 @@ export function Viewer3D({
       runtime.current = null;
       viewer.dispose();
     };
-  }, [attempt, studio]);
+  }, [attempt, studio, control]);
 
   useEffect(() => {
     if (runtime.current)
-      meshes.current = applySceneModel(runtime.current.scene, scene, materials);
-  }, [attempt, scene, materials, studio]);
+      meshes.current = applySceneModel(
+        runtime.current.scene,
+        scene,
+        materials,
+        design,
+      );
+  }, [attempt, scene, materials, studio, design]);
 
   useEffect(() => {
     if (camera || studio)
@@ -124,12 +138,24 @@ export function Viewer3D({
           : kind === "floor"
             ? display.floors
             : 100;
-      mesh.visibility = opacity / 100;
+      const dim =
+        isolate &&
+        selection &&
+        (selection.id !== descriptor.metadata.id ||
+          (selection.kind === "wall" &&
+            descriptor.metadata.kind === "wall" &&
+            selection.side !== descriptor.metadata.side));
+      mesh.visibility = (opacity / 100) * (dim ? 0.18 : 1);
       mesh.setEnabled(
         opacity > 0 &&
           belowSection &&
           !(kind === "ceiling" && hideCeilings) &&
-          visible(descriptor.metadata, display, exterior, descriptor.material === "wall"),
+          visible(
+            descriptor.metadata,
+            display,
+            exterior,
+            descriptor.material === "wall",
+          ),
       );
     }
     runtime.current.update(meshes.current, selection, display);
@@ -139,6 +165,7 @@ export function Viewer3D({
     scene,
     materials,
     selection,
+    isolate,
     hideCeilings,
     maxLevelIndex,
     display,

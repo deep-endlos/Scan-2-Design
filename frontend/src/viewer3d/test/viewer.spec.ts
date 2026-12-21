@@ -335,6 +335,79 @@ test("studio view shortcuts, walk controls, visibility and outlines", async ({
   expect(errors).toEqual([]);
 });
 
+test("WASD pans the overview and top-down views, and the small plan moves the camera", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.studio());
+  const state = () => page.evaluate(() => window.viewerTest.state());
+  const hold = async (key: string) => {
+    await page.keyboard.down(key);
+    await page.waitForTimeout(400);
+    await page.keyboard.up(key);
+  };
+  await page.keyboard.press("3");
+  await expect.poll(async () => (await state()).type).toBe("ArcRotateCamera");
+  // Overview: W must pan the camera, not switch to the wall tool and leave 3D.
+  const overview = await state();
+  await hold("d");
+  await expect.poll(async () => (await state()).tx).not.toBeCloseTo(overview.tx!);
+  await expect(page.getByLabel("3D floorplan")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Move the camera focus" })).toBeVisible();
+
+  // Top-down: W goes up the screen (plan +y, world +z), D goes right (+x).
+  await page.getByRole("button", { name: "Top-down" }).first().click();
+  await expect.poll(async () => (await state()).alpha).toBeCloseTo(-Math.PI / 2);
+  const top = await state();
+  await hold("w");
+  await expect.poll(async () => (await state()).tz).toBeGreaterThan(top.tz! + 0.2);
+  const up = await state();
+  expect(up.tx).toBeCloseTo(top.tx!);
+  await hold("d");
+  await expect.poll(async () => (await state()).tx).toBeGreaterThan(top.tx! + 0.2);
+  await hold("ArrowDown");
+  await expect.poll(async () => (await state()).tz).toBeLessThan(up.tz! - 0.05);
+
+  // Drag the dot on the small plan: the camera focus follows.
+  const dot = page.getByRole("button", { name: "Move the camera focus" });
+  const box = (await dot.boundingBox())!;
+  const before = await state();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await state()).tx).toBeLessThan(before.tx!);
+  await expect.poll(async () => (await state()).tz).toBeLessThan(before.tz!);
+
+  // Walk: the dot is the person; dragging it carries them across the plan.
+  await page.keyboard.press("4");
+  await expect.poll(async () => (await state()).type).toBe("UniversalCamera");
+  const person = page.getByRole("button", { name: "Move the viewer" });
+  await expect(person).toBeVisible();
+  const from = await state();
+  const pb = (await person.boundingBox())!;
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pb.x + pb.width / 2 + 45, pb.y + pb.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await state()).x).toBeGreaterThan(from.x + 0.3);
+  expect(Math.abs((await state()).z - from.z)).toBeLessThan(0.3);
+  // The knob on the view cone turns the walker.
+  const yaw = () => page.evaluate(() => window.viewerTest.state().yaw);
+  const turnFrom = await yaw();
+  const knob = (await page.getByRole("button", { name: "Turn the view" }).boundingBox())!;
+  const body = (await person.boundingBox())!;
+  await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2 - 40, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(yaw).not.toBeCloseTo(turnFrom!);
+  expect(errors).toEqual([]);
+});
+
 test("places, flips, edits and removes a niche without piercing the opposite wall", async ({
   page,
 }) => {

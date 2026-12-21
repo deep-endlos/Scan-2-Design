@@ -1,0 +1,535 @@
+{
+  "info": {
+    "name": "NestLIKE Scanner",
+    "description": "Set BASE_URL, EMAIL and PASSWORD in the Variables tab, then run the folders in order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "BASE_URL",
+      "value": "http://127.0.0.1:8080"
+    },
+    {
+      "key": "EMAIL",
+      "value": ""
+    },
+    {
+      "key": "PASSWORD",
+      "value": ""
+    },
+    {
+      "key": "pairingCode",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "scanId",
+      "value": ""
+    },
+    {
+      "key": "expectedRevision",
+      "value": ""
+    },
+    {
+      "key": "assetId",
+      "value": ""
+    },
+    {
+      "key": "uploadUrl",
+      "value": ""
+    },
+    {
+      "key": "captureJson",
+      "value": "{\"walls\":[{\"identifier\":\"00000000-0000-4000-8000-000000000001\",\"category\":{\"wall\":{}},\"confidence\":{\"high\":{}},\"dimensions\":[4,2.8,0],\"story\":0,\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0,2,0,0,1]},{\"identifier\":\"00000000-0000-4000-8000-000000000002\",\"category\":{\"wall\":{}},\"confidence\":{\"high\":{}},\"dimensions\":[3,2.8,0],\"story\":0,\"transform\":[0,0,-1,0,0,1,0,0,1,0,0,0,4,0,-1.5,1]},{\"identifier\":\"00000000-0000-4000-8000-000000000003\",\"category\":{\"wall\":{}},\"confidence\":{\"high\":{}},\"dimensions\":[4,2.8,0],\"story\":0,\"transform\":[-1,0,0,0,0,1,0,0,0,0,-1,0,2,0,-3,1]},{\"identifier\":\"00000000-0000-4000-8000-000000000004\",\"category\":{\"wall\":{}},\"confidence\":{\"high\":{}},\"dimensions\":[3,2.8,0],\"story\":0,\"transform\":[0,0,1,0,0,1,0,0,-1,0,0,0,0,0,-1.5,1]}],\"doors\":[{\"identifier\":\"00000000-0000-4000-8000-000000000005\",\"category\":{\"door\":{\"isOpen\":false}},\"confidence\":{\"high\":{}},\"dimensions\":[0.8999999999999999,2.1,0],\"story\":0,\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0,0.95,-0.34999999999999987,0,1],\"parentIdentifier\":\"00000000-0000-4000-8000-000000000001\"}],\"windows\":[{\"identifier\":\"00000000-0000-4000-8000-000000000006\",\"category\":{\"window\":{}},\"confidence\":{\"high\":{}},\"dimensions\":[1.2000000000000002,1,0],\"story\":0,\"transform\":[0,0,-1,0,0,1,0,0,1,0,0,0,4,0.10000000000000009,-1.6,1],\"parentIdentifier\":\"00000000-0000-4000-8000-000000000002\"}],\"openings\":[]}"
+    },
+    {
+      "key": "captureLength",
+      "value": ""
+    },
+    {
+      "key": "captureSha256",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1 Sign in",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/health/ready",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": []
+          }
+        },
+        {
+          "name": "Sign in with password",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.accessToken) pm.collectionVariables.set(\"accessToken\", json.accessToken);",
+                  "  if (json.refreshToken) pm.collectionVariables.set(\"refreshToken\", json.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/user/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{EMAIL}}\",\n  \"password\": \"{{PASSWORD}}\",\n  \"client\": \"scanner\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Who am I",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/auth/me",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 Projects",
+      "item": [
+        {
+          "name": "Projects without a layout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.items[0] && json.items[0].id) pm.collectionVariables.set(\"projectId\", json.items[0] && json.items[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects?layout=none&page=1&pageSize=20",
+            "header": []
+          }
+        },
+        {
+          "name": "Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}",
+            "header": []
+          }
+        },
+        {
+          "name": "Scan readiness",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.expectedRevision) pm.collectionVariables.set(\"expectedRevision\", json.expectedRevision);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scan-readiness",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 Capture and upload",
+      "item": [
+        {
+          "name": "Intent (before capture)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"scanId\", pm.variables.replaceIn(\"{{$guid}}\").toLowerCase());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scans/{{scanId}}/intent",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRevision\": \"{{expectedRevision}}\",\n  \"confirmReplacement\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Presign",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const capture = pm.collectionVariables.get(\"captureJson\");",
+                  "pm.collectionVariables.set(\"captureLength\", String(capture.length));",
+                  "pm.collectionVariables.set(\"captureSha256\", CryptoJS.SHA256(capture).toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.assetId) pm.collectionVariables.set(\"assetId\", json.assetId);",
+                  "  if (json.uploadUrl) pm.collectionVariables.set(\"uploadUrl\", json.uploadUrl);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scans/{{scanId}}/assets/presign",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"captured_structure_json\",\n  \"mediaType\": \"application/json\",\n  \"byteLength\": {{captureLength}},\n  \"sha256\": \"{{captureSha256}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Upload the file",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "url": "{{uploadUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{{captureJson}}"
+            }
+          }
+        },
+        {
+          "name": "Complete",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scans/{{scanId}}/assets/{{assetId}}/complete",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Ingest (the app is done)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scans/{{scanId}}/ingest-native",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetId\": \"{{assetId}}\",\n  \"autoPublish\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Scan status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{BASE_URL}}/api/v1/scan-design/projects/{{projectId}}/scans/{{scanId}}",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 Session",
+      "item": [
+        {
+          "name": "Refresh",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.accessToken) pm.collectionVariables.set(\"accessToken\", json.accessToken);",
+                  "  if (json.refreshToken) pm.collectionVariables.set(\"refreshToken\", json.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/auth/refresh",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": \"scanner\",\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Sign out",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/auth/refresh/logout",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client\": \"scanner\",\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 QR sign-in (needs pairingCode from the web)",
+      "item": [
+        {
+          "name": "Redeem while signed out",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.accessToken) pm.collectionVariables.set(\"accessToken\", json.accessToken);",
+                  "  if (json.refreshToken) pm.collectionVariables.set(\"refreshToken\", json.refreshToken);",
+                  "  if (json.projectId) pm.collectionVariables.set(\"projectId\", json.projectId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{BASE_URL}}/api/auth/pairing/redeem",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{pairingCode}}\"\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

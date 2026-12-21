@@ -143,6 +143,27 @@ export function createMockApiHandlers(
       url(routes.getProject.path),
       withErrors(({ params }) => json(state.details(getId(params.id)))),
     ),
+    http.post(
+      url(routes.startDrawing.path),
+      withErrors(async ({ params, request }) =>
+        json(
+          state.startDrawing(
+            getProject(params.id),
+            (await readBody(request, routes.startDrawing.body)).starter,
+          ),
+        ),
+      ),
+    ),
+    http.post(
+      url(routes.createScannerPairing.path),
+      withErrors(() =>
+        fail(
+          503,
+          "NOT_IMPLEMENTED",
+          "Scanner pairing requires the NestLIKE account integration.",
+        ),
+      ),
+    ),
     http.patch(
       url(routes.patchProject.path),
       withErrors(async ({ params, request }) =>

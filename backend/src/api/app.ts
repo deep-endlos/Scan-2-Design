@@ -1,3 +1,4 @@
+import { catalogueRoutes, type CatalogueServices } from "./catalogue.js";
 import { randomUUID } from "node:crypto";
 import express from "express";
 import type { Request, Response, ErrorRequestHandler } from "express";
@@ -25,14 +26,25 @@ import { uploadKey, verifyUpload } from "../storage/upload.js";
 import type { UploadStorage } from "../storage/upload.js";
 import type { DeriveFloorplan } from "./derive.js";
 import { ApiError, conflict, parse } from "./errors.js";
+import type { ScannerPairingIssuer } from "./scanner-pairing.js";
+import type { AuthenticateAccount } from "./nestlike-auth.js";
+import { scannerRoutes, type ScannerServices } from "./scanner-routes.js";
 
 interface ApiDependencies {
+  authenticateAccount?: AuthenticateAccount;
+  /** Local account routes, when this service signs users in itself. */
+  authRouter?: express.Router;
+  /** Scanner lifecycle; requires local accounts. */
+  scanner?: ScannerServices;
+  scannerPairing?: ScannerPairingIssuer;
+  catalogue?: CatalogueServices;
   repository: ScanRepository;
   storage: UploadStorage;
   dispatch: (record: JobRecord) => Promise<void>;
   events: ProjectEvents;
   deriveFloorplan: DeriveFloorplan;
   origins: readonly string[];
+  scannerDashboardOrigin?: string | undefined;
   maxUploadBytes: number;
   objectPrefix: string;
   presignTtl: number;
@@ -62,6 +74,8 @@ export function createApp(deps: ApiDependencies) {
   let uploadWindowStart = 0;
   let uploadCount = 0;
   let activeVerifications = 0;
+  let pairingWindowStart = 0;
+  const pairingRequests = new Map<string, number>();
 
   app.use((req, res, next) => {
     const requestId = randomUUID();
@@ -74,6 +88,7 @@ export function createApp(deps: ApiDependencies) {
         method: req.method,
         route: res.locals.route,
         projectId: res.locals.projectId,
+        scanId: res.locals.scanId,
         jobId: res.locals.jobId,
         status: res.statusCode,
         elapsedMs: Date.now() - start,
@@ -97,7 +112,19 @@ export function createApp(deps: ApiDependencies) {
     const origin = req.get("Origin");
     res.vary("Origin");
     if (origin) {
-      if (!deps.origins.includes(origin)) {
+      // The scanner tunnel supports existing verified accounts. Keep console
+      // OTP and account provisioning restricted to the usual local origins.
+      const dashboard =
+        deps.authenticateAccount &&
+        origin === deps.scannerDashboardOrigin &&
+        (req.path.startsWith(API_BASE_PATH + "/") ||
+          [
+            "/api/user/login",
+            "/api/auth/me",
+            "/api/auth/refresh",
+            "/api/auth/refresh/logout",
+          ].includes(req.path));
+      if (!deps.origins.includes(origin) && !dashboard) {
         next(
           new ApiError(
             403,
@@ -108,6 +135,8 @@ export function createApp(deps: ApiDependencies) {
         return;
       }
       res.setHeader("Access-Control-Allow-Origin", origin);
+      if (deps.authenticateAccount)
+        res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader(
         "Access-Control-Allow-Methods",
         "GET, POST, PATCH, OPTIONS",
@@ -132,6 +161,41 @@ export function createApp(deps: ApiDependencies) {
     });
   }
   app.use(express.json({ limit: "10mb" }));
+  if (deps.authRouter) app.use(deps.authRouter);
+
+  // Authenticated mode scopes every project endpoint (including design and SSE).
+  // Trusted local mode serves only legacy unowned projects.
+  router.use(async (req, res, next) => {
+    if (deps.authenticateAccount) {
+      res.setHeader("Cache-Control", "no-store");
+      const bearer = req.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
+      // Cookie requests must prove their origin; a bearer credential is never
+      // attached by a browser on its own, and the native app sends no Origin.
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        !req.get("Origin") &&
+        !bearer
+      )
+        throw new ApiError(
+          403,
+          "FORBIDDEN",
+          "An authorized browser origin is required.",
+        );
+      res.locals.accountId = await deps.authenticateAccount(req);
+    }
+    next();
+  });
+  router.use("/projects/:id", async (req, res, next) => {
+    const projectId = parse(idSchema, req.params.id);
+    const accountId =
+      typeof res.locals.accountId === "string" ? res.locals.accountId : null;
+    if (
+      !(await repository.getProject({ projectId, ownerAccountId: accountId }))
+    )
+      throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    next();
+  });
 
   function enforceUploadRate(res: Response) {
     const time = Date.now();
@@ -155,6 +219,10 @@ export function createApp(deps: ApiDependencies) {
   async function getProject(req: Request) {
     const project = await repository.getProject({
       projectId: parse(idSchema, req.params.id),
+      ownerAccountId:
+        typeof req.res?.locals.accountId === "string"
+          ? req.res.locals.accountId
+          : null,
     });
     if (!project)
       throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
@@ -216,19 +284,76 @@ export function createApp(deps: ApiDependencies) {
       .json(
         await repository.createProject(
           parse(apiRoutes.createProject.body, req.body),
+          typeof res.locals.accountId === "string"
+            ? res.locals.accountId
+            : undefined,
         ),
       ),
   );
   register("listProjects", async (req, res) => {
-    const { page, pageSize } = parse(
+    const { page, pageSize, layout } = parse(
       apiRoutes.listProjects.query,
       queryNumbers(req.query),
     );
-    return res.json(await repository.listProjects(page, pageSize));
+    return res.json(
+      await repository.listProjects(
+        page,
+        pageSize,
+        typeof res.locals.accountId === "string" ? res.locals.accountId : null,
+        layout === "none",
+      ),
+    );
   });
   register("getProject", async (req, res) =>
     res.json(await repository.getDetails(await getProject(req))),
   );
+  register("startDrawing", async (req, res) =>
+    res.json(
+      await repository.startDrawing(
+        (await getProject(req)).id,
+        parse(apiRoutes.startDrawing.body, req.body).starter,
+      ),
+    ),
+  );
+  register("createScannerPairing", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!deps.scannerPairing)
+      throw new ApiError(
+        503,
+        "NOT_IMPLEMENTED",
+        deps.authenticateAccount
+          ? "The scanner handoff domain is not configured."
+          : "Scanner pairing requires the NestLIKE account integration. Open the scanner directly when it is available.",
+      );
+    const projectId = parse(idSchema, req.params.id);
+    const { channel } = parse(apiRoutes.createScannerPairing.body, req.body);
+    const now = Date.now();
+    if (now - pairingWindowStart >= 60_000) {
+      pairingWindowStart = now;
+      pairingRequests.clear();
+    }
+    const network = req.ip ?? "";
+    const count = (pairingRequests.get(network) ?? 0) + 1;
+    pairingRequests.set(network, count);
+    if (count > 60) {
+      res.setHeader(
+        "Retry-After",
+        Math.ceil((60_000 - (now - pairingWindowStart)) / 1000),
+      );
+      throw new ApiError(
+        429,
+        "RATE_LIMITED",
+        "Too many scanner invitations. Try again shortly.",
+      );
+    }
+    res
+      .status(201)
+      .json(
+        apiRoutes.createScannerPairing.responses[201].parse(
+          await deps.scannerPairing(req, projectId, channel),
+        ),
+      );
+  });
   register("patchProject", async (req, res) =>
     res.json(
       await repository.patchProject(
@@ -582,11 +707,39 @@ export function createApp(deps: ApiDependencies) {
   );
 
   register("getJob", async (req, res) => {
+    const scanJob = await deps.scanner?.scans.job(
+      (await getProject(req)).id,
+      parse(idSchema, req.params.jobId),
+    );
+    if (scanJob) {
+      res.locals.jobId = scanJob.id;
+      return res.json(scanJob);
+    }
+    if (res.locals.grant)
+      throw new ApiError(404, "JOB_NOT_FOUND", "Job not found.");
     const { result, jobId } = await getJob(req);
     res.locals.jobId = jobId;
     return res.json(result.job);
   });
   register("retryJob", async (req, res) => {
+    const scanProject = await getProject(req);
+    const scanJobId = parse(idSchema, req.params.jobId);
+    if (await deps.scanner?.scans.job(scanProject.id, scanJobId)) {
+      const { failedAttempt } = parse(apiRoutes.retryJob.body, req.body);
+      res.locals.jobId = scanJobId;
+      return res
+        .status(202)
+        .json(
+          await deps.scanner!.scans.retry(
+            scanProject.id,
+            res.locals.accountId as string,
+            scanJobId,
+            failedAttempt,
+          ),
+        );
+    }
+    if (res.locals.grant)
+      throw new ApiError(404, "JOB_NOT_FOUND", "Job not found.");
     const { project, jobId } = await getJob(req);
     const { failedAttempt } = parse(apiRoutes.retryJob.body, req.body);
     return accepted(
@@ -753,37 +906,63 @@ export function createApp(deps: ApiDependencies) {
       ),
     );
     const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15_000);
+    const authenticate = deps.authenticateAccount;
+    const sessionCheck = authenticate
+      ? setInterval(() => {
+          void authenticate(req).then(
+            (accountId) => {
+              if (accountId !== res.locals.accountId) res.end();
+            },
+            () => res.end(),
+          );
+        }, 60_000)
+      : undefined;
     const closeStream = () => res.end();
     deps.shutdown?.addEventListener("abort", closeStream, { once: true });
     res.on("close", () => {
       clearInterval(heartbeat);
+      clearInterval(sessionCheck);
       unsubscribe();
       deps.shutdown?.removeEventListener("abort", closeStream);
     });
   });
 
+  if (deps.scanner) router.use(scannerRoutes(deps.scanner, enforceUploadRate));
+  if (deps.catalogue)
+    router.use(catalogueRoutes(deps.catalogue, repository, deps.objectPrefix));
   app.use(API_BASE_PATH, router);
   app.use((_req, res) =>
     res.status(404).json({
       error: { code: "INVALID_REQUEST", message: "Route not found." },
     }),
   );
-  const handleError: ErrorRequestHandler = (
-    error: unknown,
-    _req,
-    res,
-    next,
-  ) => {
+  const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {
     if (res.headersSent) {
       next(error);
       return;
     }
     if (error instanceof ApiError) {
+      if (error.status === 429 && !res.hasHeader("Retry-After"))
+        res.setHeader("Retry-After", "2");
       if (error.body.code === "CAD_V3_INVALID_DRAFT")
         log({
           event: "cad.draft_rejected",
           requestId: res.getHeader("X-Request-Id"),
           projectId: res.locals.projectId,
+          details: error.body.details,
+        });
+      // Why a request was refused. Signed-out 401s are routine and left out.
+      if (error.status !== 401)
+        log({
+          event: "http.request_rejected",
+          requestId: res.getHeader("X-Request-Id"),
+          method: req.method,
+          route: res.locals.route ?? req.route?.path,
+          projectId: res.locals.projectId,
+          scanId: res.locals.scanId,
+          status: error.status,
+          code: error.body.code,
+          message: error.body.message,
           details: error.body.details,
         });
       res.status(error.status).json({ error: error.body });

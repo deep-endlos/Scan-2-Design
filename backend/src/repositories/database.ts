@@ -20,11 +20,14 @@ import type {
   StoredJob,
   VersionValidation,
 } from "@scan-design/shared";
+import type { ScanRecord } from "../scan/record.js";
 
 export interface ProjectRecord {
   project: Project;
   sequence: number;
   pendingSourceId?: string;
+  drawStarter?: "rectangle" | "one-bedroom";
+  ownerAccountId?: string;
 }
 
 export interface JobRecord extends StoredJob {
@@ -40,6 +43,7 @@ interface Collections {
   jobs: JobRecord;
   validation_reports: VersionValidation;
   cad_extraction_evidence: CadStoredEvidence;
+  scans: ScanRecord;
 }
 type Collection = keyof Collections;
 
@@ -55,6 +59,9 @@ type Lookup = IndexFields & {
   sourceId?: string;
   status?: Job["status"];
   "document.levels.underlay.assetKey"?: string;
+  ownerAccountId?: string | { $exists: false };
+  currentSourceId?: null;
+  currentFloorplanVersionId?: null;
 };
 interface Row extends IndexFields {
   _id: string;
@@ -108,9 +115,22 @@ const requiredBoolean = { type: Boolean, required: true };
 function writeRow(collection: Collection, value: Collections[Collection]) {
   switch (collection) {
     case "projects": {
-      const { project, sequence, pendingSourceId } = value as ProjectRecord;
+      const {
+        project,
+        sequence,
+        pendingSourceId,
+        drawStarter,
+        ownerAccountId,
+      } = value as ProjectRecord;
       const { id, ...fields } = project;
-      return { _id: id, ...fields, sequence, pendingSourceId };
+      return {
+        _id: id,
+        ...fields,
+        sequence,
+        pendingSourceId,
+        drawStarter,
+        ownerAccountId,
+      };
     }
     case "sources": {
       const { summary, verified, ...fields } = value as SourceRecord;
@@ -143,6 +163,16 @@ function writeRow(collection: Collection, value: Collections[Collection]) {
         sourceId: evidence.ref.sourceId,
       };
     }
+    case "scans": {
+      const scan = value as ScanRecord;
+      return {
+        _id: scan.id,
+        projectId: scan.projectId,
+        active: scan.active,
+        createdAt: scan.createdAt,
+        record: scan,
+      };
+    }
   }
 }
 
@@ -154,16 +184,24 @@ function readRow<K extends Collection>(
   let value: Collections[Collection];
   switch (collection) {
     case "projects": {
-      const { sequence, pendingSourceId, ...project } = fields as Record<
-        string,
-        unknown
-      > &
-        Pick<ProjectRecord, "sequence" | "pendingSourceId">;
+      const {
+        sequence,
+        pendingSourceId,
+        drawStarter,
+        ownerAccountId,
+        ...project
+      } = fields as Record<string, unknown> &
+        Pick<
+          ProjectRecord,
+          "sequence" | "pendingSourceId" | "drawStarter" | "ownerAccountId"
+        >;
       delete project.revision;
       value = {
         project: { ...project, id: _id } as Project,
         sequence,
         pendingSourceId,
+        drawStarter,
+        ownerAccountId,
       };
       break;
     }
@@ -231,6 +269,9 @@ function readRow<K extends Collection>(
       value = fields as CadStoredEvidence;
       break;
     }
+    case "scans":
+      value = (fields as unknown as { record: ScanRecord }).record;
+      break;
   }
   return value as Collections[K];
 }
@@ -264,6 +305,8 @@ export async function createMongoDatabase(
       updatedAt: requiredString,
       sequence: requiredNumber,
       pendingSourceId: String,
+      drawStarter: { type: String, enum: ["rectangle", "one-bedroom"] },
+      ownerAccountId: String,
       revision: Number,
     },
     sources: {
@@ -341,9 +384,18 @@ export async function createMongoDatabase(
       diagnostics: { type: mixed, required: true },
       trace: { type: mixed, required: true },
     },
+    scans: {
+      projectId: requiredString,
+      active: requiredBoolean,
+      createdAt: requiredString,
+      record: { type: mixed, required: true },
+    },
   };
   const indexes = {
-    projects: [[{ createdAt: -1, _id: -1 }, false]],
+    projects: [
+      [{ createdAt: -1, _id: -1 }, false],
+      [{ ownerAccountId: 1, createdAt: -1, _id: -1 }, false],
+    ],
     sources: [
       [{ projectId: 1 }, false],
       [{ expiresAt: 1, _id: 1 }, false],
@@ -355,6 +407,11 @@ export async function createMongoDatabase(
     ],
     validation_reports: [[{ projectId: 1, version: 1, stage: 1 }, true]],
     cad_extraction_evidence: [],
+    scans: [
+      [{ active: 1, _id: 1 }, false],
+      // One live scan intent per project.
+      [{ projectId: 1 }, true, { active: true }],
+    ],
   } as const;
 
   const models = Object.fromEntries(
@@ -363,8 +420,11 @@ export async function createMongoDatabase(
         { _id: requiredString, ...definitions[collection] },
         { versionKey: false, minimize: false },
       );
-      for (const [fields, unique] of indexes[collection])
-        schema.index(fields, { unique });
+      for (const [fields, unique, partial] of indexes[collection])
+        schema.index(fields, {
+          unique,
+          ...(partial ? { partialFilterExpression: partial } : {}),
+        });
       return [
         collection,
         connection.model<Row>("sd_" + collection, schema, "sd_" + collection),

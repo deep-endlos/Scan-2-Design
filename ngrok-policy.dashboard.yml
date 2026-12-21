@@ -1,0 +1,25 @@
+# Use with compose.auth.yaml, SCANNER_DASHBOARD_ENABLED=true and the HTTPS
+# SCANNER_HANDOFF_ORIGIN. Keep the scanner's Bearer header intact.
+# ngrok http 127.0.0.1:8098 --url=<host> --traffic-policy-file ngrok-policy.dashboard.yml
+on_http_request:
+  - expressions:
+      - >-
+        !(req.url.path == '/' ||
+          req.url.path == '/scan-design' ||
+          req.url.path == '/scan-design/' ||
+          req.url.path.startsWith('/scan-design/projects/') ||
+          req.url.path == '/scan-design-icon.svg' ||
+          req.url.path == '/src/cad-source/frame.html' ||
+          req.url.path.startsWith('/cad-fonts/') ||
+          req.url.path == '/pair' ||
+          req.url.path == '/.well-known/apple-app-site-association' ||
+          req.url.path == '/health/ready' ||
+          req.url.path.startsWith('/assets/') ||
+          req.url.path.startsWith('/api/auth/') ||
+          req.url.path.startsWith('/api/user/') ||
+          req.url.path.startsWith('/api/v1/scan-design/') ||
+          req.url.path.startsWith('/scan-design-local/'))
+    actions:
+      - type: deny
+        config:
+          status_code: 404

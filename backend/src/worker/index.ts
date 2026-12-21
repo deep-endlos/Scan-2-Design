@@ -1,5 +1,11 @@
 import { Worker, UnrecoverableError, type RedisConnectionClient } from "bullmq";
-import { getJobQueue, jobPayloadSchema } from "@scan-design/shared";
+import {
+  getJobQueue,
+  jobPayloadSchema,
+  SCAN_JOB_NAME,
+  scanJobPayloadSchema,
+} from "@scan-design/shared";
+import type { createScanProcessor } from "../scan/processor.js";
 import { queueJobGeneration } from "../queues/dispatch.js";
 import {
   createSourceProcessor,
@@ -11,6 +17,7 @@ export interface SourceWorkerOptions {
   // BullMQ needs an instantiated Redis client when hosted by native ESM.
   connection: RedisConnectionClient;
   queuePrefix?: string;
+  processScan?: ReturnType<typeof createScanProcessor>;
   onError?: (details: {
     event: "source_worker_error";
     queue: string;
@@ -23,6 +30,7 @@ export function startSourceWorker({
   dependencies,
   connection,
   queuePrefix,
+  processScan,
   onError = (event) => console.error(JSON.stringify(event)),
 }: SourceWorkerOptions) {
   const processSource = createSourceProcessor({
@@ -36,6 +44,24 @@ export function startSourceWorker({
     const worker = new Worker<unknown>(
       name,
       async (job) => {
+        if (
+          job.name === SCAN_JOB_NAME &&
+          processScan &&
+          name === getJobQueue("dxf-normalize").name
+        ) {
+          const scan = scanJobPayloadSchema.safeParse(job.data);
+          const generation = Number(job.id?.slice(job.id.lastIndexOf("-") + 1));
+          if (
+            !scan.success ||
+            !Number.isSafeInteger(generation) ||
+            job.id !== scan.data.jobId + "-" + generation
+          )
+            throw new UnrecoverableError("INVALID_REQUEST");
+          const result = await processScan(scan.data, generation);
+          if (result.status === "failed")
+            throw new UnrecoverableError(result.code);
+          return result;
+        }
         const parsed = jobPayloadSchema.safeParse(job.data);
         if (
           !parsed.success ||

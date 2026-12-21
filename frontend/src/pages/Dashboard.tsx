@@ -5,10 +5,12 @@ import {
   type Project,
   type PropertyType,
 } from "@scan-design/shared";
-import { errorMessage, request } from "../api/client";
+import { errorMessage, request, RequestError } from "../api/client";
+import { nestlikeAuthConfigured, nestlikeLoginUrl } from "../api/nestlike";
 import { projectPath } from "./routes";
 import { statusLabel } from "../flow/status";
 import { ProjectThumbnail } from "./ProjectThumbnail";
+import { ScannerDialog } from "../flow/ScannerHandoff";
 
 const labels: Record<PropertyType, string> = {
   apartment: "Apartment",
@@ -28,7 +30,10 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
   const [starter, setStarter] = useState<
     "rectangle" | "one-bedroom" | "upload"
   >("upload");
+  const [drawShortcut, setDrawShortcut] = useState(false);
+  const [authNeeded, setAuthNeeded] = useState(false);
   const [formError, setFormError] = useState<string>();
+  const [scanProject, setScanProject] = useState<Project>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,12 +41,50 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
       query: { page, pageSize: 12 },
       signal: controller.signal,
     })
-      .then(setResult)
+      .then((projects) => {
+        if (controller.signal.aborted) return;
+        setResult(projects);
+        setAuthNeeded(false);
+        setScanProject((selected) =>
+          selected &&
+          projects.items.some((project) => project.id === selected.id)
+            ? selected
+            : undefined,
+        );
+      })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setListError(errorMessage(error));
+        if (!controller.signal.aborted) {
+          setListError(errorMessage(error));
+          if (
+            error instanceof RequestError &&
+            [401, 403].includes(error.status)
+          ) {
+            setAuthNeeded(true);
+            setResult(undefined);
+            setScanProject(undefined);
+            setForm(undefined);
+          }
+        }
       });
     return () => controller.abort();
   }, [page, revision]);
+
+  useEffect(() => {
+    if (!authNeeded && !nestlikeAuthConfigured) return;
+    const recheck = () => {
+      if (!document.hidden) {
+        setResult(undefined);
+        setListError(undefined);
+        setRevision((value) => value + 1);
+      }
+    };
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [authNeeded]);
 
   function refresh() {
     setListError(undefined);
@@ -116,12 +159,14 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         <div>
           <p className="eyebrow">Scan To Design</p>
           <h1>Your projects</h1>
-          <p>Draw your own home or import a floor plan to explore it in 3D.</p>
+          <p>Draw, upload or scan your home to explore it in 3D.</p>
           <button
             type="button"
             className="primary"
+            disabled={authNeeded}
             onClick={() => {
               setStarter("rectangle");
+              setDrawShortcut(true);
               edit("new");
             }}
           >
@@ -129,8 +174,10 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
           </button>{" "}
           <button
             type="button"
+            disabled={authNeeded}
             onClick={() => {
               setStarter("upload");
+              setDrawShortcut(false);
               edit("new");
             }}
           >
@@ -156,7 +203,7 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
           <h2 id="project-form-title">
             {form === "new" ? "Create a project" : "Edit project details"}
           </h2>
-          {form === "new" && (
+          {form === "new" && drawShortcut && (
             <div className="starter-options">
               {(["upload", "rectangle", "one-bedroom"] as const).map(
                 (key, i) => (
@@ -259,6 +306,16 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         {listError && (
           <div className="notice error" role="alert">
             {listError}{" "}
+            {authNeeded && nestlikeLoginUrl && (
+              <a
+                href={nestlikeLoginUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="button"
+              >
+                Sign in to NestLIKE
+              </a>
+            )}
             <button type="button" onClick={refresh}>
               Try again
             </button>
@@ -267,7 +324,7 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
         {result?.items.length === 0 && (
           <div className="panel empty">
             <h3>No projects yet</h3>
-            <p>Start from a rectangle, a 1 BHK or an uploaded plan.</p>
+            <p>Choose Draw, Upload or Scan to create a layout.</p>
           </div>
         )}
         {!!result?.items.length && (
@@ -313,6 +370,15 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
                         Edit details
                       </button>
                     )}
+                    {project.status !== "draft" && (
+                      <button
+                        type="button"
+                        aria-label={`Scan house for ${project.name}`}
+                        onClick={() => setScanProject(project)}
+                      >
+                        Scan house
+                      </button>
+                    )}
                   </div>
                 </div>
               </li>
@@ -341,6 +407,16 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
           </nav>
         )}
       </section>
+      {scanProject && (
+        <ScannerDialog
+          id={scanProject.id}
+          replacing={
+            !!scanProject.currentSourceId ||
+            !!scanProject.currentFloorplanVersionId
+          }
+          onClose={() => setScanProject(undefined)}
+        />
+      )}
     </>
   );
 }

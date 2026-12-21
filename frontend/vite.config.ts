@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 
+const api = {
+  target: process.env.SD_API_ORIGIN ?? "http://127.0.0.1:4100",
+  changeOrigin: true,
+};
+// The account routes exist only when the API signs users in itself.
 const proxy = {
-  "/api/v1/scan-design": {
-    target: process.env.SD_API_ORIGIN ?? "http://127.0.0.1:4100",
-    changeOrigin: true,
-  },
+  "/api/v1/scan-design": api,
+  "/api/auth": api,
+  "/api/user": api,
 };
 
 // Opt-in only: comma-separated hostnames (e.g. ".ngrok.app") for temporary tunnels.

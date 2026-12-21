@@ -1,0 +1,30 @@
+# Optional overlay: this service signs users in with NestLIKE's user and session
+# formats and serves the scanner. Uses the existing stack and creates no services.
+#   docker compose -f compose.yaml -f compose.auth.yaml up -d --build
+# To delegate sessions to a running NestLIKE API instead, use compose.nestlike.yaml.
+services:
+  api:
+    # Outbound access for the mail and SMS providers.
+    networks: [sd, edge]
+    environment:
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?set a signing secret of at least 32 characters}
+      AUTH_ACCESS_MINUTES: ${AUTH_ACCESS_MINUTES:-15}
+      AUTH_REFRESH_DAYS: ${AUTH_REFRESH_DAYS:-7}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
+      AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      AUTH_CODE_DELIVERY: ${AUTH_CODE_DELIVERY:-provider}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_SERVICE: ${EMAIL_SERVICE:-}
+      EMAIL_PORT: ${EMAIL_PORT:-}
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      SCANNER_HANDOFF_ORIGIN: ${SCANNER_HANDOFF_ORIGIN:-}
+      SCANNER_DASHBOARD_ENABLED: ${SCANNER_DASHBOARD_ENABLED:-false}
+  frontend:
+    build:
+      args:
+        VITE_SD_WEB_ORIGIN: ${VITE_SD_WEB_ORIGIN:-}
+        VITE_SD_SCANNER_APP_STORE_URL: ${VITE_SD_SCANNER_APP_STORE_URL:-}

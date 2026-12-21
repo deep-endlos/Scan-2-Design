@@ -39,7 +39,7 @@ import {
 } from "@scan-design/shared";
 import { detectRooms, validateFloorplan } from "@scan-design/shared/geometry";
 import { buildSceneModel, buildCadSceneModel } from "@scan-design/shared/scene";
-import { Viewer3D } from "../viewer3d";
+import { Viewer3D, createViewControl } from "../viewer3d";
 import { dashboardPath } from "../pages/routes";
 import { type useAutosave } from "../state/useAutosave";
 import { type Segment } from "../editor2d/cad-tools";
@@ -68,8 +68,14 @@ import {
   type Drawing,
 } from "./model";
 import "./studio.css";
+import {useDesign} from "./DesignStudio";
+import {insideRoom} from "./dimensions";
 
 type Props = {
+  projectId:string;
+  approvedVersion:string|undefined;
+  designing:boolean;
+  switchMode:(design:boolean)=>void;
   name: string;
   save: ReturnType<typeof useAutosave>;
   review: ReactNode;
@@ -84,6 +90,10 @@ type Props = {
   lines: Segment[];
 };
 export default function Studio({
+  projectId,
+  approvedVersion,
+  designing,
+  switchMode,
   name,
   save,
   review,
@@ -182,7 +192,7 @@ export default function Studio({
     : doc.levels[0]!;
   const pending = useMemo(() => pendingReview(original, l), [original, l]);
   const [prompt, setPrompt] = useState(() => pending.total > 0);
-  const showPrompt = prompt && pending.total > 0;
+  const showPrompt = !designing && prompt && pending.total > 0;
   useEffect(() => {
     if (!pending.total) setPrompt(false);
   }, [pending.total]);
@@ -199,7 +209,8 @@ export default function Studio({
 
   const [three, setThree] = useState(false);
   const [sourceOnly, setSourceOnly] = useState(false);
-  const [trace, setTrace] = useState(!!source);
+  const [overlay, setTrace] = useState(!!source && !approvedVersion);
+  const trace=overlay&&!designing;
   const [dimensions, setDimensions] = useState(true);
   const [names, setNames] = useState(true);
   const [ceiling, setCeiling] = useState(false);
@@ -226,9 +237,25 @@ export default function Studio({
   const [preset, setPreset] = useState<{ mode: "orbit" | "top" | "walk" }>({
     mode: "orbit",
   });
+  // The 3D camera as seen from the small plan: it shows the camera and can move it.
+  const viewControl = useMemo(createViewControl, []);
   const [tool, setTool] = useState<Tool>("select");
   const [points, setPoints] = useState<Point[]>([]);
   const [id, select] = useState<string>();
+  const [face, setFace] = useState<{ id: string; side: "A" | "B" }>();
+  const side = face?.id === id ? face?.side : undefined;
+  const design = useDesign(projectId, approvedVersion, l, id, side, select);
+  function mode(next: boolean) {
+    if (design.locked || next === designing) return;
+    choose("select");
+    select(id);
+    setReviewing(false);
+    setSourceOnly(false);
+    setCeilingPlan(false);
+    setTrace(false);
+    setPrompt(false);
+    switchMode(next);
+  }
   const [error, warn] = useState("");
   const [undo, past] = useState<Drawing[]>([]),
     [redo, future] = useState<Drawing[]>([]);
@@ -273,10 +300,11 @@ export default function Studio({
   }, [doc, l, preview]);
   const selection = useMemo<SceneSelection | undefined>(() => {
     const hit = model.scene?.meshes.find((m) => m.metadata.id === id)?.metadata;
+    if(designing&&hit&&(hit.kind==="floor"||hit.kind==="ceiling"))return {kind:"floor",id:hit.id,levelId:hit.levelId};
     if (hit?.kind === "wall")
-      return { kind: "wall", id: hit.id, levelId: hit.levelId };
+      return { kind: "wall", id: hit.id, levelId: hit.levelId,...(designing&&side?{side}:{}) };
     return hit;
-  }, [id, model]);
+  }, [id, model, designing,side]);
   function choose(t: Tool) {
     setTool(t);
     mark(undefined);
@@ -365,6 +393,7 @@ export default function Studio({
     select(key);
   }
   function history(back: boolean) {
+    if(designing)return design.history(back);
     const next = (back ? undo : redo).at(-1);
     if (!next) return;
     setRepairPreview(undefined);
@@ -374,6 +403,10 @@ export default function Studio({
     choose("select");
   }
   function click(p: Point, r: number) {
+    if (designing) {
+      if (tool === "select") select(l.rooms.find(room => insideRoom(room,p))?.id);
+      return;
+    }
     attempt(() => {
       if (tool === "select") {
         select(pick(planLevel, p, r, planCad));
@@ -495,7 +528,7 @@ export default function Studio({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
-        showPrompt ||
+        design.editing || showPrompt ||
         e.defaultPrevented ||
         e.isComposing ||
         (e.target instanceof Element &&
@@ -516,12 +549,24 @@ export default function Studio({
         setCeiling(true);
         return;
       }
+      // In every 3D view WASD moves the camera instead of picking a drawing tool.
       if (
         three &&
-        preset.mode === "walk" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
         ["w", "a", "s", "d"].includes(e.key.toLowerCase())
       )
         return;
+      if (designing) {
+        const key = e.key.toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && ["z", "y"].includes(key)) {
+          e.preventDefault();
+          history(key === "z" && !e.shiftKey);
+        }
+        if (e.key === "Escape") choose("select");
+        return;
+      }
       if (e.key === "Escape") {
         setReviewing(false);
         setRepairPreview(undefined);
@@ -576,7 +621,7 @@ export default function Studio({
       setCeilingPlan(view === "ceiling");
     } else {
       swap(true);
-      setPreset({ mode: view });
+      if (view !== preset.mode || three) setPreset({ mode: view });
     }
   }
   function swap(value: boolean) {
@@ -642,7 +687,7 @@ export default function Studio({
               ? "Set the arc curvature"
               : "Choose the end point";
   return (
-    <div className="fp-studio">
+    <div className={"fp-studio"+(designing?" finish-studio":"")}>
       {showPrompt && (
         <RoomReview pending={pending} close={()=>setPrompt(false)} inspect={inspectPending}>
           {(pending.ceiling || pending.missing.length > 0) && heightControls}
@@ -654,14 +699,18 @@ export default function Studio({
           ‹ &nbsp; Nest<span>LIKE</span>
         </a>
         <strong>{name}</strong>
+        <nav aria-label="Workspace">
+          <button aria-pressed={!designing} disabled={design.locked} onClick={()=>mode(false)}>Floor Plan</button>
+          <button aria-pressed={designing} title={approvedVersion?"Design Studio":"Complete final validation first"} disabled={!approvedVersion||!!correction||blank||repairing||design.locked} onClick={()=>mode(true)}>Design Studio</button>
+        </nav>
         <div>
-          <button disabled={!undo.length} onClick={() => history(true)}>
+          <button disabled={designing?!design.undo:!undo.length} onClick={() => history(true)}>
             ↶ Undo
           </button>
-          <button disabled={!redo.length} onClick={() => history(false)}>
+          <button disabled={designing?!design.redo:!redo.length} onClick={() => history(false)}>
             ↷ Redo
           </button>
-          <button
+          {!designing&&<button
             onClick={() => void save.save()}
             disabled={
               !save.draft ||
@@ -670,14 +719,14 @@ export default function Studio({
             }
           >
             Save
-          </button>
+          </button>}
           <small role="status">
-            {save.phase === "saved"
+            {designing?design.status:save.phase === "saved"
               ? "Saved · v" + save.base?.version
               : save.phase}
           </small>
         </div>
-        <button
+        {!designing&&<button
           className="fp-review"
           aria-expanded={reviewing}
           onClick={() => {
@@ -688,10 +737,10 @@ export default function Studio({
           }}
         >
           Review &amp; validate →
-        </button>
+        </button>}
       </header>
-      <Catalog tool={tool} choose={choose} />
-      <div className="fp-center">
+      {designing?design.catalogue:<Catalog tool={tool} choose={choose} />}
+      <div className="fp-center" inert={design.editing}>
         <div className="fp-controls">
           <button
             aria-pressed={tool === "select"}
@@ -702,7 +751,7 @@ export default function Studio({
           <button aria-pressed={tool === "pan"} onClick={() => choose("pan")}>
             Pan
           </button>
-          {source && (
+          {!designing && source && (
             <button
               aria-pressed={trace && !three}
               onClick={() => {
@@ -790,7 +839,7 @@ export default function Studio({
           </div>
         )}
       </div>
-      <div
+      <div inert={design.editing}
         className={
           "fp-view " +
           (three ? "fp-mini" : "fp-main") +
@@ -808,6 +857,8 @@ export default function Studio({
           </div>
         )}
         <Plan
+          design={design.display}
+          readOnly={designing}
           level={
             draftPreview
               ? {
@@ -834,13 +885,14 @@ export default function Studio({
             floors: floors ?? (trace ? 74 : l.underlay ? 24 : 91),
           }}
           mini={three}
+          viewer={three ? viewControl : undefined}
           tool={tool}
           points={points}
           selected={id}
           click={click}
-          move={move}
-          reshape={reshape}
-          moveLabel={(roomId, point) =>
+          move={designing?()=>{}:move}
+          reshape={designing?undefined:reshape}
+          moveLabel={designing?undefined:(roomId, point) =>
             attempt(() =>
               commit(
                 {
@@ -871,11 +923,14 @@ export default function Studio({
           </button>
         )}
       </div>
-      <div className={"fp-view " + (!three ? "fp-mini" : "fp-main")}>
+      <div inert={design.editing} className={"fp-view " + (!three ? "fp-mini" : "fp-main")}>
         {model.scene ? (
           <Viewer3D
             studio
+            design={design.display}
+            isolate={design.editing}
             preset={preset}
+            control={viewControl}
             camera={cameraSettings}
             display={display}
             exterior={exterior}
@@ -884,7 +939,13 @@ export default function Studio({
             onSectionModeChange={(value) => setCeiling(!value.hideCeilings)}
             scene={model.scene}
             selection={selection ?? null}
-            onPick={(p) => select(p.id)}
+            onPick={(p) => {
+              const face: {id: string; side: "A" | "B"} | undefined = p.kind === "wall" && (p.side === "A" || p.side === "B")
+                ? { id: p.id, side: p.side }
+                : undefined;
+              setFace(face);
+              select(designing && !face && p.kind !== "floor" ? undefined : p.id);
+            }}
           />
         ) : (
           <p>{model.message}</p>
@@ -895,7 +956,8 @@ export default function Studio({
           </button>
         )}
       </div>
-      <div className="fp-side" key={reviewing ? "review" : "properties"}>
+      <div className="fp-side" key={designing?"design":reviewing ? "review" : "properties"}>
+        {designing?design.properties:<>
         {!showPrompt && !reviewing && pending.total>0 && !correction && (
           <button className="fp-pending" onClick={()=>setPrompt(true)}>
             <strong>Review heights &amp; alerts ({pending.total})</strong>
@@ -1193,7 +1255,8 @@ export default function Studio({
             )}
           </div>
         )}
-        <div className="fp-tool">
+        </>}
+        <div className="fp-tool" inert={design.editing}>
           <h3>Display</h3>
           <label>
             Grid

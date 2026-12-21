@@ -55,3 +55,6 @@
 # local ngrok config (may hold an authtoken)
 ngrok.yml
 ngrok-policy.yml
+
+# Local third-party material source packs (CC0 ambientCG); seeded via backend catalogue:seed
+/assets/

@@ -7,7 +7,9 @@ import {
   useState,
 } from "react";
 import { idSchema } from "@scan-design/shared";
+import { AccountGate } from "./AccountGate";
 import { Dashboard } from "./Dashboard";
+import { ScannerFallback } from "./ScannerFallback";
 import { dashboardPath as base, projectPath } from "./routes";
 
 const ProjectPage = lazy(() =>
@@ -15,6 +17,8 @@ const ProjectPage = lazy(() =>
 );
 
 function getRoute(path: string) {
+  if (path === "/pair" || path === "/pair/")
+    return { kind: "scanner-fallback" } as const;
   if (["/", base, base + "/"].includes(path))
     return { kind: "dashboard" } as const;
   const match = /^\/scan-design\/projects\/([^/]+)(\/design-studio)?\/?$/.exec(
@@ -109,23 +113,29 @@ export function App() {
         </div>
       </header>
       <main id="main" tabIndex={-1} className="shell">
-        {route.kind === "dashboard" && <Dashboard onOpen={openProject} />}
-        {route.kind === "project" && (
-          <Suspense fallback={<p role="status">Opening project…</p>}>
-            <ProjectPage
-              key={route.id}
-              id={route.id}
-              studioRoute={route.studio}
-              onStudioPath={(studio) => setStudioPath(route.id, studio)}
-              onDirty={onDirty}
-            />
-          </Suspense>
-        )}
-        {route.kind === "missing" && (
-          <section className="panel">
-            <h1>Page unavailable</h1>
-            <a href={base}>Go to projects</a>
-          </section>
+        {route.kind === "scanner-fallback" ? (
+          <ScannerFallback />
+        ) : (
+          <AccountGate>
+            {route.kind === "dashboard" && <Dashboard onOpen={openProject} />}
+            {route.kind === "project" && (
+              <Suspense fallback={<p role="status">Opening project…</p>}>
+                <ProjectPage
+                  key={route.id}
+                  id={route.id}
+                  studioRoute={route.studio}
+                  onStudioPath={(studio) => setStudioPath(route.id, studio)}
+                  onDirty={onDirty}
+                />
+              </Suspense>
+            )}
+            {route.kind === "missing" && (
+              <section className="panel">
+                <h1>Page unavailable</h1>
+                <a href={base}>Go to projects</a>
+              </section>
+            )}
+          </AccountGate>
         )}
       </main>
     </>

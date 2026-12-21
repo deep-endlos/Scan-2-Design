@@ -25,6 +25,7 @@ import type {
   PatchProjectRequest,
   Project,
   ProjectDetails,
+  ProjectEvent,
   ProjectStatus,
   Publication,
   SaveFloorplanInput,
@@ -40,6 +41,7 @@ import type {
 } from "@scan-design/shared";
 import { ApiError, conflict, invalidTransition } from "../api/errors.js";
 import { canTransition } from "../api/transitions.js";
+import { scanStatusOf } from "../scan/record.js";
 import { emit } from "../queues/events.js";
 import type { ProjectEvents } from "../queues/events.js";
 import type {
@@ -77,7 +79,7 @@ function requireTransition(status: ProjectStatus | null): ProjectStatus {
   return status;
 }
 
-async function currentVersion(db: DataSession, project: Project) {
+export async function currentVersion(db: DataSession, project: Project) {
   if (!project.currentFloorplanVersionId) return null;
   return db.get("floorplan_versions", {
     _id: project.currentFloorplanVersionId,
@@ -85,7 +87,7 @@ async function currentVersion(db: DataSession, project: Project) {
   });
 }
 
-function reportId(floorplanVersionId: string, stage: ValidationStage) {
+export function reportId(floorplanVersionId: string, stage: ValidationStage) {
   return floorplanVersionId + "-" + stage;
 }
 
@@ -162,7 +164,7 @@ async function matchingJob(
   };
 }
 
-async function insertVersion(
+export async function insertVersion(
   db: DataSession,
   record: ProjectRecord,
   sourceId: string,
@@ -204,6 +206,34 @@ async function insertVersion(
 }
 
 import { starterPlan } from "@scan-design/shared/geometry";
+
+async function initializeDrawing(
+  db: DataSession,
+  record: ProjectRecord,
+  starter: NonNullable<CreateProjectRequest["starter"]>,
+): Promise<Project> {
+  const sourceId = "draw_" + randomUUID();
+  const version = await insertVersion(
+    db,
+    record,
+    sourceId,
+    {
+      document: starterPlan(starter),
+      createdBy: "system",
+      changeNote: "Draw from " + starter,
+    },
+    null,
+  );
+  record.drawStarter = starter;
+  return {
+    ...record.project,
+    source: "draw",
+    status: "layout_review",
+    currentSourceId: sourceId,
+    currentFloorplanVersionId: version.id,
+  };
+}
+
 export class ScanRepository
   implements
     CadPublicationRepository,
@@ -215,6 +245,26 @@ export class ScanRepository
     private readonly db: Database,
     private readonly events: ProjectEvents,
   ) {}
+
+  /** Serializes work that must not interleave with other project writes. */
+  withProjectLock<T>(
+    projectId: string,
+    action: TransactionAction<T>,
+  ): Promise<T> {
+    return this.change(projectId, action);
+  }
+
+  getScan({ projectId, scanId }: { projectId: string; scanId: string }) {
+    return this.db.get("scans", { _id: scanId, projectId });
+  }
+
+  listActiveScans() {
+    return this.db.list("scans", { active: true });
+  }
+
+  publishEvent(event: ProjectEvent) {
+    return emit(this.events, event);
+  }
 
   private async change<T>(
     projectId: string,
@@ -247,7 +297,7 @@ export class ScanRepository
     return result.value;
   }
 
-  async createProject(input: CreateProjectRequest) {
+  async createProject(input: CreateProjectRequest, ownerAccountId?: string) {
     const { starter, ...details } = input;
     const project: Project = {
       ...details,
@@ -259,66 +309,119 @@ export class ScanRepository
     };
     if (starter) {
       return this.db.transaction(project.id, async (db) => {
-        const record = { project, sequence: 0 };
-        const sourceId = "draw_" + randomUUID();
-        const version = await insertVersion(
-          db,
-          record,
-          sourceId,
-          {
-            document: starterPlan(starter),
-            createdBy: "system",
-            changeNote: "Draw from " + starter,
-          },
-          null,
-        );
-        Object.assign(project, {
-          source: "draw",
-          status: "layout_review",
-          currentSourceId: sourceId,
-          currentFloorplanVersionId: version.id,
-        });
+        const record: ProjectRecord = { project, sequence: 0, ownerAccountId };
+        record.project = await initializeDrawing(db, record, starter);
         await db.put(
           "projects",
           project.id,
           { createdAt: project.createdAt },
           record,
         );
-        return project;
+        return record.project;
       });
     }
     await this.db.put(
       "projects",
       project.id,
       { createdAt: project.createdAt },
-      { project, sequence: 0 },
+      { project, sequence: 0, ownerAccountId },
     );
     return project;
   }
 
-  async listProjects(page: number, pageSize: number) {
+  startDrawing(
+    projectId: string,
+    starter: NonNullable<CreateProjectRequest["starter"]>,
+  ) {
+    return this.change(projectId, async (db, record) => {
+      const { project } = record;
+      if (
+        project.source === "draw" &&
+        project.currentSourceId &&
+        record.drawStarter === starter
+      )
+        return { project, value: project };
+      if (
+        project.status !== "draft" ||
+        project.currentSourceId ||
+        project.currentFloorplanVersionId ||
+        project.currentJobId
+      )
+        throw invalidTransition("This project already has a layout.");
+      const [scan] = await db.list("scans", { projectId, active: true });
+      if (scan && scanStatusOf(scan) !== "expired")
+        throw new ApiError(
+          409,
+          "SCAN_STATE_CONFLICT",
+          "A house scan is in progress for this project.",
+        );
+      // A staged upload can be abandoned while the project is still a draft.
+      // Its later completion is fenced by the pending source pointer.
+      delete record.pendingSourceId;
+      const updated = await initializeDrawing(db, record, starter);
+      return { project: updated, value: updated };
+    });
+  }
+
+  async listProjects(
+    page: number,
+    pageSize: number,
+    ownerAccountId?: string | null,
+    withoutLayout = false,
+  ) {
     const offset = (page - 1) * pageSize;
+    const owned =
+      ownerAccountId === undefined
+        ? {}
+        : {
+            ownerAccountId: ownerAccountId ?? { $exists: false as const },
+          };
+    // Null also matches an absent field.
+    const scope = withoutLayout
+      ? { ...owned, currentSourceId: null, currentFloorplanVersionId: null }
+      : owned;
     const [rows, total] = await Promise.all([
       Number.isSafeInteger(offset)
-        ? this.db.list(
-            "projects",
-            {},
-            { offset, limit: pageSize, order: "createdAt" },
-          )
+        ? this.db.list("projects", scope, {
+            offset,
+            limit: pageSize,
+            order: "createdAt",
+          })
         : [],
-      this.db.count("projects", {}),
+      this.db.count("projects", scope),
     ]);
     return { items: rows.map((row) => row.project), page, pageSize, total };
   }
 
-  async getProject({ projectId }: { projectId: string }) {
-    return (await this.db.get("projects", { _id: projectId }))?.project ?? null;
+  listScans(projectId: string) {
+    return this.db.list("scans", { projectId });
+  }
+
+  async getProject({
+    projectId,
+    ownerAccountId,
+  }: {
+    projectId: string;
+    ownerAccountId?: string | null;
+  }) {
+    return (
+      (
+        await this.db.get("projects", {
+          _id: projectId,
+          ...(ownerAccountId === undefined
+            ? {}
+            : {
+                ownerAccountId: ownerAccountId ?? { $exists: false as const },
+              }),
+        })
+      )?.project ?? null
+    );
   }
 
   async getDetails(project: Project): Promise<ProjectDetails> {
     const projectId = project.id;
     const [source, job] = await Promise.all([
-      project.currentSourceId && project.source !== "draw"
+      project.currentSourceId && project.source === "upload"
         ? this.getSource({ projectId, sourceId: project.currentSourceId })
         : null,
       project.currentJobId
@@ -688,6 +791,7 @@ export class ScanRepository
       delete updated.currentJobId;
       delete updated.currentFloorplanVersionId;
       delete record.pendingSourceId;
+      delete record.drawStarter;
       return { project: updated, value: updated };
     });
   }

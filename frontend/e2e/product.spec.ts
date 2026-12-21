@@ -62,6 +62,124 @@ async function createProject(page: Page, label: string) {
   ).toBeVisible();
 }
 
+test("scanner handoff offers all layout methods and renders a local desktop QR", async ({ page }) => {
+  const project = {
+    id: "scanner-web-fixture",
+    name: "Scanner web fixture",
+    propertyType: "apartment",
+    source: "upload",
+    status: "draft",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const code = "a".repeat(43);
+  const channels: string[] = [];
+  await page.route("**/api/v1/scan-design/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === API_BASE_PATH + "/projects") {
+      return route.fulfill({ status: request.method() === "POST" ? 201 : 200,
+        json: request.method() === "POST" ? project : { items: [], page: 1, pageSize: 12, total: 0 } });
+    }
+    if (path.endsWith("/scanner-pairing")) {
+      channels.push(request.postDataJSON().channel);
+      return route.fulfill({ status: 201, json: {
+        code, handoffUrl: "https://scanner.example.invalid/pair#code=" + code,
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      } });
+    }
+    if (path.endsWith("/events"))
+      return route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" });
+    if (path.endsWith("/scans/latest"))
+      return route.fulfill({ json: { scan: {
+        projectId: project.id, scanId: "0f8b6c1e-2f4a-4d0b-9a53-1c2d3e4f5a6b", expectedRevision: "r",
+        status: "failed", expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        error: { code: "SCAN_GEOMETRY_INVALID", message: "A room is not closed." },
+      } } });
+    if (path.endsWith("/" + project.id)) return route.fulfill({ json: project });
+    return route.fulfill({ status: 404, json: { error: { code: "INVALID_REQUEST", message: "Unexpected fixture request" } } });
+  });
+  await createProject(page, project.name);
+  await expect(page.getByRole("button", { name: /^Draw Start/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Upload Import/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Scan Capture/ }).click();
+  const qr = page.getByRole("img", { name: /scan to pair this project/i });
+  await expect(qr).toBeVisible();
+  await expect(qr).toHaveAttribute("src", /^data:image\/png;base64,/);
+  expect(channels).toEqual(["qr"]);
+  await expect(page.getByRole("alert")).toContainText(
+    "Your last phone scan couldn’t be used. A room is not closed.",
+  );
+  await page.getByRole("button", { name: /^Draw Start/ }).click();
+  await expect(page.getByRole("heading", { name: "Choose a drawing template" })).toBeVisible();
+  await page.getByRole("button", { name: /^Upload Import/ }).click();
+  await expect(page.getByRole("heading", { name: "Upload a floor plan" })).toBeVisible();
+  await page.goto("/pair#code=" + code);
+  await expect(page.getByRole("heading", { name: "Open the NestLIKE scanner" })).toBeVisible();
+  await expect(page).toHaveURL(/\/pair$/);
+});
+
+test("scanner handoff offers a Universal Link on iOS and handles unavailable pairing", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { get: () => "iPhone" });
+  });
+  const project = {
+    id: "scanner-mobile-fixture",
+    name: "Mobile scanner fixture",
+    propertyType: "apartment",
+    source: "upload",
+    status: "draft",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const code = "b".repeat(43);
+  let calls = 0;
+  await page.route("**/api/v1/scan-design/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/scanner-pairing")) {
+      expect(request.postDataJSON().channel).toBe("universal_link");
+      if (++calls === 1)
+        return route.fulfill({ status: 503, json: { error: { code: "NOT_IMPLEMENTED", message: "Account integration unavailable" } } });
+      return route.fulfill({ status: 201, json: {
+        code, handoffUrl: "https://scanner.example.invalid/pair#code=" + code,
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      } });
+    }
+    if (path.endsWith("/events"))
+      return route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" });
+    return route.fulfill({ json: project });
+  });
+  await page.goto("/scan-design/projects/" + project.id);
+  await page.getByRole("button", { name: /^Scan Capture/ }).click();
+  await expect(page.getByRole("alert")).toContainText("Account integration unavailable");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Open Scanner" })).toHaveAttribute("href", "https://scanner.example.invalid/pair#code=" + code);
+  await expect(page.getByRole("img", { name: /scan to pair this project/i })).toHaveCount(0);
+});
+
+test("scanner app password can be set once from a code account", async ({ page }) => {
+  let password: string | undefined;
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({ json: { user: {
+      email: "asha@example.com", s2dVerified: true, isPasswordSet: !!password,
+    } } }),
+  );
+  await page.route("**/api/user/set-password", (route) => {
+    password = route.request().postDataJSON().password;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.route("**/api/v1/scan-design/**", (route) =>
+    route.fulfill({ json: { items: [], page: 1, pageSize: 12, total: 0 } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Set app password" }).click();
+  await page.getByLabel(/^Password/).fill("a long enough one");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("button", { name: "Set app password" })).toHaveCount(0);
+  expect(password).toBe("a long enough one");
+});
+
 async function dxfFile(beam = false) {
   const drawing = await readFile(
     new URL("../../shared/fixtures/dxf/simple-centerline.dxf", import.meta.url),
@@ -347,7 +465,7 @@ test("DXF resumes, edits and reviews structural suggestions, navigates an issue,
   await acceptModel(page);
   await page.reload();
   await expect(studio(page)).toBeVisible();
-  await page.getByRole("button", { name: "Return to 2D layout" }).click();
+  await page.getByRole("button", { name: "Floor Plan", exact:true }).click();
   await thickness(page, 225);
   await expect(saved(page)).toBeVisible();
   expect((await readProject(page)).status).toBe("model_review");

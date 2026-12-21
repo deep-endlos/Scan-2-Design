@@ -1,4 +1,11 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import {
+  API_BASE_PATH,
+  type DesignState,
+  type CatalogueAsset,
+} from "@scan-design/shared";
+
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
@@ -13,6 +20,26 @@ import type {
   ScenePick,
   ScenePoint,
 } from "@scan-design/shared/contracts";
+
+function finishMaterial(scene: Scene, asset: CatalogueAsset) {
+  const path =
+    API_BASE_PATH + "/catalogue/" + asset.assetId + "/" + asset.revision + "/";
+  const material = new PBRMetallicRoughnessMaterial(path, scene);
+  function map(name: "color" | "normalGL" | "roughness") {
+    const texture = new Texture(path + name, scene, false, true);
+    texture.gammaSpace = name === "color";
+    texture.uScale = 1000 / asset.dimensions.widthMm;
+    texture.vScale = 1000 / asset.dimensions.heightMm;
+    return texture;
+  }
+  material.metallic = 0;
+  material.roughness = 1;
+  material.baseTexture = map("color");
+  if (asset.maps.normalGL) material.normalTexture = map("normalGL");
+  if (asset.maps.roughness)
+    material.metallicRoughnessTexture = map("roughness");
+  return material;
+}
 
 export type MaterialByRole = Partial<Record<SceneMaterialRole, Material>>;
 
@@ -31,6 +58,7 @@ const COLORS: Record<SceneMaterialRole, string> = {
 };
 
 interface ModelState {
+  finishes: Map<string, PBRMetallicRoughnessMaterial>;
   meshes: Map<string, { mesh: Mesh; descriptor: SceneMesh; signature: string }>;
   defaults: Map<SceneMaterialRole, Material>;
 }
@@ -147,14 +175,16 @@ export function applySceneModel(
   scene: Scene,
   model: SceneModel,
   materials: MaterialByRole = {},
+  design?: DesignState,
 ): ReadonlyMap<string, Mesh> {
   let state = states.get(scene);
   if (!state) {
-    state = { meshes: new Map(), defaults: new Map() };
+    state = { finishes: new Map(), meshes: new Map(), defaults: new Map() };
     states.set(scene, state);
   }
 
   const current = new Map<string, Mesh>();
+  const used = new Set<string>();
   for (const descriptor of model.meshes) {
     const previous = state.meshes.get(descriptor.meshId);
     const signature =
@@ -171,6 +201,28 @@ export function applySceneModel(
     mesh.material =
       materials[descriptor.material] ??
       materialFor(scene, state, descriptor.material);
+    const { kind, id, levelId } = descriptor.metadata;
+    const f = design?.finishes.find(
+      (x) =>
+        x.levelId === levelId &&
+        ("roomId" in x
+          ? kind === "floor" && x.roomId === id
+          : descriptor.metadata.kind === "wall" &&
+            x.wallId === id &&
+            x.side === descriptor.metadata.side),
+    );
+    const asset =
+      f &&
+      design?.assets.find(
+        (a) => a.assetId === f.assetId && a.revision === f.revision,
+      );
+    if (asset) {
+      const key = asset.assetId + "/" + asset.revision;
+      used.add(key);
+      if (!state.finishes.has(key))
+        state.finishes.set(key, finishMaterial(scene, asset));
+      mesh.material = state.finishes.get(key)!;
+    }
     state.meshes.set(descriptor.meshId, { mesh, descriptor, signature });
     current.set(descriptor.meshId, mesh);
   }
@@ -179,5 +231,10 @@ export function applySceneModel(
     mesh.dispose();
     state.meshes.delete(id);
   }
+  for (const [key, m] of state.finishes)
+    if (!used.has(key)) {
+      m.dispose(false, true);
+      state.finishes.delete(key);
+    }
   return current;
 }

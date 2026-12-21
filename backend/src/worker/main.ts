@@ -13,6 +13,9 @@ import { createMongoDatabase } from "../repositories/database.js";
 import { ScanRepository } from "../repositories/scan-repository.js";
 import { createS3Storage } from "../storage/s3.js";
 import { reclaimStorage } from "../storage/reclaim.js";
+import { createScanProcessor } from "../scan/processor.js";
+import { createScanService } from "../scan/service.js";
+import { catalogue } from "../catalogue.js";
 import { startSourceWorker } from "./index.js";
 import { startValidationWorker } from "./validate.js";
 import { checkCadRuntime } from "./source/cad.js";
@@ -65,9 +68,31 @@ async function run() {
           }
         : undefined;
     if (cad) await checkCadRuntime(cad);
+    const catalog = catalogue(mongo);
+    const scans = createScanService({
+      repository,
+      storage,
+      prefix: config.S3_OBJECT_PREFIX,
+      presignTtl: config.PRESIGN_TTL_SECONDS,
+      designRevision: async (projectId, versionId) =>
+        (
+          await catalog.designs.findOne(
+            { projectId, versionId },
+            { sort: { revision: -1 } },
+          )
+        )?.revision ?? 0,
+      // The worker only publishes; jobs are queued by the API.
+      dispatch: () => Promise.resolve(),
+    });
     workers.push(
       startSourceWorker({
         ...queue,
+        processScan: createScanProcessor({
+          repository,
+          storage,
+          prefix: config.S3_OBJECT_PREFIX,
+          publish: scans.autoPublish,
+        }),
         dependencies: {
           repository,
           storage,

@@ -1,5 +1,6 @@
 import { navigation } from "./navigation";
 import { measurement } from "./measurement";
+import type { ViewControl } from "./pose";
 import { defaultDisplay, type DisplaySettings } from "./display";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera.js";
 import "@babylonjs/core/Culling/ray.js";
@@ -49,6 +50,7 @@ export function makeViewerRuntime(
   onPick: (pick: ScenePick) => void,
   overlay: SVGSVGElement,
   studio = false,
+  control?: ViewControl,
 ) {
   const engine = new Engine(canvas, true);
   let disposeResize: (() => void) | undefined;
@@ -91,7 +93,8 @@ export function makeViewerRuntime(
     camera.pinchDeltaPercentage = 0.006;
     camera.attachControl(canvas, false);
 
-    const nav = navigation(canvas, camera);
+    const nav = navigation(canvas, camera, studio);
+    control?.attach((at) => nav.place(at));
     const measure = measurement(scene, overlay);
     let display = defaultDisplay;
     const ambient = new HemisphericLight(
@@ -216,6 +219,7 @@ export function makeViewerRuntime(
         }
       }
       scene.render();
+      control?.publish(nav.pose());
     };
     engine.runRenderLoop(render);
 
@@ -284,6 +288,8 @@ export function makeViewerRuntime(
         disposeResize?.();
         canvas.removeEventListener("pointerleave", clearHover);
         engine.stopRenderLoop(render);
+        control?.attach(undefined);
+        control?.publish(undefined);
         camera.detachControl();
         scene.dispose();
         engine.dispose();

@@ -3,6 +3,7 @@ import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera.js";
 import { Vector3, Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { SceneModel } from "@scan-design/shared/contracts";
 import { roomLabelPosition } from "../editor2d/room-label";
+import type { ViewPlacement, ViewPose } from "./pose";
 
 export const defaultCamera = {
   zoomMouse: false,
@@ -51,7 +52,15 @@ function entry(model: SceneModel, roomId?: string) {
   );
 }
 
-export function navigation(canvas: HTMLCanvasElement, orbit: ArcRotateCamera) {
+// Orbit and top-down views pan on WASD / arrows at this many view radii per second.
+const PAN_RADII_PER_SECOND = 0.7;
+const PAN_MIN_SPEED = 1.5;
+
+export function navigation(
+  canvas: HTMLCanvasElement,
+  orbit: ArcRotateCamera,
+  studio = false,
+) {
   const scene = orbit.getScene();
   const walk = new UniversalCamera("scan-design:walk", Vector3.Zero(), scene);
   walk.inputs.clear();
@@ -114,7 +123,7 @@ export function navigation(canvas: HTMLCanvasElement, orbit: ArcRotateCamera) {
       return;
     }
     if (
-      !walking() ||
+      !(walking() || studio) ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
@@ -159,11 +168,28 @@ export function navigation(canvas: HTMLCanvasElement, orbit: ArcRotateCamera) {
   window.addEventListener("blur", reset, options);
   scene.onDisposeObservable.addOnce(() => controller.abort());
   scene.onBeforeRenderObservable.add(() => {
-    if (!walking() || !keys.size) return;
+    if (!keys.size) return;
     const pressed = (a: string, b: string) =>
       Number(keys.has(a) || keys.has(b));
     const f = pressed("w", "arrowup") - pressed("s", "arrowdown");
     const r = pressed("d", "arrowright") - pressed("a", "arrowleft");
+    if (!walking()) {
+      // Slide the point the camera circles across the floor, relative to the
+      // way the camera faces. In the top-down view W is up the screen.
+      if (!studio || (!f && !r)) return;
+      const speed =
+        (settings.speed / 100) *
+        Math.max(PAN_MIN_SPEED, orbit.radius * PAN_RADII_PER_SECOND);
+      const pan =
+        (speed * Math.min(0.1, scene.getEngine().getDeltaTime() / 1000)) /
+        Math.max(1, Math.hypot(f, r));
+      const fx = -Math.cos(orbit.alpha),
+        fz = -Math.sin(orbit.alpha);
+      pivot = undefined;
+      orbit.target.x += (fx * f + fz * r) * pan;
+      orbit.target.z += (fz * f - fx * r) * pan;
+      return;
+    }
     const step =
       (((1.8 * settings.speed) / 100) *
         Math.min(0.1, scene.getEngine().getDeltaTime() / 1000)) /
@@ -223,6 +249,40 @@ export function navigation(canvas: HTMLCanvasElement, orbit: ArcRotateCamera) {
     },
     clearPivot() {
       pivot = undefined;
+    },
+    /** Camera position and heading in plan millimetres (see ViewPose). */
+    pose(): ViewPose {
+      if (walking())
+        return {
+          mode: "walk",
+          x: walk.position.x * 1000,
+          y: walk.position.z * 1000,
+          heading: Math.PI / 2 - walk.rotation.y,
+          fov: walk.fov,
+        };
+      return {
+        mode: "orbit",
+        x: orbit.target.x * 1000,
+        y: orbit.target.z * 1000,
+        heading: Math.atan2(-Math.sin(orbit.alpha), -Math.cos(orbit.alpha)),
+        fov: orbit.fov,
+      };
+    },
+    /** Moves the walker, or the point an orbiting camera looks at. */
+    place({ x, y, heading }: ViewPlacement) {
+      pivot = undefined;
+      if (walking()) {
+        if (x !== undefined) walk.position.x = x / 1000;
+        if (y !== undefined) walk.position.z = y / 1000;
+        if (heading !== undefined) walk.rotation.y = Math.PI / 2 - heading;
+        return;
+      }
+      if (x !== undefined) orbit.target.x = x / 1000;
+      if (y !== undefined) orbit.target.z = y / 1000;
+      if (heading !== undefined && !settings.locked) {
+        orbit.alpha = Math.atan2(-Math.sin(heading), -Math.cos(heading));
+        orbit.inertialAlphaOffset = 0;
+      }
     },
   };
 }
