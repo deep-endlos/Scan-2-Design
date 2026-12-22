@@ -35,27 +35,32 @@ export function FloorPatterns({
         }
       >
         <defs>
-          {design.assets.map((a) => (
-            <pattern
-              key={a.assetId + a.revision}
-              id={a.assetId + "-" + a.revision}
-              patternUnits="userSpaceOnUse"
-              width={a.dimensions.widthMm}
-              height={a.dimensions.heightMm}
-            >
-              <image
-                href={fileUrl(a, "color")}
+          {design.assets
+            .filter((a) => a.maps.color)
+            .map((a) => (
+              <pattern
+                key={a.assetId + a.revision}
+                id={a.assetId + "-" + a.revision}
+                patternUnits="userSpaceOnUse"
                 width={a.dimensions.widthMm}
                 height={a.dimensions.heightMm}
-                preserveAspectRatio="none"
-              />
-            </pattern>
-          ))}
+              >
+                <image
+                  href={fileUrl(a, "color")}
+                  width={a.dimensions.widthMm}
+                  height={a.dimensions.heightMm}
+                  preserveAspectRatio="none"
+                />
+              </pattern>
+            ))}
         </defs>
         {l.rooms.map((room) => {
           const f = design.finishes.find(
             (f) => "roomId" in f && f.roomId === room.id && f.levelId === l.id,
           );
+          const color = design.assets.find(
+            (a) => a.assetId === f?.assetId && a.revision === f.revision,
+          )?.color;
           return (
             <path
               key={room.id}
@@ -67,7 +72,10 @@ export function FloorPatterns({
                     "M" + ring.map((p) => p.x + "," + -p.y).join("L") + "Z",
                 )
                 .join(" ")}
-              fill={f ? "url(#" + f.assetId + "-" + f.revision + ")" : "none"}
+              fill={
+                color ??
+                (f ? "url(#" + f.assetId + "-" + f.revision + ")" : "none")
+              }
               fillOpacity={opacity}
             />
           );

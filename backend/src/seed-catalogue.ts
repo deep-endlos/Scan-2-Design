@@ -1,24 +1,30 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { createCanvas, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
 import { createConnection } from "mongoose";
 import type { CatalogueAsset, AssetFile } from "@scan-design/shared";
 import { catalogue, fileKey } from "./catalogue.js";
+import {
+  categoryRows,
+  slugOf,
+  solidColours,
+  solidRevision,
+} from "./catalogue-data.js";
 import { readConfig } from "./config.js";
 import { createS3Storage } from "./storage/s3.js";
 
 const manifest = [
   {
     name: "Tiles043",
-    category: "Floor Tiles",
+    category: "Floor tiles",
     target: "floor",
     revision: 1,
     repeat: 2000,
   },
   {
     name: "WoodFloor007",
-    category: "Wooden Flooring",
+    category: "Wooden flooring",
     target: "floor",
     revision: 1,
     repeat: 2000,
@@ -31,25 +37,59 @@ const manifest = [
     repeat: 1000,
   },
 ] as const;
+// Sizes come from scripts/catalogue-preview.mjs, which also makes the thumbnail.
+const models = [
+  {
+    file: "lv-ct-001-02",
+    name: "Round Coffee Table",
+    category: "Coffee tables",
+    revision: 1,
+    size: { widthMm: 600, heightMm: 400, depthMm: 600 },
+  },
+  {
+    file: "lv-st-001",
+    name: "Side Table with Shelves",
+    category: "Side tables",
+    revision: 1,
+    size: { widthMm: 450, heightMm: 600, depthMm: 600 },
+  },
+] as const;
 const config = readConfig();
 const storage = createS3Storage(config);
 const root = resolve(
   process.argv[2] ?? "../assets/sources/materials/ambientcg",
 );
+const modelRoot = resolve(
+  process.argv[3] ?? "../assets/sources/models/nestlike",
+);
+async function storeFile(bytes: Buffer, mime: string) {
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  await storage.writeVerifiedObject(
+    fileKey(config.S3_OBJECT_PREFIX, sha256),
+    bytes,
+    mime,
+  );
+  return { sha256, mime };
+}
 async function store(
   bytes: Buffer,
   widthPx: number,
   heightPx: number,
   colorSpace: NonNullable<AssetFile["colorSpace"]>,
 ) {
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const mime = "image/jpeg";
-  await storage.writeVerifiedObject(
-    fileKey(config.S3_OBJECT_PREFIX, sha256),
-    bytes,
-    mime,
-  );
-  return { sha256, mime, widthPx, heightPx, colorSpace };
+  return {
+    ...(await storeFile(bytes, "image/jpeg")),
+    widthPx,
+    heightPx,
+    colorSpace,
+  };
+}
+async function thumbnailOf(
+  paint: (context: SKRSContext2D, size: number) => void,
+) {
+  const canvas = createCanvas(256, 256);
+  paint(canvas.getContext("2d"), 256);
+  return store(canvas.toBuffer("image/jpeg", 88), 256, 256, "srgb");
 }
 const connection = await createConnection(config.MONGODB_URI).asPromise();
 try {
@@ -57,13 +97,79 @@ try {
   await assets.createIndex({ assetId: 1, revision: -1 }, { unique: true });
   await categories.createIndex({ id: 1 }, { unique: true });
   await collections.createIndex({ id: 1 }, { unique: true });
-  await categories.updateOne(
-    { id: "finishes" },
-    { $set: { name: "Finishes", parentId: null } },
-    { upsert: true },
-  );
+  const publish = async (
+    record: CatalogueAsset,
+    collection: { id: string; name: string },
+  ) => {
+    if (!tree.some((c) => c.id === record.categoryId))
+      throw new Error("Unknown category " + record.categoryId);
+    await assets.updateOne(record, { $setOnInsert: record }, { upsert: true });
+    await collections.updateOne(
+      { id: collection.id },
+      {
+        $set: { name: collection.name },
+        $addToSet: { assetIds: record.assetId },
+      },
+      { upsert: true },
+    );
+    console.log(record.name, "revision", record.revision);
+  };
+  const tree = categoryRows();
+  for (const { id, ...category } of tree)
+    await categories.updateOne({ id }, { $set: category }, { upsert: true });
+
+  for (const [family, colours] of Object.entries(solidColours))
+    for (const [name, color] of Object.entries(colours))
+      await publish(
+        {
+          assetId: "solid-" + slugOf(name),
+          revision: solidRevision,
+          name,
+          categoryId: slugOf(family),
+          type: "pbr",
+          targets: ["floor", "wall"],
+          thumbnail: await thumbnailOf((context, size) => {
+            context.fillStyle = color;
+            context.fillRect(0, 0, size, size);
+          }),
+          color,
+          maps: {},
+          // Nominal. A solid colour has no repeat.
+          dimensions: { widthMm: 1000, heightMm: 1000, estimated: true },
+          source: { creator: "Scan To Design", license: "Generated colour" },
+        },
+        { id: "pastel-colours", name: "Pastel colours" },
+      );
+
+  for (const { file, name, category, revision, size } of models) {
+    const image = await loadImage(
+      await readFile(resolve(modelRoot, file + ".jpg")),
+    );
+    await publish(
+      {
+        assetId: file,
+        revision,
+        name,
+        categoryId: slugOf(category),
+        type: "furniture",
+        targets: [],
+        thumbnail: await thumbnailOf((context, edge) =>
+          context.drawImage(image, 0, 0, edge, edge),
+        ),
+        model: await storeFile(
+          await readFile(resolve(modelRoot, file + ".glb")),
+          "model/gltf-binary",
+        ),
+        maps: {},
+        dimensions: { ...size, estimated: false },
+        source: { creator: "Supplied model", license: "Rights not recorded" },
+      },
+      { id: "furniture-models", name: "Furniture models" },
+    );
+  }
+
   for (const { name, category, target, revision, repeat } of manifest) {
-    const categoryId = category.toLowerCase().replaceAll(" ", "-");
+    const categoryId = slugOf(category);
     const assetId = "ambientcg-" + name.toLowerCase();
     const maps: CatalogueAsset["maps"] = {};
     const pack = name + "_2K-JPG";
@@ -90,13 +196,8 @@ try {
         key === "color" ? "srgb" : "linear",
       );
       if (key === "color") {
-        const canvas = createCanvas(256, 256);
-        canvas.getContext("2d").drawImage(image, 0, 0, 256, 256);
-        thumbnail = await store(
-          canvas.toBuffer("image/jpeg", 88),
-          256,
-          256,
-          "srgb",
+        thumbnail = await thumbnailOf((context, size) =>
+          context.drawImage(image, 0, 0, size, size),
         );
       }
     }
@@ -118,18 +219,7 @@ try {
         licenseUrl: "https://docs.ambientcg.com/license/",
       },
     };
-    await categories.updateOne(
-      { id: categoryId },
-      { $set: { name: category, parentId: "finishes" } },
-      { upsert: true },
-    );
-    await assets.updateOne(record, { $setOnInsert: record }, { upsert: true });
-    await collections.updateOne(
-      { id: "ambientcg" },
-      { $set: { name: "ambientCG" }, $addToSet: { assetIds: assetId } },
-      { upsert: true },
-    );
-    console.log(name, "revision", revision);
+    await publish(record, { id: "ambientcg", name: "ambientCG" });
   }
 } finally {
   await connection.close();

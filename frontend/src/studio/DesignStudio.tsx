@@ -176,9 +176,9 @@ export function useDesign(
     },
     catalogue: (
       <CatalogueSidebar
-        target={wall ? "wall" : "floor"}
+        target={wall ? "wall" : room ? "floor" : undefined}
         current={material}
-        busy={busy || !target || !state}
+        busy={busy || !state}
         onApply={apply}
       />
     ),
@@ -226,11 +226,34 @@ export function useDesign(
               <>
                 <img src={fileUrl(material, "thumbnail")} alt={material.name} />
                 <strong>{material.name}</strong>
-                <span>
-                  {material.dimensions.estimated ? "≈ " : ""}
-                  {material.dimensions.widthMm} × {material.dimensions.heightMm}{" "}
-                  mm repeat
-                </span>
+                {material.color ? (
+                  <span>Solid colour · {material.color.toUpperCase()}</span>
+                ) : (
+                  <span>
+                    {material.dimensions.estimated ? "≈ " : ""}
+                    {material.dimensions.widthMm} ×{" "}
+                    {material.dimensions.heightMm} mm repeat
+                  </span>
+                )}
+                {material.source.url && (
+                  <small>
+                    <a
+                      href={material.source.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {material.source.creator}
+                    </a>{" "}
+                    ·{" "}
+                    <a
+                      href={material.source.licenseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {material.source.license}
+                    </a>
+                  </small>
+                )}
                 <button disabled={busy} onClick={() => apply(null)}>
                   Remove finish
                 </button>

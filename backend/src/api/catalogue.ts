@@ -24,6 +24,11 @@ const change = z.union([
   z.strictObject({ ...common, wallId: idSchema, side: z.enum(["A", "B"]) }),
 ]);
 const projection = { _id: 0 };
+const latest = [
+  { $sort: { assetId: 1, revision: -1 } },
+  { $group: { _id: "$assetId", latest: { $first: "$$ROOT" } } },
+  { $replaceWith: "$latest" },
+];
 export function catalogueRoutes(
   { db, read }: CatalogueServices,
   repository: ScanRepository,
@@ -43,18 +48,22 @@ export function catalogueRoutes(
     );
     const tree = await categories
       .find({}, { projection })
-      .sort({ name: 1 })
+      .sort({ order: 1, name: 1 })
       .toArray();
     const groups = await collections.find({}, { projection }).toArray();
     const ids = new Set([category]);
     if (category)
       for (const parent of ids)
         for (const node of tree) if (node.parentId === parent) ids.add(node.id);
-    const items = await assets
-      .aggregate<CatalogueAsset>([
-        { $sort: { assetId: 1, revision: -1 } },
-        { $group: { _id: "$assetId", latest: { $first: "$$ROOT" } } },
-        { $replaceWith: "$latest" },
+    const counts = await assets
+      .aggregate<{ _id: string; count: number }>([
+        ...latest,
+        { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+      ])
+      .toArray();
+    const [page] = await assets
+      .aggregate<{ items: CatalogueAsset[]; total: { count: number }[] }>([
+        ...latest,
         {
           $match: {
             ...(category ? { categoryId: { $in: [...ids] } } : {}),
@@ -76,17 +85,32 @@ export function catalogueRoutes(
               : {}),
           },
         },
-        { $sort: { name: 1, assetId: 1 } },
-        { $skip: offset },
-        { $limit: 25 },
-        { $project: projection },
+        {
+          $facet: {
+            items: [
+              {
+                $set: {
+                  order: {
+                    $indexOfArray: [tree.map((c) => c.id), "$categoryId"],
+                  },
+                },
+              },
+              { $sort: { order: 1, name: 1, assetId: 1 } },
+              { $skip: offset },
+              { $limit: 24 },
+              { $project: { ...projection, order: 0 } },
+            ],
+            total: [{ $count: "count" }],
+          },
+        },
       ])
       .toArray();
     res.json({
       categories: tree,
       collections: groups,
-      items: items.slice(0, 24),
-      more: items.length > 24,
+      items: page?.items ?? [],
+      total: page?.total[0]?.count ?? 0,
+      counts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
     });
   });
   router.get("/catalogue/:assetId/:revision/:file", async (req, res) => {
@@ -96,6 +120,7 @@ export function catalogueRoutes(
         revision: z.coerce.number().int().positive(),
         file: z.enum([
           "thumbnail",
+          "model",
           "color",
           "normalGL",
           "roughness",
@@ -106,7 +131,10 @@ export function catalogueRoutes(
       req.params,
     );
     const asset = await assets.findOne({ assetId, revision });
-    const blob = file === "thumbnail" ? asset?.thumbnail : asset?.maps[file];
+    const blob =
+      file === "thumbnail" || file === "model"
+        ? asset?.[file]
+        : asset?.maps[file];
     if (!blob)
       throw new ApiError(404, "INVALID_REQUEST", "Catalogue file unavailable.");
     const stream = await read(fileKey(prefix, blob.sha256));
@@ -162,7 +190,10 @@ export function catalogueRoutes(
           ...asset,
           type: "pbr",
           targets: target,
-          "maps.color": { $exists: true },
+          $or: [
+            { "maps.color": { $exists: true } },
+            { color: { $exists: true } },
+          ],
         }))
       )
         throw new ApiError(

@@ -34,6 +34,10 @@ function finishMaterial(scene: Scene, asset: CatalogueAsset, offline: boolean) {
   }
   material.metallic = 0;
   material.roughness = 1;
+  if (asset.color) {
+    material.baseColor = Color3.FromHexString(asset.color).toLinearSpace();
+    return material;
+  }
   // Cycles resolves the pinned revision from RustFS without a browser texture readback.
   if (offline) return material;
   material.baseTexture = map("color");
