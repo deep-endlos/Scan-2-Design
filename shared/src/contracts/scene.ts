@@ -3,6 +3,7 @@ import { idSchema, type FloorplanDocument } from "./floorplan.js";
 
 export const sceneMaterialRoleSchema = z.enum([
   "wall",
+  "skirting",
   "floor",
   "ceiling",
   "column",

@@ -1,4 +1,5 @@
 import { pendingReview, RoomReview } from "./RoomReview";
+import { RenderPanel } from "./RenderPanel";
 import { NicheFields,NicheInspector } from "./NicheFields";
 import { defaultNiche } from "./niche";
 import { ViewBar, shortcuts, type View } from "./ViewBar";
@@ -208,6 +209,7 @@ export default function Studio({
       : planCad;
 
   const [three, setThree] = useState(false);
+  const [rendering,setRendering]=useState(false);
   const [sourceOnly, setSourceOnly] = useState(false);
   const [overlay, setTrace] = useState(!!source && !approvedVersion);
   const trace=overlay&&!designing;
@@ -255,6 +257,7 @@ export default function Studio({
     setTrace(false);
     setPrompt(false);
     switchMode(next);
+    setRendering(false);
   }
   const [error, warn] = useState("");
   const [undo, past] = useState<Drawing[]>([]),
@@ -726,6 +729,10 @@ export default function Studio({
               : save.phase}
           </small>
         </div>
+        {designing && <button className="fp-review" aria-pressed={rendering} disabled={design.locked} onClick={()=>{
+          if(!rendering && !three){swap(true);setPreset({mode:"walk"});}
+          setRendering(!rendering);
+        }}>{rendering?"Back to finishes":"Render"}</button>}
         {!designing&&<button
           className="fp-review"
           aria-expanded={reviewing}
@@ -739,7 +746,7 @@ export default function Studio({
           Review &amp; validate →
         </button>}
       </header>
-      {designing?design.catalogue:<Catalog tool={tool} choose={choose} />}
+      {designing?(rendering?null:design.catalogue):<Catalog tool={tool} choose={choose} />}
       <div className="fp-center" inert={design.editing}>
         <div className="fp-controls">
           <button
@@ -957,7 +964,7 @@ export default function Studio({
         )}
       </div>
       <div className="fp-side" key={designing?"design":reviewing ? "review" : "properties"}>
-        {designing?design.properties:<>
+        {designing&&rendering?<RenderPanel projectId={projectId} control={viewControl} design={design.display} ready={three&&!design.locked}/>:designing?design.properties:<>
         {!showPrompt && !reviewing && pending.total>0 && !correction && (
           <button className="fp-pending" onClick={()=>setPrompt(true)}>
             <strong>Review heights &amp; alerts ({pending.total})</strong>

@@ -39,6 +39,7 @@ interface ApiDependencies {
   scanner?: ScannerServices;
   scannerPairing?: ScannerPairingIssuer;
   catalogue?: CatalogueServices;
+  renderRouter?: express.Router;
   repository: ScanRepository;
   storage: UploadStorage;
   dispatch: (record: JobRecord) => Promise<void>;
@@ -959,6 +960,7 @@ export function createApp(deps: ApiDependencies) {
   });
 
   if (deps.scanner) router.use(scannerRoutes(deps.scanner, enforceUploadRate));
+  if (deps.renderRouter) router.use(deps.renderRouter);
   if (deps.catalogue)
     router.use(catalogueRoutes(deps.catalogue, repository, deps.objectPrefix));
   app.use(API_BASE_PATH, router);

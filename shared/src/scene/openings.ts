@@ -23,7 +23,6 @@ export function openingMeshes(
   at: (along: number, across: number) => Pair,
 ): SceneMesh[] {
   const { start, end, bottom, top, opening } = cut;
-  if (opening.kind !== "door" && opening.kind !== "window") return [];
   const width = end - start;
   const height = top - bottom;
   const middle = (start + end) / 2;
@@ -66,6 +65,34 @@ export function openingMeshes(
     };
   }
 
+  // Room floors end at the interior faces. Bridge only the clear wall cut,
+  // borrowing the adjacent floor's finish and world UVs without editing rooms.
+  const thresholds: SceneMesh[] = [];
+  if (bottom === 0 && opening.kind !== "window") {
+    const half = wallThickness / 2;
+    const host = roomAt(half + 1) ?? roomAt(-half - 1);
+    const surface = triangulateSurface(
+      {
+        name: host ? "floor:" + host.id : name,
+        metadata: host
+          ? { kind: "floor", id: host.id, levelId: level.id }
+          : metadata,
+        material: "floor",
+      },
+      [
+        [
+          [start, -half],
+          [end, -half],
+          [end, half],
+          [start, half],
+        ],
+      ],
+      ([along, across]) => project(along, across, 0),
+      { x: 0, y: 1, z: 0 },
+    );
+    if (surface) thresholds.push({ ...surface, meshId: meshId("threshold") });
+  }
+  if (opening.kind !== "door" && opening.kind !== "window") return thresholds;
   if (opening.kind === "window") {
     const bay =
       opening.windowStyle === "bay"
@@ -159,6 +186,7 @@ export function openingMeshes(
   const leafHeight = height - 2 * clearance;
   if (swing === "sliding") {
     return [
+      ...thresholds,
       box(
         "leaf-end",
         "door",
@@ -173,9 +201,13 @@ export function openingMeshes(
   }
 
   function entersRoom(side: number) {
-    const [x, y] = at(middle, side * (wallThickness / 2 + width / 4));
+    return !!roomAt(side * (wallThickness / 2 + width / 4));
+  }
+
+  function roomAt(across: number) {
+    const [x, y] = at(middle, across);
     const point = { x, y };
-    return level.rooms.some(
+    return level.rooms.find(
       ({ polygon, holes }) =>
         strictlyInside(point, polygon) &&
         !holes?.some((hole) => strictlyInside(point, hole)),
@@ -219,5 +251,5 @@ export function openingMeshes(
       ),
     );
   }
-  return leaves;
+  return [...thresholds, ...leaves];
 }

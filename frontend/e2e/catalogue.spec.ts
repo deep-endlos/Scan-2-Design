@@ -48,18 +48,37 @@ test("browse, preview and persist floor and wall finishes in the unified workspa
     .getByRole("button", { name: "Design Studio", exact: true })
     .click();
   const sidebar = page.getByRole("complementary", { name: "Catalogue" });
-  await sidebar.getByRole("button", { name: "Finishes" }).click();
+  const category = (name: string) =>
+    sidebar.getByRole("navigation").getByRole("button", { name, exact: true });
+  const items = sidebar.locator("article");
+  await expect(items).toHaveCount(24);
+  await sidebar.getByRole("button", { name: "Next page" }).click();
+  await expect(sidebar.locator("footer")).toContainText("2 / 2");
+  await category("Living room").click();
+  await expect(items).toHaveCount(2);
+  await category("Side tables").click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("450 × 600 × 600 mm");
+  await expect(items.getByRole("button")).toBeDisabled();
+  const model = await request.get(
+    "/api/v1/scan-design/catalogue/lv-st-001/1/model",
+  );
+  expect(model.headers()["content-type"]).toContain("model/gltf-binary");
+  expect((await model.body()).subarray(0, 4).toString()).toBe("glTF");
+  await category("Bedroom").click();
+  await expect(sidebar.getByText("No items here yet.")).toBeVisible();
+  await category("Wallpaper").click();
   await expect(
-    sidebar.getByRole("button", { name: "Wallpaper002C" }),
+    items.getByRole("button", { name: "Wallpaper002C" }),
   ).toBeDisabled();
-  await sidebar.getByRole("button", { name: "Floor Tiles" }).click();
-  await expect(sidebar.locator("article")).toHaveCount(1);
-  await sidebar.getByRole("button", { name: "Finishes" }).click();
+  await category("Floor tiles").click();
+  await expect(items).toHaveCount(1);
+  await category("Finishes").click();
   await sidebar.getByRole("searchbox").fill("wood");
   await expect(
     sidebar.getByRole("button", { name: "WoodFloor007" }),
   ).toBeVisible();
-  await expect(sidebar.locator("article")).toHaveCount(1);
+  await expect(items).toHaveCount(1);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const props = page.locator(".finish-actions");
@@ -70,7 +89,8 @@ test("browse, preview and persist floor and wall finishes in the unified workspa
     expect(status).toContainText("r" + revision);
   const design = async () => (await request.get(url + "/design")).json();
   await sidebar.getByRole("searchbox").fill("");
-  await expect(sidebar.locator("article")).toHaveCount(3);
+  await sidebar.getByRole("button", { name: "ambientCG" }).click();
+  await expect(items).toHaveCount(3);
   await button("3D").click();
   await expect(canvas).toBeVisible();
   await button("Fit to model").click();
@@ -183,5 +203,15 @@ test("browse, preview and persist floor and wall finishes in the unified workspa
   await button("Remove finish").click();
   await saved(6);
   await expect(page.locator(".finish-plan path[fill^=url]")).toHaveCount(1);
+  await category("Solid colours").click();
+  await category("Greens").click();
+  await expect(items).toHaveCount(4);
+  await button("Sage").click();
+  await saved(7);
+  await expect(page.locator('.finish-plan path[fill="#c5d3bc"]')).toHaveCount(
+    1,
+  );
+  await expect(props).toContainText("#C5D3BC");
+  await page.screenshot({ path: testInfo.outputPath("solid.png") });
   expect(errors).toEqual([]);
 });

@@ -112,3 +112,12 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - LibreDWG 0.15 often exits 0 with metadata diagnostics (unstable classes, unresolved handles, reads past the final index). In qualification only, the worker tolerates those, but never messages naming entity loss, truncation or corruption, and never overruns before end of file. A tolerated conversion must keep the identical set of graphic record handles (model space and nested blocks) through ezdxf normalization, or the DWG is rejected. Dynamic block editing is outside this workflow. These checks cannot prove the converter preserved every original DWG object.
 
 - The user approved local binary DXF conversion in addition to DWG. The local qualification stack accepts AutoCAD DWG revisions from R14 through AC1032 and converts binary DXF in the sandbox. Earlier tests found legacy geometry loss when targeting R2018 directly, so R14 and R2000 now use an R2000 intermediate. Require independent DWG/DXF comparisons before enabling production support.
+
+## Renderer V1
+
+- Only saved, approved Design Studio revisions are eligible. The renderer always includes ceilings and the complete architecture. The frame uses the active camera in metres and a vertical field of view at 16:9.
+- The initial CPU presets use 8 samples at 512 by 288 and 48 samples at 1024 by 576. OpenImageDenoise runs for both. Catalogue repeat sizes inherit the estimates on the existing asset revisions.
+- The local gallery shows the 50 most recent requests for the project. A user can submit another still after failure. No automatic image deletion is configured.
+- A floor-level passage borrows the floor finish on the positive wall side when available, falling back to the opposite room. This affects rendering only. The daylight preset uses a fixed Garden Nook environment and the interactive viewport retains its existing lights.
+- Straight interior wall bases use 80 by 12 mm painted skirting as visual trim. The daylight direction is an artistic preset, with no assumed geographic location or time of day.
+- Daylight stills favour a well lit room over physical accuracy: softened sun, invisible ceiling fill and automatic exposure. The watermark reads NestLIKE, matching the product name, and is part of every stored image. Night lighting and 360 degree panoramas are deferred.

@@ -67,3 +67,22 @@ COPY backend/test/cad/dwg/worker.mjs test/cad/dwg/worker.mjs
 RUN --network=none node test/cad/dwg/worker.mjs
 
 FROM cad-worker-base AS cad-worker
+
+FROM python:3.11-slim-bookworm@sha256:239247b4474bd06f64928957080b8b3f0e6b889288c1d1c9cbe77ad489628254 AS cycles
+RUN apt-get update && apt-get install -y --no-install-recommends libx11-6 libxxf86vm1 libxfixes3 libxi6 libxrender1 libxkbcommon0 libsm6 libgl1 libgomp1 && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir bpy==4.5.3 numpy==1.26.4 && python -c "import bpy;print(bpy.app.version)"
+
+FROM build AS exporter
+COPY frontend/package*.json ./frontend/
+RUN --mount=type=cache,target=/root/.npm npm --prefix frontend ci --omit=dev --no-audit --no-fund
+COPY frontend/src/viewer3d/applySceneModel.ts frontend/src/viewer3d/export.mjs ./frontend/src/viewer3d/
+
+FROM cycles AS renderer
+COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=runtime /app /app
+COPY --from=exporter /app/frontend /app/frontend
+COPY deploy/render.py /app/render.py
+COPY deploy/garden_nook_2k.hdr /app/garden_nook_2k.hdr
+WORKDIR /app/backend
+USER 1000:1000
+CMD ["node","dist/worker/render.js"]

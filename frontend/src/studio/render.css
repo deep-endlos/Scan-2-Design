@@ -1,0 +1,59 @@
+.render-panel {
+  padding: 0 16px 24px;
+  font-size: 13px;
+  color: #324358;
+}
+.render-panel h2 {
+  font-size: 16px;
+  margin: 20px 0 10px;
+}
+.render-panel p {
+  line-height: 1.5;
+  margin: 8px 0;
+}
+.render-panel label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 16px 0;
+  gap: 6px;
+}
+.render-panel select {
+  border: 1px solid #d7dfe7;
+  border-radius: 6px;
+  background: white;
+  padding: 7px 4px;
+  font: inherit;
+}
+.render-panel input {
+  width: 45%;
+}
+.render-panel button {
+  width: 100%;
+}
+.render-panel article {
+  border-top: 1px solid #dde3ea;
+  padding: 12px 0;
+  line-height: 1.6;
+  text-transform: capitalize;
+}
+.render-panel img {
+  width: 100%;
+  border-radius: 6px;
+}
+.render-panel [role="alert"] {
+  color: #a13a26;
+}
+.fp-studio:has(.render-panel) {
+  grid-template-columns: 0 minmax(0, 1fr) 300px;
+}
+.fp-studio:has(.render-panel) .fp-main:has(.sd-viewer3d) {
+  align-self: center;
+  justify-self: center;
+  width: min(100%, calc((100vh - 60px) * 16 / 9));
+  aspect-ratio: 16 / 9;
+}
+.fp-studio .render-panel a {
+  display: block;
+  padding: 0;
+}

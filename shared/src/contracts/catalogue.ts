@@ -2,6 +2,8 @@ export interface Category {
   id: string;
   name: string;
   parentId: string | null;
+  /** Position in the navigation, across the whole tree. */
+  order: number;
 }
 export interface AssetCollection {
   id: string;
@@ -23,7 +25,12 @@ export interface CatalogueAsset extends AssetRef {
   name: string;
   categoryId: string;
   type: "pbr" | "furniture" | "architectural" | "lighting";
-  source: { creator: string; url: string; license: string; licenseUrl: string };
+  source: {
+    creator: string;
+    url?: string;
+    license: string;
+    licenseUrl?: string;
+  };
   dimensions: {
     widthMm: number;
     heightMm: number;
@@ -33,6 +40,8 @@ export interface CatalogueAsset extends AssetRef {
   products?: { productId: string; sku?: string }[];
   thumbnail: AssetFile;
   model?: AssetFile;
+  /** Solid finish as sRGB "#rrggbb". Used instead of a colour map. */
+  color?: string;
   maps: Partial<
     Record<
       "color" | "normalGL" | "roughness" | "displacement" | "occlusion",
@@ -45,7 +54,10 @@ export interface CataloguePage {
   categories: Category[];
   collections: AssetCollection[];
   items: CatalogueAsset[];
-  more: boolean;
+  /** Matching assets across all pages. */
+  total: number;
+  /** Assets filed directly under each category, ignoring the filter. */
+  counts: Record<string, number>;
 }
 export interface FloorFinish extends AssetRef {
   levelId: string;

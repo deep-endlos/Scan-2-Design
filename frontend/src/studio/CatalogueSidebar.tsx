@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   API_BASE_PATH,
   type CatalogueAsset,
@@ -23,13 +23,42 @@ export async function request<T>(url: string, body?: unknown): Promise<T> {
     throw new Error((await response.json()).error?.message ?? "Request failed");
   return response.json();
 }
+const pageSize = 24;
+// 24 unit line icons for the top level of the tree.
+const icons: Record<string, string> = {
+  finishes: "M4 4h13v5H4zM17 6h3v6h-9v3M9 15h4v6H9z",
+  construction: "M4 21V4h16v17M8 21V9h8v12M3 21h18",
+  "living-room":
+    "M5 11V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M3 11h3v4h12v-4h3v7H3zM5 18v2M19 18v2",
+  bedroom: "M3 19V6M3 16h18v3M21 16v-3a3 3 0 0 0-3-3H3M6 10V8h5v2",
+  "dining-room": "M3 10h18M6 10v9M18 10v9M9 6h6M12 6v4",
+  kitchen: "M4 10h16v10H4zM12 10v10M9 14v2M15 14v2M7 4h10v3H7z",
+  bathroom:
+    "M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zM6 12V6a2 2 0 0 1 4 0M7 19v2M17 19v2",
+  "baby-and-kid": "M4 6v14M20 6v14M4 10h16M4 17h16M8 10v7M12 10v7M16 10v7",
+  "home-office": "M3 11h18M5 11v9M19 11v9M14 11v5h5M8 4h7v5H8z",
+  entertainment: "M3 5h18v12H3zM8 20h8",
+  "prayer-room": "M5 20V11l7-7 7 7v9zM10 20v-5a2 2 0 0 1 4 0v5M12 4V2",
+  utility: "M5 3h14v18H5zM5 7h14M12 10a4 4 0 1 0 0 8 4 4 0 0 0 0-8",
+  lighting: "M12 2v5M6 14a6 6 0 0 1 12 0zM10 17h4",
+  decor:
+    "M9 13h6l-1 8h-4zM12 13V7M12 9c-4 0-5-2-5-5 3 0 5 2 5 5M12 8c0-3 2-4 5-4 0 3-2 5-5 5",
+  outdoor: "M12 21v-8M12 3l5 7H7zM12 7l6 8H6z",
+};
+function Icon({ path }: { path: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d={path} />
+    </svg>
+  );
+}
 export function CatalogueSidebar({
   target,
   onApply,
   busy,
   current,
 }: {
-  target: "floor" | "wall";
+  target: "floor" | "wall" | undefined;
   onApply: (asset: CatalogueAsset) => void;
   busy: boolean;
   current: CatalogueAsset | undefined;
@@ -40,6 +69,7 @@ export function CatalogueSidebar({
     collection: "",
     offset: 0,
   });
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set(["finishes"]));
   const [retry, refresh] = useState(0);
   const [page, show] = useState<CataloguePage>();
   const [status, message] = useState("Loading");
@@ -66,118 +96,199 @@ export function CatalogueSidebar({
       clearTimeout(timer);
     };
   }, [filter, retry]);
-  function children(parentId: string | null, depth = 0): React.ReactNode {
-    return page?.categories
-      .filter((c) => c.parentId === parentId)
-      .map((c) => (
-        <div key={c.id}>
-          <button
-            style={{ paddingLeft: 10 + depth * 16 }}
-            aria-pressed={filter.category === c.id}
-            onClick={() => set({ ...filter, category: c.id, offset: 0 })}
-          >
-            {c.name}
-          </button>
-          {children(c.id, depth + 1)}
-        </div>
-      ));
+  const childrenOf = (parentId: string | null) =>
+    page?.categories.filter((c) => c.parentId === parentId) ?? [];
+  const count = (id: string): number =>
+    childrenOf(id).reduce((sum, c) => sum + count(c.id), page?.counts[id] ?? 0);
+  function choose(id: string) {
+    const next = new Set(open);
+    // The first click opens and shows a group. A second click closes it.
+    if (open.has(id) && filter.category === id) next.delete(id);
+    else next.add(id);
+    setOpen(next);
+    set({ ...filter, category: id, collection: "", offset: 0 });
   }
+  function branch(parentId: string | null): React.ReactNode {
+    return (
+      <ul>
+        {childrenOf(parentId).map((c) => {
+          const group = childrenOf(c.id).length > 0;
+          const total = count(c.id);
+          return (
+            <li key={c.id}>
+              <button
+                className={total ? undefined : "finish-empty"}
+                aria-pressed={filter.category === c.id}
+                aria-expanded={group ? open.has(c.id) : undefined}
+                onClick={() => choose(c.id)}
+              >
+                {parentId === null && (
+                  <Icon path={icons[c.id] ?? "M4 4h16v16H4z"} />
+                )}
+                {c.name}
+                {total > 0 && <small aria-hidden="true">{total}</small>}
+              </button>
+              {group && open.has(c.id) && branch(c.id)}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  const title =
+    page?.categories.find((c) => c.id === filter.category)?.name ??
+    page?.collections.find((c) => c.id === filter.collection)?.name ??
+    "All items";
+  const pages = Math.max(1, Math.ceil((page?.total ?? 0) / pageSize));
+  const number = filter.offset / pageSize + 1;
   return (
     <aside className="finish-browser" aria-label="Catalogue">
-      <h3>Design Studio</h3>
       <input
         type="search"
-        placeholder="Search materials"
+        placeholder="Search by keyword"
         aria-label="Search catalogue"
         maxLength={80}
         value={filter.q}
         onChange={(e) => set({ ...filter, q: e.target.value, offset: 0 })}
       />
-      <select
-        aria-label="Collection"
-        value={filter.collection}
-        onChange={(e) =>
-          set({ ...filter, collection: e.target.value, offset: 0 })
-        }
-      >
-        <option value="">All collections</option>
-        {page?.collections.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </select>
       <nav aria-label="Categories">
-        <button
-          aria-pressed={!filter.category}
-          onClick={() => set({ ...filter, category: "", offset: 0 })}
-        >
-          All categories
-        </button>
-        {children(null)}
-      </nav>
-      {status ? (
-        <p role="status">
-          {status}
-          {status !== "Loading" && (
-            <button onClick={() => refresh(retry + 1)}>Retry</button>
-          )}
-        </p>
-      ) : (
-        <>
-          {!page?.items.length && <p>No matching assets</p>}
-          <div className="finish-grid">
-            {page?.items.map((a) => {
-              const compatible = a.type === "pbr" && a.targets.includes(target);
-              return (
-                <article key={a.assetId}>
+        <h3>Catalogs</h3>
+        <ul>
+          <li>
+            <button
+              aria-pressed={!filter.category && !filter.collection}
+              onClick={() =>
+                set({ ...filter, category: "", collection: "", offset: 0 })
+              }
+            >
+              <Icon path="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
+              All items
+            </button>
+          </li>
+        </ul>
+        {branch(null)}
+        {!!page?.collections.length && (
+          <>
+            <h3>Collections</h3>
+            <ul>
+              {page.collections.map((c) => (
+                <li key={c.id}>
                   <button
-                    disabled={
-                      !compatible ||
-                      busy ||
-                      (current?.assetId === a.assetId &&
-                        current.revision === a.revision)
+                    aria-pressed={filter.collection === c.id}
+                    onClick={() =>
+                      set({
+                        ...filter,
+                        category: "",
+                        collection: c.id,
+                        offset: 0,
+                      })
                     }
-                    aria-pressed={
-                      current?.assetId === a.assetId &&
-                      current.revision === a.revision
-                    }
-                    onClick={() => onApply(a)}
                   >
-                    <img alt="" src={fileUrl(a, "thumbnail")} />
-                    {a.name}
+                    {c.name}
                   </button>
-                  <small>
-                    {compatible
-                      ? "Apply to " + target
-                      : a.targets.join(", ") + " only"}
-                  </small>
-                  <small>
-                    <a href={a.source.url} target="_blank" rel="noreferrer">
-                      {a.source.creator}
-                    </a>{" "}
-                    · <a href={a.source.licenseUrl}>{a.source.license}</a>
-                  </small>
-                </article>
-              );
-            })}
-          </div>
-          {filter.offset > 0 && (
-            <button
-              onClick={() => set({ ...filter, offset: filter.offset - 24 })}
-            >
-              Previous
-            </button>
-          )}
-          {page?.more && (
-            <button
-              onClick={() => set({ ...filter, offset: filter.offset + 24 })}
-            >
-              Next
-            </button>
-          )}
-        </>
-      )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </nav>
+      <section aria-label="Items">
+        <h3>{title}</h3>
+        <p className="finish-hint">
+          {target
+            ? "Applying to the selected " + target
+            : "Select a floor or wall to apply a finish"}
+        </p>
+        {status ? (
+          <p role="status">
+            {status}
+            {status !== "Loading" && (
+              <button onClick={() => refresh(retry + 1)}>Retry</button>
+            )}
+          </p>
+        ) : (
+          <>
+            {!page?.items.length && (
+              <p>
+                {filter.q
+                  ? "No items match your search."
+                  : "No items here yet."}
+              </p>
+            )}
+            <div className="finish-grid">
+              {page?.items.map((a) => {
+                const surface = a.type === "pbr";
+                const compatible =
+                  surface && !!target && a.targets.includes(target);
+                const selected =
+                  current?.assetId === a.assetId &&
+                  current.revision === a.revision;
+                const { widthMm, depthMm, heightMm } = a.dimensions;
+                return (
+                  <article key={a.assetId}>
+                    <button
+                      className={
+                        surface && target && !compatible
+                          ? "finish-incompatible"
+                          : undefined
+                      }
+                      disabled={!compatible || busy || selected}
+                      aria-pressed={surface ? selected : undefined}
+                      onClick={() => onApply(a)}
+                    >
+                      {a.color ? (
+                        <i style={{ background: a.color }} />
+                      ) : (
+                        <img
+                          alt=""
+                          loading="lazy"
+                          src={fileUrl(a, "thumbnail")}
+                        />
+                      )}
+                      {a.name}
+                    </button>
+                    {!surface ? (
+                      <small>
+                        {[widthMm, depthMm, heightMm]
+                          .filter((v) => v !== undefined)
+                          .join(" × ")}{" "}
+                        mm
+                      </small>
+                    ) : (
+                      a.targets.length === 1 && (
+                        <small>{a.targets[0]} only</small>
+                      )
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+            {pages > 1 && (
+              <footer>
+                <button
+                  aria-label="Previous page"
+                  disabled={number === 1}
+                  onClick={() =>
+                    set({ ...filter, offset: filter.offset - pageSize })
+                  }
+                >
+                  ‹
+                </button>
+                {number} / {pages}
+                <button
+                  aria-label="Next page"
+                  disabled={number >= pages}
+                  onClick={() =>
+                    set({ ...filter, offset: filter.offset + pageSize })
+                  }
+                >
+                  ›
+                </button>
+              </footer>
+            )}
+          </>
+        )}
+      </section>
     </aside>
   );
 }
