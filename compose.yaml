@@ -73,6 +73,25 @@ services:
       <<: *node-health
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
 
+  renderer:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+      target: renderer
+    environment:
+      <<: *backend-environment
+      CYCLES_DEVICE: ${CYCLES_DEVICE:-CPU}
+    cpus: ${RENDER_CPUS:-6}
+    mem_limit: 3g
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=536870912,mode=1777
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   worker:
     <<: *backend
     build:

@@ -95,6 +95,12 @@ export function makeViewerRuntime(
 
     const nav = navigation(canvas, camera, studio);
     control?.attach((at) => nav.place(at));
+    if(control) control.capture=()=>{
+      const active=scene.activeCamera!;
+      const p=active.globalPosition;
+      const t=p.add(active.getDirection(Vector3.Forward()));
+      return {position:[p.x,p.y,p.z],target:[t.x,t.y,t.z],verticalFov:active.fov};
+    };
     const measure = measurement(scene, overlay);
     let display = defaultDisplay;
     const ambient = new HemisphericLight(
@@ -289,6 +295,7 @@ export function makeViewerRuntime(
         canvas.removeEventListener("pointerleave", clearHover);
         engine.stopRenderLoop(render);
         control?.attach(undefined);
+        if(control) delete control.capture;
         control?.publish(undefined);
         camera.detachControl();
         scene.dispose();

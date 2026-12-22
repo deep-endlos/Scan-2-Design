@@ -226,6 +226,52 @@ describe("buildSceneModel", () => {
     });
   });
 
+  it("keeps painted skirting inside the room and clear of the entrance", () => {
+    const doc = structuredClone(floorplanFixtures["simple-1bhk"]);
+    doc.levels[0]!.elevationMm = 3100;
+    const boards = buildSceneModel(doc).meshes.filter(
+      (m): m is SceneBox =>
+        m.geometry === "box" && m.metadata.id === "wall_1" && m.material === "skirting",
+    );
+    expect(boards).toHaveLength(2);
+    for (const board of boards) {
+      expect(board.metadata).toMatchObject({ kind: "wall", side: "A" });
+      expect(board.center).toMatchObject({ y: 3140, z: 81 });
+      expect(board.size).toMatchObject({ y: 80, z: 12 });
+    }
+    expect(boards.map(({ center, size }) => [
+      center.x - size.x / 2,
+      center.x + size.x / 2,
+    ])).toEqual(expect.arrayContaining([[75, 350], [1300, 4525]]));
+  });
+
+  it.each(["arch", "opening", "door"] as const)(
+    "bridges a floor-level %s without changing rooms or filling raised cuts",
+    (kind) => {
+      const doc = structuredClone(floorplanFixtures["simple-1bhk"]);
+      const level = doc.levels[0]!;
+      level.elevationMm = 3100;
+      const cut = level.openings.find((item) => item.kind === "door")!;
+      cut.kind = kind;
+      const before = structuredClone(doc);
+      const threshold = () =>
+        buildSceneModel(doc).meshes.find(
+          (mesh) => mesh.meshId === `aperture:["${cut.id}","threshold"]`,
+        );
+      const mesh = threshold();
+      expect(doc).toEqual(before);
+      expect(mesh?.metadata.kind).toBe("floor");
+      if (mesh?.geometry !== "surface") throw Error("Missing threshold");
+      expect(mesh.outer.every((p) => p.y === 3100)).toBe(true);
+      for (const [a, b, c] of triangles(mesh)) {
+        const up = (b!.z - a!.z) * (c!.x - a!.x) - (b!.x - a!.x) * (c!.z - a!.z);
+        expect(up).toBeGreaterThan(0);
+      }
+      cut.sillHeightMm = 100;
+      expect(threshold()).toBeUndefined();
+    },
+  );
+
   it("triangulates an interior window hole and a floor-level door notch with pickable reveals", () => {
     const model = buildSceneModel(
       plan({
@@ -281,13 +327,24 @@ describe("buildSceneModel", () => {
           ({ name, geometry, material }) =>
             name === `opening:${id}` &&
             geometry === "surface" &&
-            material !== "glass",
+            material === id,
         ),
       ).toHaveLength(id === "door" ? 3 : 4);
       expect(
         model.meshes.find(({ name }) => name === `opening:${id}`),
       ).toMatchObject({ material: id, metadata: { kind: "opening", id } });
     }
+    const thresholds = model.meshes.filter((mesh) => mesh.material === "floor");
+    expect(thresholds).toHaveLength(1);
+    expect(thresholds[0]).toMatchObject({
+      meshId: 'aperture:["door","threshold"]',
+      outer: [
+        { x: 700, y: 0, z: -100 },
+        { x: 1600, y: 0, z: -100 },
+        { x: 1600, y: 0, z: 100 },
+        { x: 700, y: 0, z: 100 },
+      ],
+    });
     const leaf = model.meshes.find(
       ({ meshId }) => meshId === 'aperture:["door","leaf-start"]',
     );

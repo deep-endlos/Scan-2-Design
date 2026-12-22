@@ -1,4 +1,5 @@
 import { alignWallEndpoints } from "../geometry/wall-graph.js";
+import { strictlyInside } from "../geometry/math.js";
 import { structuralElevation } from "../geometry/structural.js";
 import {
   CAD_V3_LEVEL_DATUM,
@@ -142,7 +143,10 @@ function buildScene(
   const meshes: SceneMesh[] = [];
   for (const level of levels) {
     const counts = new Map<string, number>();
-    const { surfaces, openings } = wallGeometry(alignWallEndpoints(level));
+    const aligned = alignWallEndpoints(level);
+    const { surfaces, openings } = wallGeometry(aligned);
+    const walls = new Map(aligned.walls.map((wall) => [wall.id, wall]));
+    const nodes = new Map(aligned.nodes.map((node) => [node.id, node]));
     for (const surface of surfaces) {
       const count = counts.get(surface.name) ?? 0;
       const meshId =
@@ -151,6 +155,48 @@ function buildScene(
           : `part:${JSON.stringify([surface.name, count])}`;
       meshes.push({ ...surface, meshId });
       counts.set(surface.name, count + 1);
+
+      // The clipped bottom edges already stop at jambs and wall junctions.
+      // Only project a painted baseboard onto a finished room's side.
+      const pick = surface.metadata;
+      if (pick.kind !== "wall" || (pick.side !== "A" && pick.side !== "B"))
+        continue;
+      const wall = walls.get(pick.id)!;
+      const start = nodes.get(wall.startNodeId)!;
+      const end = nodes.get(wall.endNodeId)!;
+      const yaw = Math.atan2(end.y - start.y, end.x - start.x);
+      const side = pick.side === "A" ? 1 : -1;
+      const dx = -Math.sin(yaw) * side;
+      const dz = Math.cos(yaw) * side;
+      for (const [i, a] of surface.outer.entries()) {
+        const b = surface.outer[(i + 1) % surface.outer.length]!;
+        if (a.y !== level.elevationMm || b.y !== level.elevationMm) continue;
+        const length = Math.hypot(a.x - b.x, a.z - b.z);
+        if (length < 12) continue;
+        const x = (a.x + b.x) / 2 + dx * 6;
+        const z = (a.z + b.z) / 2 + dz * 6;
+        const sample = { x, y: z };
+        if (
+          !level.rooms.some(
+            (room) =>
+              room.type !== "outdoor" &&
+              strictlyInside(sample, room.polygon) &&
+              !room.holes?.some((hole) => strictlyInside(sample, hole)),
+          )
+        )
+          continue;
+        const name = `skirting:${meshId}:${i}`;
+        meshes.push({
+          meshId: name,
+          name,
+          metadata: pick,
+          geometry: "box",
+          material: "skirting",
+          center: { x, y: level.elevationMm + 40, z },
+          size: { x: length, y: 80, z: 12 },
+          yawDeg: (-yaw * 180) / Math.PI,
+        });
+      }
     }
     for (const mesh of openings) meshes.push(mesh);
 

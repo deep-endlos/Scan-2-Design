@@ -1,4 +1,5 @@
 import { catalogue } from "./catalogue.js";
+import { createRenders } from "./render.js";
 import { setMaxListeners } from "node:events";
 import { createConnection } from "mongoose";
 import { Redis } from "ioredis";
@@ -122,7 +123,16 @@ async function start() {
           }),
         }
       : undefined;
+    const renders = await createRenders(
+      connection,
+      redis,
+      config.REDIS_QUEUE_PREFIX,
+      repository,
+      { db: catalog, read: storage.readObject },
+      config.S3_OBJECT_PREFIX,
+    );
     const app = createApp({
+      renderRouter: renders.router,
       authenticateAccount,
       authRouter: localAuth?.router,
       scanner,
@@ -204,6 +214,7 @@ async function start() {
       events.close();
       storage.close();
       await queues.close();
+      await renders.close();
       redis.disconnect();
       await connection.close();
       console.info(JSON.stringify({ event: "api.stopped" }));

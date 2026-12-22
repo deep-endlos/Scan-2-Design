@@ -21,7 +21,7 @@ import type {
   ScenePoint,
 } from "@scan-design/shared/contracts";
 
-function finishMaterial(scene: Scene, asset: CatalogueAsset) {
+function finishMaterial(scene: Scene, asset: CatalogueAsset, offline: boolean) {
   const path =
     API_BASE_PATH + "/catalogue/" + asset.assetId + "/" + asset.revision + "/";
   const material = new PBRMetallicRoughnessMaterial(path, scene);
@@ -34,6 +34,8 @@ function finishMaterial(scene: Scene, asset: CatalogueAsset) {
   }
   material.metallic = 0;
   material.roughness = 1;
+  // Cycles resolves the pinned revision from RustFS without a browser texture readback.
+  if (offline) return material;
   material.baseTexture = map("color");
   if (asset.maps.normalGL) material.normalTexture = map("normalGL");
   if (asset.maps.roughness)
@@ -45,6 +47,7 @@ export type MaterialByRole = Partial<Record<SceneMaterialRole, Material>>;
 
 const COLORS: Record<SceneMaterialRole, string> = {
   wall: "#E5DED2",
+  skirting: "#e9e5dc",
   floor: "#C1B29D",
   ceiling: "#F5EFE4",
   column: "#A4A29E",
@@ -73,6 +76,7 @@ function materialFor(
   scene: Scene,
   state: ModelState,
   role: SceneMaterialRole,
+  offline: boolean,
 ): Material {
   const existing = state.defaults.get(role);
   if (existing) return existing;
@@ -80,7 +84,7 @@ function materialFor(
     `scan-design:${role}`,
     scene,
   );
-  const studio = scene.getMeshByName("studio-grid") !== null;
+  const studio = offline || scene.getMeshByName("studio-grid") !== null;
   // One studio theme, as in Coohom: structure blends with the white walls,
   // and doors and window frames share a single charcoal joinery finish.
   const palette: Partial<Record<SceneMaterialRole, string>> = studio
@@ -176,6 +180,7 @@ export function applySceneModel(
   model: SceneModel,
   materials: MaterialByRole = {},
   design?: DesignState,
+  offline = false,
 ): ReadonlyMap<string, Mesh> {
   let state = states.get(scene);
   if (!state) {
@@ -200,14 +205,15 @@ export function applySceneModel(
     mesh.metadata = { ...descriptor.metadata } satisfies ScenePick;
     mesh.material =
       materials[descriptor.material] ??
-      materialFor(scene, state, descriptor.material);
+      materialFor(scene, state, descriptor.material, offline);
     const { kind, id, levelId } = descriptor.metadata;
     const f = design?.finishes.find(
       (x) =>
         x.levelId === levelId &&
         ("roomId" in x
           ? kind === "floor" && x.roomId === id
-          : descriptor.metadata.kind === "wall" &&
+          : descriptor.material !== "skirting" &&
+            descriptor.metadata.kind === "wall" &&
             x.wallId === id &&
             x.side === descriptor.metadata.side),
     );
@@ -220,7 +226,7 @@ export function applySceneModel(
       const key = asset.assetId + "/" + asset.revision;
       used.add(key);
       if (!state.finishes.has(key))
-        state.finishes.set(key, finishMaterial(scene, asset));
+        state.finishes.set(key, finishMaterial(scene, asset,offline));
       mesh.material = state.finishes.get(key)!;
     }
     state.meshes.set(descriptor.meshId, { mesh, descriptor, signature });

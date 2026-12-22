@@ -15,3 +15,4 @@ export * from "./scene.js";
 export * from "./source.js";
 export * from "./validation.js";
 export type * from "./catalogue.js";
+export * from "./render.js";

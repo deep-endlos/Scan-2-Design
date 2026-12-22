@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@babylonjs/core": "9.38.1",
+    "@babylonjs/serializers": "9.38.1",
     "@mlightcad/cad-simple-viewer": "1.8.2",
     "@mlightcad/data-model": "1.16.11",
     "@mlightcad/mtext-renderer": "0.13.10",

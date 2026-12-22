@@ -22,6 +22,7 @@ export interface ViewPose {
 export type ViewPlacement = Partial<Pick<ViewPose, "x" | "y" | "heading">>;
 
 export interface ViewControl {
+  capture?: () => import("@scan-design/shared").RenderSettings["camera"];
   get(): ViewPose | undefined;
   subscribe(listener: () => void): () => void;
   /** Called by the viewer. Ignores changes smaller than half a millimetre or a fifth of a degree. */
