@@ -47,3 +47,4 @@
 **/*.obj
 **/*.stl
 !shared/fixtures/dxf/simple-centerline.dxf
+!frontend/public/renovation/*.glb

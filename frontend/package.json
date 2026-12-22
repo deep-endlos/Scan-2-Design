@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p src/editor2d/tsconfig.editor.json --noEmit && tsc -p src/viewer3d/test/tsconfig.json --noEmit",
     "lint": "node ../shared/node_modules/eslint/bin/eslint.js --config ../shared/eslint.config.js \"src/**/*.{ts,tsx,mts}\" \"e2e/**/*.{ts,mjs}\" vite.config.ts",
-    "test": "vitest run src/api/nestlike.test.ts && cd src/editor2d && vitest run --config vitest.editor.config.mts",
+    "test": "vitest run src/api/nestlike.test.ts src/viewer3d/renovation/placement.test.ts && cd src/editor2d && vitest run --config vitest.editor.config.mts",
     "test:editor": "cd src/editor2d && playwright test --config playwright.editor.config.mts --workers=1",
     "test:viewer": "playwright test --config src/viewer3d/test/playwright.config.ts",
     "test:product": "node e2e/live.mjs",
@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@babylonjs/core": "9.38.1",
+    "@babylonjs/loaders": "9.38.1",
     "@babylonjs/serializers": "9.38.1",
     "@mlightcad/cad-simple-viewer": "1.8.2",
     "@mlightcad/data-model": "1.16.11",

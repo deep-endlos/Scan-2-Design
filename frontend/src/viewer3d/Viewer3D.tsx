@@ -11,10 +11,14 @@ import type {
 } from "@scan-design/shared/contracts";
 import { applySceneModel, type MaterialByRole } from "./applySceneModel.js";
 import { makeViewerRuntime } from "./runtime.js";
+import { makeRenovator } from "./renovation/controller";
+import type { Renovation } from "./renovation/config";
 import "./viewer3d.css";
 
 export interface Viewer3DProps {
   design?: import("@scan-design/shared").DesignState | undefined;
+  /** The finish just picked, to play the worker for. Null turns the worker off. */
+  renovation?: Renovation | null | undefined;
   studio?: boolean;
   isolate?: boolean;
   preset?: { mode: "orbit" | "top" | "walk" };
@@ -36,6 +40,7 @@ export interface Viewer3DProps {
 
 export function Viewer3D({
   design,
+  renovation,
   isolate,
   studio = false,
   preset,
@@ -57,6 +62,9 @@ export function Viewer3D({
   const canvas = useRef<HTMLCanvasElement>(null);
   const runtime = useRef<ReturnType<typeof makeViewerRuntime> | null>(null);
   const meshes = useRef<ReadonlyMap<string, Mesh>>(new Map());
+  const renovator = useRef<ReturnType<typeof makeRenovator> | null>(null);
+  const played = useRef(renovation);
+  const animate = !!design && renovation !== null;
   const fitted = useRef(false);
   const events = useRef({ onPick, onReady });
   const requestedHideCeilings = sectionMode?.hideCeilings ?? true;
@@ -96,10 +104,16 @@ export function Viewer3D({
       return;
     }
     runtime.current = viewer;
+    const worker = makeRenovator(viewer.scene, (state) => {
+      element.dataset.renovation = state;
+    });
+    renovator.current = worker;
     viewer.scene.onAfterRenderObservable.addOnce(() =>
       events.current.onReady?.(),
     );
     return () => {
+      renovator.current = null;
+      worker.dispose();
       fitted.current = false;
       meshes.current = new Map();
       runtime.current = null;
@@ -108,14 +122,28 @@ export function Viewer3D({
   }, [attempt, studio, control]);
 
   useEffect(() => {
-    if (runtime.current)
-      meshes.current = applySceneModel(
-        runtime.current.scene,
-        scene,
-        materials,
-        design,
-      );
-  }, [attempt, scene, materials, studio, design]);
+    if (!animate) return;
+    // The worker is decoration: let the model appear and respond first.
+    const timer = setTimeout(() => renovator.current?.prefetch(), 800);
+    return () => clearTimeout(timer);
+  }, [attempt, studio, control, animate]);
+
+  useEffect(() => {
+    if (!runtime.current) return;
+    const work = renovation !== played.current ? renovation : undefined;
+    played.current = renovation;
+    // Any change ends the running effect first, so the design always wins.
+    renovator.current?.cancel();
+    const before =
+      work && renovator.current?.capture(work, scene, meshes.current);
+    meshes.current = applySceneModel(
+      runtime.current.scene,
+      scene,
+      materials,
+      design,
+    );
+    if (work && before) renovator.current?.run(work, scene, before);
+  }, [attempt, scene, materials, studio, design, renovation]);
 
   useEffect(() => {
     if (camera || studio)

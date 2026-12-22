@@ -935,6 +935,7 @@ export default function Studio({
           <Viewer3D
             studio
             design={design.display}
+            renovation={designing?design.renovation:null}
             isolate={design.editing}
             preset={preset}
             control={viewControl}

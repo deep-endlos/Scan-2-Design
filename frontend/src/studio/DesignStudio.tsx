@@ -7,6 +7,11 @@ import {
   type SurfaceFinish,
 } from "@scan-design/shared";
 import { CatalogueSidebar, fileUrl, request } from "./CatalogueSidebar";
+import {
+  animationsPreferred,
+  preferAnimations,
+  type Renovation,
+} from "../viewer3d/renovation/config";
 import "./finishes.css";
 
 type Target = { roomId: string } | { wallId: string; side: "A" | "B" };
@@ -66,6 +71,9 @@ export function useDesign(
   const [past, setPast] = useState<Change[]>([]),
     [future, setFuture] = useState<Change[]>([]);
   const [draft, setDraft] = useState<Change>();
+  // Transient cue for the 3D worker. It is never saved or added to the history.
+  const [renovation, setRenovation] = useState<Renovation>();
+  const [animations, setAnimations] = useState(animationsPreferred);
   const state = saved?.versionId === versionId ? saved : undefined;
   useEffect(() => {
     let active = true;
@@ -73,6 +81,7 @@ export function useDesign(
     setPast([]);
     setFuture([]);
     setDraft(undefined);
+    setRenovation(undefined);
     fail("");
     if (versionId)
       request<DesignState>(url)
@@ -117,6 +126,7 @@ export function useDesign(
   async function save(
     change: Change | undefined,
     action: "apply" | "undo" | "redo" = "apply",
+    cue?: Renovation,
   ) {
     if (!state || busy || !change) return;
     const a = action === "undo" ? change.before : change.after;
@@ -131,6 +141,7 @@ export function useDesign(
         asset: a ? { assetId: a.assetId, revision: a.revision } : null,
       });
       setSaved(next);
+      setRenovation(cue);
       setDraft(undefined);
       setPast(
         action === "undo" ? past.slice(0, -1) : [...past.slice(-49), change],
@@ -149,14 +160,21 @@ export function useDesign(
     }
   }
   function apply(after: CatalogueAsset | null) {
-    if (draft) setDraft({ ...draft, after });
-    else if (target) void save({ target, before: material ?? null, after });
+    const on = draft?.target ?? target;
+    const cue =
+      on && after ? { levelId: level.id, target: on, asset: after } : undefined;
+    if (draft) {
+      setDraft({ ...draft, after });
+      setRenovation(cue);
+    } else if (target)
+      void save({ target, before: material ?? null, after }, "apply", cue);
   }
   const a = wall && level.nodes.find((n) => n.id === wall.startNodeId),
     b = wall && level.nodes.find((n) => n.id === wall.endNodeId);
   const locked = !!draft || busy;
   return {
     display,
+    renovation: animations ? renovation : null,
     locked,
     editing: !!draft,
     status: busy
@@ -292,6 +310,18 @@ export function useDesign(
             )}
           </>
         )}
+        <label className="finish-animations">
+          <input
+            type="checkbox"
+            checked={animations}
+            onChange={(e) => {
+              preferAnimations(e.target.checked);
+              setRenovation(undefined);
+              setAnimations(e.target.checked);
+            }}
+          />
+          Renovation animations
+        </label>
       </section>
     ),
   };

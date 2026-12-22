@@ -184,6 +184,17 @@
   border-radius: 6px;
   color: inherit;
 }
+.fp-studio .finish-actions .finish-animations {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  order: 1;
+}
+.fp-studio .finish-actions .finish-animations input {
+  width: auto;
+  order: 1;
+}
 .finish-actions button,
 .finish-actions select {
   width: 100%;
