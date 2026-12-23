@@ -3,6 +3,7 @@ import type {
   AssetCollection,
   CatalogueAsset,
   Category,
+  PlacedItem,
   SurfaceFinish,
 } from "@scan-design/shared";
 export function catalogue(connection: Connection) {
@@ -16,6 +17,8 @@ export function catalogue(connection: Connection) {
       versionId: string;
       revision: number;
       finishes: SurfaceFinish[];
+      /** Absent on designs saved before furniture placement. */
+      items?: PlacedItem[];
       createdAt: Date;
     }>("sd_design_versions"),
   };

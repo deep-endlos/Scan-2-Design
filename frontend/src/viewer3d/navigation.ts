@@ -71,6 +71,7 @@ export function navigation(
   let look: { x: number; y: number; id: number } | undefined;
   let pivot: { point: Vector3; local: Vector3; id: number } | undefined;
   let lockedAngles: [number, number] | undefined;
+  let held = false;
   const walking = () => scene.activeCamera === walk;
   function reset() {
     keys.clear();
@@ -103,7 +104,7 @@ export function navigation(
     }
   }
   function move(e: PointerEvent) {
-    if (!look || look.id !== e.pointerId) return;
+    if (held || !look || look.id !== e.pointerId) return;
     walk.rotation.y += (e.clientX - look.x) * 0.004;
     walk.rotation.x = Math.max(
       -1.54,
@@ -246,6 +247,14 @@ export function navigation(
         orbit.attachControl(canvas, false);
       }
       if (settings.locked) lockedAngles = [orbit.alpha, orbit.beta];
+    },
+    /** Stops the camera while something in the scene is being dragged. */
+    hold(next: boolean) {
+      held = next;
+      look = pivot = undefined;
+      if (walking()) return;
+      if (next) orbit.detachControl();
+      else orbit.attachControl(canvas, false);
     },
     clearPivot() {
       pivot = undefined;

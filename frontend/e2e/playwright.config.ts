@@ -5,7 +5,7 @@ export default defineConfig({
   testMatch: process.env.SD_RENDER_PROJECT
     ? "render.spec.ts"
     : process.env.SD_CATALOGUE_ACCEPTANCE
-      ? "catalogue.spec.ts"
+      ? ["catalogue.spec.ts", "furniture.spec.ts", "renovation.spec.ts"]
       : process.env.SD_STUDIO_ACCEPTANCE
         ? "studio.spec.ts"
         : process.env.SD_CAD_ACCEPTANCE

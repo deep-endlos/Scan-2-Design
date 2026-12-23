@@ -8,6 +8,7 @@ export const layerNames = {
   opening: "Doors & windows",
   floor: "Floors",
   fixture: "Modeling fixtures",
+  furniture: "Furniture",
   outdoor: "Outdoor areas",
   grid: "Floor grid",
 };

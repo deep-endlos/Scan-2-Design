@@ -11,17 +11,33 @@ export interface CatalogueServices {
   read: (key: string) => Promise<ReadableStream<Uint8Array>>;
 }
 const slug = z.string().regex(/^[a-z0-9-]{1,100}$/);
+const slugId = z.string().regex(/^[\w-]{1,100}$/);
 const positive = z.number().int().positive();
 const ref = z.object({ assetId: slug, revision: positive });
-const common = {
+const maxItems = 500;
+const coordinate = z.number().min(-1e6).max(1e6);
+const base = {
   versionId: idSchema,
   baseRevision: z.number().int().nonnegative(),
   levelId: idSchema,
-  asset: ref.nullable(),
 };
+const common = { ...base, asset: ref.nullable() };
 const change = z.union([
   z.strictObject({ ...common, roomId: idSchema }),
   z.strictObject({ ...common, wallId: idSchema, side: z.enum(["A", "B"]) }),
+  // Adds, replaces or (with null) removes one piece of furniture.
+  z.strictObject({
+    ...base,
+    itemId: slugId,
+    item: z
+      .strictObject({
+        ...ref.shape,
+        x: coordinate,
+        y: coordinate,
+        rotationDeg: z.number().min(0).lt(360),
+      })
+      .nullable(),
+  }),
 ]);
 const projection = { _id: 0 };
 const latest = [
@@ -166,9 +182,10 @@ export function catalogueRoutes(
     const previous = await designs.findOne(scope, { sort: { revision: -1 } });
     let revision = previous?.revision ?? 0;
     let finishes = previous?.finishes ?? [];
+    let items = previous?.items ?? [];
     if (req.method === "POST") {
       const input = parse(change, req.body);
-      const { levelId, asset } = input;
+      const { levelId } = input;
       if (input.versionId !== plan.id || input.baseRevision !== revision)
         throw new ApiError(
           409,
@@ -176,14 +193,45 @@ export function catalogueRoutes(
           "Design changed. Reload before editing.",
         );
       const level = plan.document.levels.find((l) => l.id === levelId);
-      const target = "roomId" in input ? "floor" : "wall";
       if (
         !level ||
-        !("roomId" in input
-          ? level.rooms.some((r) => r.id === input.roomId)
-          : level.walls.some((w) => w.id === input.wallId))
+        ("roomId" in input &&
+          !level.rooms.some((r) => r.id === input.roomId)) ||
+        ("wallId" in input && !level.walls.some((w) => w.id === input.wallId))
       )
         throw new ApiError(400, "INVALID_REQUEST", "Unknown surface.");
+      if ("itemId" in input) {
+        const { itemId: id, item } = input;
+        if (
+          item &&
+          !(await assets.findOne({
+            assetId: item.assetId,
+            revision: item.revision,
+            type: "furniture",
+            model: { $exists: true },
+          }))
+        )
+          throw new ApiError(
+            400,
+            "INVALID_REQUEST",
+            "Choose a furniture item.",
+          );
+        const known = items.some((i) => i.id === id);
+        if (!item && !known)
+          throw new ApiError(400, "INVALID_REQUEST", "Unknown furniture item.");
+        if (item && !known && items.length >= maxItems)
+          throw new ApiError(
+            400,
+            "INVALID_REQUEST",
+            "This design has reached its furniture limit.",
+          );
+        const placed = item && { id, levelId, ...item };
+        items = known
+          ? items.flatMap((i) => (i.id === id ? (placed ?? []) : i))
+          : [...items, placed!];
+      }
+      const asset = "asset" in input ? input.asset : null;
+      const target = "roomId" in input ? "floor" : "wall";
       if (
         asset &&
         !(await assets.findOne({
@@ -209,7 +257,7 @@ export function catalogueRoutes(
             f.roomId !== input.roomId,
         );
         if (asset) finishes.push({ levelId, roomId: input.roomId, ...asset });
-      } else {
+      } else if ("wallId" in input) {
         finishes = finishes.filter(
           (f) =>
             f.levelId !== levelId ||
@@ -241,6 +289,7 @@ export function catalogueRoutes(
           await designs.insertOne({
             ...scope,
             finishes,
+            items,
             revision,
             createdAt: new Date(),
           });
@@ -251,11 +300,12 @@ export function catalogueRoutes(
         return { project: record.project, value: undefined };
       });
     }
-    const used = finishes.length
+    const refs = [...finishes, ...items];
+    const used = refs.length
       ? await assets
           .find(
             {
-              $or: finishes.map(({ assetId, revision }) => ({
+              $or: refs.map(({ assetId, revision }) => ({
                 assetId,
                 revision,
               })),
@@ -264,7 +314,7 @@ export function catalogueRoutes(
           )
           .toArray()
       : [];
-    res.json({ versionId: plan.id, revision, finishes, assets: used });
+    res.json({ versionId: plan.id, revision, finishes, items, assets: used });
   }
   return router;
 }

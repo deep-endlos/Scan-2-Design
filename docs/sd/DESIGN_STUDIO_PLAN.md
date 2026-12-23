@@ -38,7 +38,7 @@ Pick in 2D or 3D, open the relevant editor with the selected target isolated, sh
 
 1. Floor editor. Start with whole-room patterns, rotation, measured offset and centre alignment. Add borders, zones, tile layouts and grout next. Reuse for outdoor paving.
 2. Wall editor. Show the chosen face in elevation with openings cut out. Add partial-height tiling, paint above, accent panels and skirting. Extend to ceiling plans.
-3. Furniture placement and material editor. Place, rotate, duplicate and move items. Isolate a product, highlight the selected part and preview fabric, texture scale, grain direction and colour. Refresh the plan representation when a visible part changes.
+3. Furniture placement and material editor. Placing, rotating, duplicating and moving items is built. The rest of this step is not. Isolate a product, highlight the selected part and preview fabric, texture scale, grain direction and colour. Refresh the plan representation when a visible part changes.
 
 ## First release checks
 
