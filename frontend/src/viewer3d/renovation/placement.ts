@@ -1,4 +1,5 @@
 import type { SceneMesh, SceneModel } from "@scan-design/shared/contracts";
+import { isColumnSurface } from "@scan-design/shared/scene";
 import type { Renovation } from "./config";
 
 /** World metres on the floor plane: [x, z]. */
@@ -14,6 +15,8 @@ export interface Placement {
 const BODY = 0.26;
 const BUCKET_RADIUS = 0.16;
 const WORKER_TOP = 1.3;
+/** Angles for reaching a narrow strip beside a column, door or corner. */
+const ANGLES = [20, -20, 40, -40, 60, -60].map((deg) => (deg * Math.PI) / 180);
 
 const corners = (m: SceneMesh) => {
   if (m.geometry === "surface")
@@ -68,11 +71,76 @@ export function targets(mesh: SceneMesh, { levelId, target }: Renovation) {
     m.levelId === levelId &&
     ("roomId" in target
       ? m.kind === "floor" && m.id === target.roomId
-      : m.kind === "wall" &&
-        m.id === target.wallId &&
-        m.side === target.side &&
-        mesh.material !== "skirting")
+      : "columnId" in target
+        ? isColumnSurface(mesh) && m.id === target.columnId
+        : m.kind === "wall" &&
+          m.id === target.wallId &&
+          // Wall tips can share the finish, so they change along with the face.
+          (m.side === target.side || m.side === "end") &&
+          mesh.material !== "skirting")
   );
+}
+
+interface Upright {
+  n: P;
+  along: P;
+  outer: P[];
+  holes: P[][];
+  off: number;
+  from: number;
+  to: number;
+}
+const sameWay = (a: Upright, b: Upright) =>
+  a.n[0] * b.n[0] + a.n[1] * b.n[1] > 0.99;
+/** The standing faces of a mesh, each in its own (along, height) coordinates. */
+function uprights(m: SceneMesh): Upright[] {
+  type P3 = readonly [number, number, number];
+  const face = (n: P, a: P3, rings: readonly (readonly P3[])[]): Upright => {
+    const along: P = [n[1], -n[0]];
+    const [outer, ...holes] = rings.map((ring) =>
+      ring.map((p): P => [p[0] * along[0] + p[2] * along[1], p[1]]),
+    ) as [P[], ...P[][]];
+    return {
+      n,
+      along,
+      outer,
+      holes,
+      off: a[0] * n[0] + a[2] * n[1],
+      from: Math.min(...outer.map((p) => p[0])),
+      to: Math.max(...outer.map((p) => p[0])),
+    };
+  };
+  if (m.geometry === "box") {
+    const all = corners(m);
+    const cx = m.center.x / 1000,
+      cz = m.center.z / 1000;
+    return [0, 1, 2, 3].flatMap((i) => {
+      const j = (i + 1) % 4;
+      const a = all[i * 2]!,
+        b = all[j * 2]!;
+      const nx = (a[0] + b[0]) / 2 - cx,
+        nz = (a[2] + b[2]) / 2 - cz;
+      const l = Math.hypot(nx, nz);
+      return l
+        ? [face([nx / l, nz / l], a, [[a, b, all[j * 2 + 1]!, all[i * 2 + 1]!]])]
+        : [];
+    });
+  }
+  const rings = [m.outer, ...(m.holes ?? [])].map((ring) =>
+    ring.map((p): P3 => [p.x / 1000, p.y / 1000, p.z / 1000]),
+  );
+  const [a, b, c] = m.triangles.slice(0, 3).map((i) => rings.flat()[i]) as [
+    P3,
+    P3,
+    P3,
+  ];
+  const u = b.map((v, i) => v - a[i]!),
+    v = c.map((q, i) => q - a[i]!);
+  const nx = u[1]! * v[2]! - u[2]! * v[1]!,
+    ny = u[2]! * v[0]! - u[0]! * v[2]!,
+    nz = u[0]! * v[1]! - u[1]! * v[0]!;
+  const l = Math.hypot(nx, nz);
+  return l > Math.abs(ny) ? [face([nx / l, nz / l], a, rings)] : [];
 }
 
 /**
@@ -110,6 +178,23 @@ export function placeWorker(
   for (const m of own) {
     const { kind } = m.metadata;
     if (kind !== "column" && kind !== "fixture" && kind !== "opening") continue;
+    // Tilted columns and round caps would block too much as a bounding box.
+    if (
+      kind !== "opening" &&
+      (m.geometry === "box"
+        ? (m.center.y - m.size.y / 2) / 1000 - floor < WORKER_TOP
+        : m.outer.every((p) => p.y === m.outer[0]!.y) &&
+          m.outer[0]!.y / 1000 - floor < WORKER_TOP)
+    ) {
+      obstacles.push(
+        m.geometry === "box"
+          ? corners(m)
+              .filter((_, i) => i % 2 === 0)
+              .map((p): P => [p[0], p[2]])
+          : m.outer.map((p): P => [p.x / 1000, p.z / 1000]),
+      );
+      continue;
+    }
     const points = corners(m);
     const bottom = Math.min(...points.map((p) => p[1])) - floor;
     if (bottom > WORKER_TOP || (kind === "opening" && bottom > 0.15)) continue;
@@ -160,72 +245,87 @@ export function placeWorker(
   };
   const rank = (p: P) => seen(p) - (byDoor(p) ? 100 : 0);
 
-  if ("wallId" in work.target) {
-    const faces = own.flatMap((m) =>
-      targets(m, work) && m.geometry === "surface" ? [m] : [],
+  if (!("roomId" in work.target)) {
+    const onWall = "wallId" in work.target;
+    let spans = own.flatMap((m) =>
+      targets(m, work) &&
+      !(m.metadata.kind === "wall" && m.metadata.side === "end")
+        ? uprights(m)
+        : [],
     );
-    let best: (Placement & { score: number }) | undefined;
-    const spans = faces.map((m) => {
-      const [a, b, c] = m.triangles.slice(0, 3).map((i) => {
-        const p = [...m.outer, ...(m.holes ?? []).flat()][i]!;
-        return [p.x / 1000, p.y / 1000, p.z / 1000] as const;
-      }) as [P3, P3, P3];
-      const u = b.map((v, i) => v - a[i]!),
-        v = c.map((q, i) => q - a[i]!);
-      const nx = u[1]! * v[2]! - u[2]! * v[1]!,
-        nz = u[0]! * v[1]! - u[1]! * v[0]!;
-      const l = Math.hypot(nx, nz) || 1;
-      const n: P = [nx / l, nz / l];
-      const along: P = [n[1], -n[0]];
-      const flat = (ring: readonly { x: number; y: number; z: number }[]) =>
-        ring.map((p): P => [
-          (p.x * along[0] + p.z * along[1]) / 1000,
-          p.y / 1000,
-        ]);
-      const outer = flat(m.outer);
-      return {
-        n,
-        along,
-        outer,
-        holes: (m.holes ?? []).map(flat),
-        off: a[0] * n[0] + a[2] * n[1],
-        from: Math.min(...outer.map((p) => p[0])),
-        to: Math.max(...outer.map((p) => p[0])),
-      };
-    });
-    const from = Math.min(...spans.map((s) => s.from)),
-      to = Math.max(...spans.map((s) => s.to));
-    for (const s of spans)
-      for (let u = s.from + 0.1; u < s.to; u += 0.1) {
-        // The tool needs solid wall in front of it, not a door or window.
-        const solid = [0.75, 1.05].every((h) =>
-          spans.some(
-            (q) =>
-              inside([u, floor + h], q.outer) &&
-              !q.holes.some((hole) => inside([u, floor + h], hole)),
-          ),
+    if (onWall) {
+      // Leave out short returns, such as a step between two thicknesses.
+      const main = spans.reduce(
+        (x, y) => (!x || y.to - y.from > x.to - x.from ? y : x),
+        spans[0],
+      );
+      spans = spans.filter((q) => sameWay(q, main!));
+    }
+    /** The best spot straight in front, or at an angle to a narrow strip. */
+    const search = (angles: readonly number[], narrow: boolean) => {
+      let best: (Placement & { score: number }) | undefined;
+      for (const s of spans) {
+        const flush = spans.filter(
+          (q) => sameWay(q, s) && (onWall || Math.abs(q.off - s.off) < 0.02),
         );
-        if (!solid) continue;
-        const spot = (side: number, out: number): P => [
-          s.along[0] * (u + side) + s.n[0] * (s.off + out),
-          s.along[1] * (u + side) + s.n[1] * (s.off + out),
-        ];
-        const at = spot(0, reach);
-        if (clearance(at) < BODY || byEye(at)) continue;
-        const score = rank(at) - Math.abs(u - (from + to) / 2);
-        if (best && score <= best.score) continue;
-        const bucket = [-0.42, 0.42]
-          .map((side) => spot(side, reach * 0.75))
-          .find((p) => clearance(p) > BUCKET_RADIUS);
-        best = {
-          at,
-          facing: [-s.n[0], -s.n[1]],
-          floor,
-          score,
-          ...(bucket ? { bucket } : {}),
-        };
+        const middle =
+          (Math.min(...flush.map((q) => q.from)) +
+            Math.max(...flush.map((q) => q.to))) /
+          2;
+        const aims: number[] = [];
+        for (let u = s.from + 0.1; u < s.to; u += 0.1) aims.push(u);
+        if (narrow) {
+          // Middle of every strip between corners, doors and windows.
+          const edges = [...s.outer, ...s.holes.flat()]
+            .map((q) => q[0])
+            .sort((x, y) => x - y);
+          for (let i = 1; i < edges.length; i++)
+            if (edges[i]! - edges[i - 1]! > 0.01)
+              aims.push((edges[i]! + edges[i - 1]!) / 2);
+        }
+        for (const u of aims) {
+          // The tool needs solid wall in front of it, not a door or window.
+          const solid = [0.75, 1.05].every((h) =>
+            flush.some(
+              (q) =>
+                inside([u, floor + h], q.outer) &&
+                !q.holes.some((hole) => inside([u, floor + h], hole)),
+            ),
+          );
+          if (!solid) continue;
+          for (const angle of angles) {
+            const cos = Math.cos(angle),
+              sin = Math.sin(angle);
+            const out: P = [
+              s.n[0] * cos + s.along[0] * sin,
+              s.n[1] * cos + s.along[1] * sin,
+            ];
+            const at: P = [
+              s.along[0] * u + s.n[0] * s.off + out[0] * reach,
+              s.along[1] * u + s.n[1] * s.off + out[1] * reach,
+            ];
+            if (clearance(at) < BODY || byEye(at)) continue;
+            const score = rank(at) - Math.abs(u - middle) - Math.abs(angle);
+            if (best && score <= best.score) continue;
+            const bucket = [-0.42, 0.42]
+              .map((side): P => [
+                at[0] + out[1] * side - out[0] * reach * 0.25,
+                at[1] - out[0] * side - out[1] * reach * 0.25,
+              ])
+              .find((q) => clearance(q) > BUCKET_RADIUS);
+            best = {
+              at,
+              facing: [-out[0], -out[1]],
+              floor,
+              score,
+              ...(bucket ? { bucket } : {}),
+            };
+          }
+        }
       }
-    return best;
+      return best;
+    };
+    return search([0], false) ?? search([0, ...ANGLES], true);
   }
 
   const { roomId } = work.target;
@@ -277,4 +377,3 @@ export function placeWorker(
   }
   return longest < reach ? undefined : { at, facing, floor };
 }
-type P3 = readonly [number, number, number];

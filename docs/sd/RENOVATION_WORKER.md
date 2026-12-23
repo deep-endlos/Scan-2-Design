@@ -10,7 +10,7 @@ the finish is saved first, in the usual way, and the effect can be dropped at an
 |---|---|
 | `config.ts` | Asset manifest, tool grips, operations, timing, texture grid sizes, on/off preference |
 | `assets.ts` | Lazy loading and caching of the GLBs; everything sits under one transient root |
-| `motion.ts` | Work poses for the skeleton (inverse kinematics) |
+| `motion.ts` | Full-body work animations for the skeleton (inverse kinematics) |
 | `placement.ts` | Finds a clear spot in the room; pure and unit-tested |
 | `reveal.ts` | Moving mask between the old and new finish |
 | `controller.ts` | States: idle, preparing, spawning, working, completing, cleanup |
@@ -21,9 +21,19 @@ so the design always wins and nothing queues up.
 
 ## Decisions
 
-- **Poses are made in code.** The only clip supplied is "Idle" (4 s). Painting, smoothing,
-  tiling, kneeling, tapping and the thumbs-up are computed on the real skeleton, on top of
-  Idle. This also keeps the tool on the surface.
+- **Animation is made in code.** The only clip supplied is "Idle", and it is never played
+  (it is dropped on load). Every frame starts from the rest pose, and legs, hips, back, head
+  and both arms are driven by the job. This also keeps the tool on the surface.
+
+| Job | What the worker does |
+|---|---|
+| Paint | Long roller strokes, dipping at the knees and stretching up, other hand on hip |
+| Wallpaper | Holds the paper with one hand and sweeps it down into a squat |
+| Wall tiles | Wide trowel arcs, weight swinging from foot to foot, other hand on the wall |
+| Floor tiles, other floors | Kneels on one hand and rocks with each sweep |
+| Wood floor | Rises with the mallet and drops into each strike |
+| Finished | Stands up, hops and gives a pumping thumbs-up |
+
 - **Reveal.** Two private material copies, old and new, draw the same geometry with opposite
   masks. Each pixel is drawn once, so there is no z-fighting. Shared materials are not edited,
   and the normal finish is back in place when the work ends.
@@ -49,5 +59,7 @@ Tool textures go from 2048 to 512 px. `.gitignore` and `.dockerignore` have exce
 
 - The worker stays in one spot; there is no walking clip. On long walls the finish spreads past its reach.
 - New tiled or plank textures need an entry in `CELLS` (`config.ts`), or a 4 × 4 grid is assumed.
+- Beside a column or doorway the worker turns up to 60 degrees to reach the narrow strip of wall.
+  A wall that is one full-width opening has nothing to work on, so its finish simply appears.
 - The worker keeps clear of placed furniture; in a full room the finish simply appears.
 - Outer wall faces have no room to stand in, so they change without the worker.

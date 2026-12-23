@@ -12,7 +12,7 @@ import type {
 } from "../contracts/index.js";
 import { sceneModelSchema } from "../contracts/scene.js";
 import { alignWallEndpoints, buildWallFootprints } from "../geometry/index.js";
-import { buildSceneModel } from "./index.js";
+import { buildSceneModel, finishFor, wallContinuations } from "./index.js";
 import { archCurve } from "./walls.js";
 
 function wall(
@@ -831,4 +831,172 @@ describe("one-sided wall niches", () => {
       ).toBe(true);
     },
   );
+});
+
+describe("finishes at wall junctions", () => {
+  const build = (nodes: Level["nodes"], walls: Wall[]) =>
+    buildSceneModel(
+      plan({ id: "level_a", nodes, walls, openings: [], rooms: [], structural: [] }),
+    );
+  const upright = (model: SceneModel) =>
+    model.meshes.filter(
+      (m): m is SceneSurface =>
+        m.geometry === "surface" &&
+        m.metadata.kind === "wall" &&
+        new Set(m.outer.map((p) => p.y)).size > 1,
+    );
+  const sides = (model: SceneModel) =>
+    upright(model).map((m) => m.metadata.kind === "wall" && m.metadata.side);
+  const square = (split: boolean) =>
+    build(
+      [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 4000, y: 0 },
+        { id: "c", x: 4000, y: 3000 },
+        { id: "d", x: 0, y: 3000 },
+        { id: "a2", x: 0, y: 0 },
+      ],
+      [
+        wall("w1", "a", "b"),
+        wall("w2", "b", "c", 120),
+        wall("w3", "c", "d"),
+        wall("w4", "d", split ? "a2" : "a"),
+      ],
+    );
+
+  it.each([false, true])(
+    "squares every corner, with separate nodes: %s",
+    (split) => {
+      const model = square(split);
+      expect(sides(model).filter((s) => s !== "A" && s !== "B")).toEqual([]);
+      expect(upright(model)).toHaveLength(8);
+      expect(model.bounds).toMatchObject({
+        min: { x: -100, z: -100 },
+        max: { x: 4060, z: 3100 },
+      });
+    },
+  );
+  it("gives the step between two thicknesses to the face it lies on", () => {
+    const model = build(
+      [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 2000, y: 0 },
+        { id: "c", x: 4000, y: 0 },
+      ],
+      [wall("w1", "a", "b", 300), wall("w2", "b", "c", 100)],
+    );
+    const steps = upright(model).filter((m) =>
+      m.outer.every((p) => Math.abs(p.x - 2000) < 1e-3),
+    );
+    expect(steps.map((m) => m.name).sort()).toEqual(["wall:w1:A", "wall:w1:B"]);
+    // Faces keep the plain mesh ID; steps are extra parts.
+    expect(steps.every((m) => m.meshId.startsWith("part:"))).toBe(true);
+  });
+  it("leaves out wall surfaces flush against a column", () => {
+    const model = buildSceneModel(
+      plan({
+        nodes: [
+          { id: "a", x: 0, y: 0 },
+          { id: "b", x: 2000, y: 0 },
+        ],
+        walls: [wall("w", "a", "b")],
+        structural: [
+          {
+            id: "c",
+            kind: "column",
+            geometry: {
+              shape: "rect",
+              center: { x: 2300, y: 0 },
+              widthMm: 600,
+              depthMm: 400,
+              rotationDeg: 0,
+            },
+            elevation: { bottomMm: 0, topMm: 2700 },
+            status: "confirmed",
+            detectedBy: "user",
+            confidence: 1,
+          },
+        ],
+      }),
+    );
+    // Only the free tip is left; both long faces stay.
+    expect(sides(model).sort()).toEqual(["A", "B", "end"]);
+    expect(
+      upright(model).some((m) => m.outer.every((p) => p.x === 2000)),
+    ).toBe(false);
+  });
+  it("lets a short stub continue the wall it runs into", () => {
+    const model = build(
+      [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 3000, y: 0 },
+        { id: "c", x: 3150, y: 0 },
+        { id: "d", x: 3150, y: -2000 },
+      ],
+      [
+        wall("long", "a", "b", 100),
+        wall("stub", "b", "c", 100),
+        wall("side", "c", "d", 100),
+      ],
+    );
+    const next = wallContinuations(model);
+    const face = upright(model).find((m) => m.name === "wall:stub:A")!;
+    const on = (wallId: string, assetId: string) => ({
+      levelId: "level_a",
+      wallId,
+      side: "A" as const,
+      assetId,
+      revision: 1,
+    });
+    // Same plane first, although the side wall touches it as well.
+    const others = [on("side", "blue"), on("long", "red")];
+    expect(finishFor(face, others, next)?.assetId).toBe("red");
+    expect(
+      finishFor(face, [...others, on("stub", "own")], next)?.assetId,
+    ).toBe("own");
+    expect(new Set([...next.keys()].map((id) => id.slice(0, 9)))).toEqual(
+      new Set(["wall:stub"]),
+    );
+  });
+  it("continues a finish around a bare wall tip and onto columns", () => {
+    const model = build(
+      [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 2000, y: 0 },
+      ],
+      [wall("w", "a", "b")],
+    );
+    const tip = upright(model).find(
+      (m) => m.metadata.kind === "wall" && m.metadata.side === "end",
+    )!;
+    const on = (side: "A" | "B", assetId: string) => ({
+      levelId: "level_a",
+      wallId: "w",
+      side,
+      assetId,
+      revision: 1,
+    });
+    expect(finishFor(tip, [])).toBeUndefined();
+    expect(finishFor(tip, [on("B", "blue")])?.assetId).toBe("blue");
+    expect(finishFor(tip, [on("B", "blue"), on("A", "red")])?.assetId).toBe(
+      "red",
+    );
+    const column: SceneBox = {
+      geometry: "box",
+      meshId: "c",
+      name: "c",
+      metadata: { kind: "column", id: "c", levelId: "level_a" },
+      material: "column",
+      center: { x: 0, y: 0, z: 0 },
+      size: { x: 1, y: 1, z: 1 },
+      yawDeg: 0,
+    };
+    const finish = {
+      levelId: "level_a",
+      columnId: "c",
+      assetId: "red",
+      revision: 1,
+    };
+    expect(finishFor(column, [on("A", "blue"), finish])).toBe(finish);
+  });
 });

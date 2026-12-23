@@ -953,7 +953,15 @@ export function Plan({
     (500 * Math.pow(2, Math.round(Math.log2((45 * mm) / 500)))) / mm;
   const zero = screen({ x: 0, y: 0 });
   const finishView = design && !settings?.ceilingPlan
-    ? { design, level: l, mm, width, height, screen }
+    ? {
+        design,
+        level: l,
+        structural: cadLevel?.structural ?? l.structural,
+        mm,
+        width,
+        height,
+        screen,
+      }
     : undefined;
   return (
     <div

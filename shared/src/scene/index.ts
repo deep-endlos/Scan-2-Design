@@ -1,6 +1,9 @@
 import { alignWallEndpoints } from "../geometry/wall-graph.js";
 import { strictlyInside } from "../geometry/math.js";
-import { structuralElevation } from "../geometry/structural.js";
+import {
+  structuralElevation,
+  structureOutline,
+} from "../geometry/structural.js";
 import {
   CAD_V3_LEVEL_DATUM,
   projectCadDraft,
@@ -29,6 +32,12 @@ import {
 import { cadPolygonMeshes, cadSceneDependencies } from "./cad-structure.js";
 
 export { cadSceneDependencies };
+export {
+  finishFor,
+  isColumnSurface,
+  wallContinuations,
+  type WallContinuations,
+} from "./finishes.js";
 export {
   cadCeilingIssues,
   cadOpeningClearanceIssues,
@@ -80,6 +89,88 @@ function structuralBox(
     metadata: { kind, id, levelId: level.id },
     material: kind,
   };
+}
+
+interface Solid {
+  ring: Point[];
+  bottom: number;
+  top: number;
+}
+/** Column volumes of a level, in scene heights. */
+function columnSolids(
+  level: Level,
+  cad: CadEditableDraft["level"] | undefined,
+): Solid[] {
+  const solids: Solid[] = [];
+  const add = (ring: Point[], bottomMm: number, topMm: number) =>
+    solids.push({
+      ring,
+      bottom: level.elevationMm + bottomMm,
+      top: level.elevationMm + topMm,
+    });
+  if (cad) {
+    for (const item of cad.structural)
+      if (
+        item.kind === "column" &&
+        item.status !== "dismissed" &&
+        item.vertical.status !== "unknown" &&
+        !(item.geometry.shape === "polygon" && item.geometry.holes.length)
+      )
+        add(
+          structureOutline(item),
+          item.vertical.bottomMm,
+          item.vertical.topMm,
+        );
+  } else
+    for (const item of level.structural)
+      if (item.kind === "column" && item.status !== "dismissed")
+        add(
+          structureOutline(item),
+          item.elevation.bottomMm,
+          item.elevation.topMm,
+        );
+  for (const f of level.fixtures ?? [])
+    if (f.kind === "round") add(footprint(f), 0, f.heightMm);
+  return solids;
+}
+
+const FLUSH_MM = 0.5;
+/**
+ * An upright wall surface inside a column or flush against it is never seen.
+ * Left in, it shares a plane with the column and renders as black patches.
+ */
+function hiddenByColumn(points: ScenePoint[], solids: Solid[]) {
+  const heights = points.map((p) => p.y);
+  const bottom = Math.min(...heights),
+    top = Math.max(...heights);
+  if (top - bottom < FLUSH_MM) return false;
+  return solids.some(
+    (solid) =>
+      solid.bottom <= bottom + FLUSH_MM &&
+      solid.top >= top - FLUSH_MM &&
+      points.every(({ x, z }) => {
+        const p = { x, y: z };
+        return (
+          strictlyInside(p, solid.ring) ||
+          solid.ring.some((a, i) => {
+            const b = solid.ring[(i + 1) % solid.ring.length]!;
+            const dx = b.x - a.x,
+              dy = b.y - a.y;
+            const t = Math.max(
+              0,
+              Math.min(
+                1,
+                ((p.x - a.x) * dx + (p.y - a.y) * dy) /
+                  (dx * dx + dy * dy || 1),
+              ),
+            );
+            return (
+              Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= FLUSH_MM
+            );
+          })
+        );
+      }),
+  );
 }
 
 function boundsOf(meshes: SceneMesh[]): SceneModel["bounds"] {
@@ -147,7 +238,12 @@ function buildScene(
     const { surfaces, openings } = wallGeometry(aligned);
     const walls = new Map(aligned.walls.map((wall) => [wall.id, wall]));
     const nodes = new Map(aligned.nodes.map((node) => [node.id, node]));
+    const solids = columnSolids(
+      level,
+      cadLevel?.id === level.id ? cadLevel : undefined,
+    );
     for (const surface of surfaces) {
+      if (solids.length && hiddenByColumn(surface.outer, solids)) continue;
       const count = counts.get(surface.name) ?? 0;
       const meshId =
         count === 0
@@ -164,15 +260,33 @@ function buildScene(
       const wall = walls.get(pick.id)!;
       const start = nodes.get(wall.startNodeId)!;
       const end = nodes.get(wall.endNodeId)!;
-      const yaw = Math.atan2(end.y - start.y, end.x - start.x);
+      const along = Math.atan2(end.y - start.y, end.x - start.x);
       const side = pick.side === "A" ? 1 : -1;
-      const dx = -Math.sin(yaw) * side;
-      const dz = Math.cos(yaw) * side;
       for (const [i, a] of surface.outer.entries()) {
         const b = surface.outer[(i + 1) % surface.outer.length]!;
         if (a.y !== level.elevationMm || b.y !== level.elevationMm) continue;
         const length = Math.hypot(a.x - b.x, a.z - b.z);
         if (length < 12) continue;
+        let yaw = along;
+        let dx = -Math.sin(yaw) * side;
+        let dz = Math.cos(yaw) * side;
+        if (Math.abs((b.x - a.x) * dx + (b.z - a.z) * dz) > length * 1e-3) {
+          // A short return across the wall. Use its own outward direction.
+          const [p, q, r] = surface.triangles
+            .slice(0, 3)
+            .map((index) => surface.outer[index]!) as [
+            ScenePoint,
+            ScenePoint,
+            ScenePoint,
+          ];
+          const nx = (q.y - p.y) * (r.z - p.z) - (q.z - p.z) * (r.y - p.y);
+          const nz = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+          const size = Math.hypot(nx, nz);
+          if (size === 0) continue;
+          dx = nx / size;
+          dz = nz / size;
+          yaw = Math.atan2(b.z - a.z, b.x - a.x);
+        }
         const x = (a.x + b.x) / 2 + dx * 6;
         const z = (a.z + b.z) / 2 + dz * 6;
         const sample = { x, y: z };

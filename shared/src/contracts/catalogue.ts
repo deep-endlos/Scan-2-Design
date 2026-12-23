@@ -68,7 +68,12 @@ export interface WallFinish extends AssetRef {
   wallId: string;
   side: "A" | "B";
 }
-export type SurfaceFinish = FloorFinish | WallFinish;
+/** All sides of one column. The ID is a structural column or round fixture. */
+export interface ColumnFinish extends AssetRef {
+  levelId: string;
+  columnId: string;
+}
+export type SurfaceFinish = FloorFinish | WallFinish | ColumnFinish;
 /** Furniture standing on a level's floor. Its asset supplies the real size. */
 export interface PlacedItem extends AssetRef {
   id: string;

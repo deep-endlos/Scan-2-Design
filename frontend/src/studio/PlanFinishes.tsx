@@ -1,10 +1,17 @@
-import type { DesignState, Level, Point } from "@scan-design/shared";
+import type {
+  CadEditableDraft,
+  DesignState,
+  Level,
+  Point,
+} from "@scan-design/shared";
+import { footprint, structureOutline } from "@scan-design/shared/geometry";
 import { fileUrl } from "./CatalogueSidebar";
 import { dist } from "./model";
 
 type Props = {
   design: DesignState;
   level: Level;
+  structural: Level["structural"] | CadEditableDraft["level"]["structural"];
   mm: number;
   width: number;
   height: number;
@@ -87,6 +94,7 @@ export function FloorPatterns({
 // Overlay the finished edge on its own side of the wall centreline.
 export function FinishOutlines({
   design,
+  structural,
   level: l,
   mm,
   width,
@@ -102,7 +110,27 @@ export function FinishOutlines({
       aria-hidden="true"
     >
       {design.finishes.map((f) => {
-        if (!("wallId" in f) || f.levelId !== l.id) return null;
+        if (f.levelId !== l.id) return null;
+        if ("columnId" in f) {
+          const column = structural.find((s) => s.id === f.columnId);
+          const round = l.fixtures?.find((x) => x.id === f.columnId);
+          const ring = column
+            ? structureOutline(column)
+            : round && footprint(round);
+          return ring ? (
+            <polygon
+              key={f.columnId}
+              data-column={f.columnId}
+              points={ring
+                .map((p) => screen(p).x + "," + screen(p).y)
+                .join(" ")}
+              fill="none"
+              stroke="#d28b36"
+              strokeWidth={3}
+            />
+          ) : null;
+        }
+        if (!("wallId" in f)) return null;
         const wall = l.walls.find((w) => w.id === f.wallId);
         const a = l.nodes.find((n) => n.id === wall?.startNodeId),
           b = l.nodes.find((n) => n.id === wall?.endNodeId);

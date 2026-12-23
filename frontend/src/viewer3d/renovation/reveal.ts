@@ -2,6 +2,7 @@ import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase
 import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -102,6 +103,7 @@ function copy(source: Material, scene: Scene) {
   m.roughness = source.roughness;
   m.allowShaderHotSwapping = false;
   m.backFaceCulling = source.backFaceCulling;
+  m.zOffset = source.zOffset;
   for (const key of [
     "baseTexture",
     "normalTexture",
@@ -163,11 +165,24 @@ export function makeReveal(
       ? [{ mesh, final: mesh.material, next, old, plain: b.copy }]
       : [];
   });
-  const first = parts[0];
-  if (!first) return;
+  if (!parts.length) return;
 
   const wall = config.surface === "wall";
-  const n = first.mesh.getVerticesData("normal")!;
+  // The surface may have several faces. Strokes run across the one being worked.
+  let n = [-facing[0], 0, -facing[1]];
+  let best = 0.4;
+  for (const { mesh } of parts) {
+    const world = mesh.computeWorldMatrix(true);
+    const normals = mesh.getVerticesData("normal")!;
+    for (let i = 0; i < normals.length; i += 3) {
+      const at = Vector3.TransformNormal(
+        Vector3.FromArray(normals, i),
+        world,
+      );
+      const match = -at.x * facing[0] - at.z * facing[1];
+      if (match > best + 1e-6) [n, best] = [[at.x, 0, at.z], match];
+    }
+  }
   const mode = config.reveal;
   const mask: Mask = {
     mode,
@@ -194,9 +209,14 @@ export function makeReveal(
   ];
   const points = parts.flatMap(({ mesh }) => {
     const p = mesh.getVerticesData("position")!;
-    return Array.from({ length: p.length / 3 }, (_, i) =>
-      project(p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!),
-    );
+    const world = mesh.computeWorldMatrix(true);
+    return Array.from({ length: p.length / 3 }, (_, i) => {
+      const at = Vector3.TransformCoordinates(
+        Vector3.FromArray(p, i * 3),
+        world,
+      );
+      return project(at.x, at.y, at.z);
+    });
   });
   const us = points.map((p) => p[0]),
     vs = points.map((p) => p[1]);

@@ -246,7 +246,15 @@ export default function Studio({
   const [id, select] = useState<string>();
   const [face, setFace] = useState<{ id: string; side: "A" | "B" }>();
   const side = face?.id === id ? face?.side : undefined;
-  const design = useDesign(projectId, approvedVersion, l, id, side, select);
+  const design = useDesign(
+    projectId,
+    approvedVersion,
+    l,
+    id,
+    side,
+    select,
+    planCad?.structural ?? l.structural,
+  );
   // Furniture is for arranging, except while framing a render.
   const furnish = designing && !rendering && !design.editing;
   function mode(next: boolean) {
@@ -990,9 +998,19 @@ export default function Studio({
             onPick={(p) => {
               const face: {id: string; side: "A" | "B"} | undefined = p.kind === "wall" && (p.side === "A" || p.side === "B")
                 ? { id: p.id, side: p.side }
-                : undefined;
+                : p.kind === "wall" && p.side === "end" && designing
+                  ? // A wall tip continues face A, or the face already picked.
+                    { id: p.id, side: id === p.id && side ? side : "A" }
+                  : undefined;
               setFace(face);
-              select(designing && !face && p.kind !== "floor" ? undefined : p.id);
+              select(
+                designing &&
+                  !face &&
+                  p.kind !== "floor" &&
+                  !design.isColumn(p.id)
+                  ? undefined
+                  : p.id,
+              );
             }}
           />
         ) : (

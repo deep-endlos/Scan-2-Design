@@ -25,6 +25,7 @@ const common = { ...base, asset: ref.nullable() };
 const change = z.union([
   z.strictObject({ ...common, roomId: idSchema }),
   z.strictObject({ ...common, wallId: idSchema, side: z.enum(["A", "B"]) }),
+  z.strictObject({ ...common, columnId: idSchema }),
   // Adds, replaces or (with null) removes one piece of furniture.
   z.strictObject({
     ...base,
@@ -193,8 +194,22 @@ export function catalogueRoutes(
           "Design changed. Reload before editing.",
         );
       const level = plan.document.levels.find((l) => l.id === levelId);
+      // CAD plans keep their structure in the draft.
+      const draft = plan.cadV3?.draft.level;
+      const structural =
+        draft?.id === levelId ? draft.structural : (level?.structural ?? []);
       if (
         !level ||
+        ("columnId" in input &&
+          !structural.some(
+            (s) =>
+              s.id === input.columnId &&
+              s.kind === "column" &&
+              s.status !== "dismissed",
+          ) &&
+          !level.fixtures?.some(
+            (f) => f.id === input.columnId && f.kind === "round",
+          )) ||
         ("roomId" in input &&
           !level.rooms.some((r) => r.id === input.roomId)) ||
         ("wallId" in input && !level.walls.some((w) => w.id === input.wallId))
@@ -272,6 +287,15 @@ export function catalogueRoutes(
             side: input.side,
             ...asset,
           });
+      } else if ("columnId" in input) {
+        const { columnId } = input;
+        finishes = finishes.filter(
+          (f) =>
+            f.levelId !== levelId ||
+            !("columnId" in f) ||
+            f.columnId !== columnId,
+        );
+        if (asset) finishes.push({ levelId, columnId, ...asset });
       }
       revision++;
       const changed = () =>

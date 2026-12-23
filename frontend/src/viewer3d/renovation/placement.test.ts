@@ -140,3 +140,39 @@ test("keeps clear of placed furniture", () => {
   )!;
   expect(Math.abs(p.at[0] - 1.5)).toBeGreaterThan(0.65);
 });
+/** A wall that is almost all doorway, leaving a strip at its left end. */
+const strip = (width: number) =>
+  surface(
+    { kind: "wall", id: "wall_a", side: "A", levelId },
+    [
+      [0, 0, 0],
+      [width, 0, 0],
+      [width, 2700, 0],
+      [0, 2700, 0],
+    ],
+    "wall",
+  );
+test("turns towards a narrow strip between a column and a doorway", () => {
+  const p = placeWorker(
+    model(room(3000, 3000), strip(60), column(-300, 0, 600)),
+    onWall,
+    0.44,
+  )!;
+  // The tool still lands on the strip.
+  expect(p.at[0] + p.facing[0] * 0.44).toBeCloseTo(0.03);
+  expect(p.at[1] + p.facing[1] * 0.44).toBeCloseTo(0);
+  expect(p.facing[0]).toBeLessThan(-0.3);
+});
+test("works on a free side of a column, also when it is turned", () => {
+  const onColumn = { levelId, asset, target: { columnId: "column_a" } };
+  // Its back and left are against the walls.
+  const p = placeWorker(
+    model(room(3000, 3000), column(300, 300, 600)),
+    onColumn,
+    0.44,
+  )!;
+  expect(Math.max(...p.at)).toBeCloseTo(1.04);
+  const turned = { ...column(1500, 1500, 600), yawDeg: 45 } as SceneMesh;
+  const q = placeWorker(model(room(3000, 3000), turned), onColumn, 0.44)!;
+  expect(Math.hypot(q.at[0] - 1.5, q.at[1] - 1.5)).toBeCloseTo(0.74);
+});

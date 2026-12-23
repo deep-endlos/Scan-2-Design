@@ -29,10 +29,9 @@ export interface ToolConfig {
   contact: Axis;
 }
 
-/** One mesh and skeleton. "Idle" is the only clip supplied; see motion.ts for the rest. */
+/** One mesh and skeleton. Its animation is made in code; see motion.ts. */
 export const WORKER = {
   url: "/renovation/worker.glb",
-  clip: "Idle",
   sourceHeight: 1.75,
   /** Miniature mascot height in metres. */
   height: 1.2,
@@ -166,10 +165,15 @@ export function operationFor(
   return /tile/.test(id) ? "floor-tiles" : "floor-finish";
 }
 
+export type FinishTarget =
+  | { roomId: string }
+  | { wallId: string; side: "A" | "B" }
+  | { columnId: string };
+
 /** A finish the user just picked. A new object each time; never stored. */
 export interface Renovation {
   levelId: string;
-  target: { roomId: string } | { wallId: string; side: "A" | "B" };
+  target: FinishTarget;
   asset: CatalogueAsset;
 }
 

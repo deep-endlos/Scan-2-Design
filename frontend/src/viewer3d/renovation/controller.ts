@@ -2,6 +2,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SceneModel } from "@scan-design/shared/contracts";
 import type { Point } from "@scan-design/shared";
+import { wallContinuations } from "@scan-design/shared/scene";
 import { loadWorker, type Worker } from "./assets";
 import {
   BUCKET,
@@ -65,7 +66,6 @@ export function makeRenovator(
     scene.onBeforeRenderObservable.removeCallback(tick);
     reveal.dispose();
     forget(before);
-    worker?.idle?.stop();
     worker?.root.setEnabled(false);
     go("idle");
   }
@@ -89,7 +89,6 @@ export function makeRenovator(
     if (place.bucket)
       w.pail.position.set(place.bucket[0], place.floor, place.bucket[1]);
     w.root.setEnabled(true);
-    w.idle?.start(true);
   }
   function step(dt: number) {
     const w = worker;
@@ -141,8 +140,8 @@ export function makeRenovator(
     w.rig.apply(
       config.motion,
       w.tools[config.tool].hold,
-      state === "working" ? clock : 0,
-      state === "completing" ? smooth(clock / 0.22) : 1,
+      state === "cleanup" ? TIMING.complete : done || state === "working" ? clock : 0,
+      state === "completing" ? smooth(clock / 0.3) : 1,
       (REACH * WORKER.sourceHeight) / WORKER.height,
       done,
     );
@@ -179,9 +178,16 @@ export function makeRenovator(
       meshes: ReadonlyMap<string, Mesh>,
     ) {
       if (!worker) return;
+      const continuations = wallContinuations(model);
       return remember(
         model.meshes.flatMap((m) => {
-          const mesh = targets(m, work) ? meshes.get(m.meshId) : undefined;
+          // A stub that continues the wall changes along with it.
+          const next = continuations.get(m.meshId);
+          const mesh =
+            targets(m, work) ||
+            (next && targets({ ...m, metadata: next }, work))
+              ? meshes.get(m.meshId)
+              : undefined;
           return mesh ? [mesh] : [];
         }),
         scene,

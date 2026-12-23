@@ -1,5 +1,4 @@
 import type { AssetContainer } from "@babylonjs/core/assetContainer.js";
-import type { AnimationGroup } from "@babylonjs/core/Animations/animationGroup.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -51,6 +50,8 @@ export async function loadWorker(scene: Scene) {
     if (scene.isDisposed) throw Error("Viewer closed");
     const container = await LoadAssetContainerAsync(bytes, scene, {
       pluginExtension: ".glb",
+      // The file's Idle clip is never played; the skeleton stays in its rest pose.
+      pluginOptions: { gltf: { animationStartMode: 0 } },
     });
     if (scene.isDisposed) {
       container.dispose();
@@ -69,7 +70,8 @@ export async function loadWorker(scene: Scene) {
         material.metallic = 0.15;
       }
     }
-    container.animationGroups.forEach((g) => g.stop());
+    for (const group of [...container.animationGroups]) group.dispose();
+    container.animationGroups.length = 0;
     container.addAllToScene();
     return container;
   }
@@ -85,7 +87,6 @@ export async function loadWorker(scene: Scene) {
       body!.transformNodes.find((n) => n.name === name);
     const rig = makeRig(find);
     const hand = find(WORKER.hand)!;
-    const idle = body!.animationGroups.find((g) => g.name === WORKER.clip);
     // Skinned bounds come from the rest pose; do not cull a kneeling worker by them.
     for (const mesh of body!.meshes) mesh.alwaysSelectAsActiveMesh = true;
     // Bones carry the armature's 100x scale.
@@ -123,7 +124,6 @@ export async function loadWorker(scene: Scene) {
       root,
       person,
       rig,
-      idle: idle as AnimationGroup | undefined,
       tools,
       pail,
       meshes,

@@ -54,6 +54,7 @@ function Icon({ path }: { path: string }) {
 }
 export function CatalogueSidebar({
   target,
+  label,
   onApply,
   busy,
   current,
@@ -62,6 +63,8 @@ export function CatalogueSidebar({
   locked,
 }: {
   target: "floor" | "wall" | undefined;
+  /** Shown instead of the target's own name. */
+  label?: string | undefined;
   onApply: (asset: CatalogueAsset) => void;
   busy: boolean;
   current: CatalogueAsset | undefined;
@@ -205,8 +208,8 @@ export function CatalogueSidebar({
           {placing
             ? "Click a floor to place " + placing.name + ". Esc cancels."
             : target
-              ? "Applying to the selected " + target
-              : "Select a floor or wall to apply a finish, or drag furniture into a room"}
+              ? "Applying to the selected " + (label ?? target)
+              : "Select a floor, wall or column to apply a finish, or drag furniture into a room"}
         </p>
         {status ? (
           <p role="status">

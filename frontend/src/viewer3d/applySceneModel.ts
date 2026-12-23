@@ -6,6 +6,11 @@ import {
   type CatalogueAsset,
 } from "@scan-design/shared";
 
+import {
+  finishFor,
+  isColumnSurface,
+  wallContinuations,
+} from "@scan-design/shared/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
@@ -135,6 +140,22 @@ function createMesh(scene: Scene, descriptor: SceneMesh): Mesh {
     );
     mesh.position.copyFrom(metres(descriptor.center));
     mesh.rotation.y = (descriptor.yawDeg * Math.PI) / 180;
+    if (isColumnSurface(descriptor)) {
+      // Texture scales expect metres, as on walls, measured from the floor.
+      const p = mesh.getVerticesData("position")!;
+      const n = mesh.getVerticesData("normal")!;
+      const uvs: number[] = [];
+      for (let i = 0; i < p.length; i += 3)
+        uvs.push(
+          ...(Math.abs(n[i + 1]!) > 0.5
+            ? [p[i]!, p[i + 2]!]
+            : [
+                n[i + 2]! * p[i]! - n[i]! * p[i + 2]!,
+                p[i + 1]! + mesh.position.y,
+              ]),
+        );
+      mesh.setVerticesData("uv", uvs);
+    }
   } else {
     mesh = new Mesh(descriptor.name, scene);
     const points = descriptor.outer
@@ -194,6 +215,7 @@ export function applySceneModel(
 
   const current = new Map<string, Mesh>();
   const used = new Set<string>();
+  const continuations = design && wallContinuations(model);
   for (const descriptor of model.meshes) {
     const previous = state.meshes.get(descriptor.meshId);
     const signature =
@@ -210,27 +232,23 @@ export function applySceneModel(
     mesh.material =
       materials[descriptor.material] ??
       materialFor(scene, state, descriptor.material, offline);
-    const { kind, id, levelId } = descriptor.metadata;
-    const f = design?.finishes.find(
-      (x) =>
-        x.levelId === levelId &&
-        ("roomId" in x
-          ? kind === "floor" && x.roomId === id
-          : descriptor.material !== "skirting" &&
-            descriptor.metadata.kind === "wall" &&
-            x.wallId === id &&
-            x.side === descriptor.metadata.side),
-    );
+    const f = design && finishFor(descriptor, design.finishes, continuations);
     const asset =
       f &&
       design?.assets.find(
         (a) => a.assetId === f.assetId && a.revision === f.revision,
       );
     if (asset) {
-      const key = asset.assetId + "/" + asset.revision;
+      const column = isColumnSurface(descriptor);
+      const key =
+        asset.assetId + "/" + asset.revision + (column ? "/column" : "");
       used.add(key);
-      if (!state.finishes.has(key))
-        state.finishes.set(key, finishMaterial(scene, asset,offline));
+      if (!state.finishes.has(key)) {
+        const material = finishMaterial(scene, asset, offline);
+        // Same bias as plain columns, which can be flush with a wall.
+        if (column) material.zOffset = -2;
+        state.finishes.set(key, material);
+      }
       mesh.material = state.finishes.get(key)!;
     }
     state.meshes.set(descriptor.meshId, { mesh, descriptor, signature });

@@ -30,6 +30,8 @@ interface Footprint {
   key: string;
   bounds: [minX: number, minY: number, maxX: number, maxY: number];
   arcSteps?: number;
+  /** Walls meeting in a corner piece. Its edges continue their faces. */
+  joint?: WallFrame[];
 }
 
 interface Band {
@@ -323,13 +325,57 @@ function hull(points: Pair[]): Pair[] {
   return half(sorted).concat(half(sorted.toReversed()));
 }
 
+interface Joint {
+  owner: WallFrame;
+  points: Pair[];
+  /** Straight walls only, with their direction away from the node. */
+  arms: { frame: WallFrame; node: Pair; out: Pair }[];
+  curved: boolean;
+}
+// Sharper corners than about 39 degrees keep a bevel instead of a long spike.
+const MITRE_LIMIT = 3;
+
+/** Where the two outer faces of a corner meet, when all its walls lean one way. */
+function mitre({ arms, curved }: Joint): Pair[] {
+  if (curved || arms.length < 2) return [];
+  const sorted = arms
+    .map((arm) => ({ ...arm, angle: Math.atan2(arm.out[1], arm.out[0]) }))
+    .sort((a, b) => a.angle - b.angle);
+  for (const [i, a] of sorted.entries()) {
+    const b = sorted[(i + 1) % sorted.length]!;
+    const turn = b.angle - a.angle + (i + 1 === sorted.length ? 2 * Math.PI : 0);
+    if (turn <= Math.PI + 1e-6) continue;
+    const [ax, ay] = a.out,
+      [bx, by] = b.out;
+    const p = a.frame.halfWidth,
+      q = b.frame.halfWidth;
+    const cross = ax * by - ay * bx;
+    if (Math.abs(cross) < 1e-6) return [];
+    // Left face of a meets right face of b, relative to the node.
+    const rx = q * by + p * ay,
+      ry = -q * bx - p * ax;
+    const s = (rx * by - ry * bx) / cross;
+    const x = -p * ay + s * ax,
+      y = p * ax + s * ay;
+    return Math.hypot(x, y) <= MITRE_LIMIT * Math.max(p, q)
+      ? [[a.node[0] + x, a.node[1] + y]]
+      : [];
+  }
+  return [];
+}
+
 // At each height band, openings split wall strips along their centreline. At a
-// shared endpoint the convex hull of the remaining wall cross-sections provides
-// a bounded bevel. The union of strips and bevels has one exterior at L/T/X
+// shared endpoint the convex hull of the remaining wall cross-sections and their
+// outer corner provides a square mitre, or a bounded bevel at sharp corners. The union of strips and bevels has one exterior at L/T/X
 // joins, including when adjoining walls have different heights or thicknesses.
-function bandAt(frames: WallFrame[], bottom: number, top: number): Band {
+function bandAt(
+  frames: WallFrame[],
+  corners: Map<string, string>,
+  bottom: number,
+  top: number,
+): Band {
   const pieces: Footprint[] = [];
-  const endpoints = new Map<string, { owner: WallFrame; points: Pair[] }>();
+  const endpoints = new Map<string, Joint>();
   const sample = (bottom + top) / 2;
   for (const frame of frames) {
     if (sample >= frame.height) continue;
@@ -339,9 +385,22 @@ function bandAt(frames: WallFrame[], bottom: number, top: number): Band {
     let cursor = 0;
     const half = frame.halfWidth;
 
-    function addJoint(id: string, a: Pair, b: Pair) {
-      const joint = endpoints.get(id) ?? { owner: frame, points: [] };
+    function addJoint(nodeId: string, a: Pair, b: Pair, out?: 1 | -1) {
+      const id = corners.get(nodeId) ?? nodeId;
+      const joint: Joint = endpoints.get(id) ?? {
+        owner: frame,
+        points: [],
+        arms: [],
+        curved: false,
+      };
       joint.points.push(a, b);
+      if (out)
+        joint.arms.push({
+          frame,
+          node: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+          out: [frame.direction[0] * out, frame.direction[1] * out],
+        });
+      else joint.curved = true;
       endpoints.set(id, joint);
     }
 
@@ -371,12 +430,14 @@ function bandAt(frames: WallFrame[], bottom: number, top: number): Band {
           frame.wall.startNodeId,
           at(frame, start, -half),
           at(frame, start, half),
+          1,
         );
       if (end === frame.length)
         addJoint(
           frame.wall.endNodeId,
           at(frame, end, -half),
           at(frame, end, half),
+          -1,
         );
     }
 
@@ -386,10 +447,15 @@ function bandAt(frames: WallFrame[], bottom: number, top: number): Band {
     }
     addStrip(cursor, frame.length);
   }
-  for (const { owner, points } of endpoints.values()) {
+  for (const joint of endpoints.values()) {
+    const { owner, points, arms } = joint;
     if (points.length < 4) continue;
-    const bevel = hull(points);
-    if (bevel.length >= 3) pieces.push(footprint(owner, bevel));
+    const corner = hull([...points, ...mitre(joint)]);
+    if (corner.length >= 3)
+      pieces.push({
+        ...footprint(owner, corner),
+        joint: arms.map(({ frame }) => frame),
+      });
   }
   return { bottom, top, pieces };
 }
@@ -423,10 +489,23 @@ interface Edge {
   curveSide?: "A" | "B";
 }
 
-function edgesOf({ polygon, frame, arcSteps }: Footprint): Edge[] {
+/** Signed distance from the centreline: positive on side A. */
+function offset({ origin, direction }: WallFrame, [x, y]: Pair) {
+  return direction[0] * (y - origin.y) - direction[1] * (x - origin.x);
+}
+
+function edgesOf({ polygon, frame, arcSteps, joint }: Footprint): Edge[] {
   const ring = polygon[0]!;
   return ring.slice(0, -1).map((a, i): Edge => {
-    const edge: Edge = { a, b: ring[i + 1]!, frame };
+    const b = ring[i + 1]!;
+    const owner = joint?.find((f) =>
+      [offset(f, a), offset(f, b)].every(
+        (d, _, [first]) =>
+          Math.abs(Math.abs(d) - f.halfWidth) < EPSILON &&
+          Math.abs(d - first!) < EPSILON,
+      ),
+    );
+    const edge: Edge = { a, b, frame: owner ?? frame };
     if (arcSteps && i < arcSteps) edge.curveSide = "B";
     if (arcSteps && i > arcSteps && i <= 2 * arcSteps) edge.curveSide = "A";
     return edge;
@@ -471,6 +550,8 @@ type VerticalGroup = {
   direction: Pair;
   across: number;
   pieces: Polygon[];
+  /** False for short returns, such as a step between two thicknesses. */
+  main: boolean;
 };
 
 function addVerticalBand(
@@ -551,7 +632,20 @@ function addVerticalBand(
                       Math.abs(crossStation - entry.end) < EPSILON),
                 )
               : undefined;
-          const fields = wallFields(levelId, frame, side, cut);
+          // A return lying on one half of the wall belongs to that face, so it
+          // takes the same finish. Only full-width tips stay an "end".
+          const reach = [start, end].map((t) =>
+            offset(frame, [a[0] + t * dx, a[1] + t * dy]),
+          );
+          const face =
+            side !== "end" || cut || frame.arc
+              ? side
+              : Math.min(...reach) > -EPSILON
+                ? "A"
+                : Math.max(...reach) < EPSILON
+                  ? "B"
+                  : side;
+          const fields = wallFields(levelId, frame, face, cut);
           const direction: Pair =
             side === "B"
               ? frame.direction
@@ -571,6 +665,7 @@ function addVerticalBand(
             direction,
             across,
             pieces: [],
+            main: face === side,
           };
           const from = tx * (a[0] + start * dx) + ty * (a[1] + start * dy);
           const to = tx * (a[0] + end * dx) + ty * (a[1] + end * dy);
@@ -642,7 +737,23 @@ function addCaps(
   }
 }
 
+/** Imported plans can have separate nodes at one point. They form one corner. */
+function cornerIds(level: Level) {
+  const found: Level["nodes"] = [];
+  return new Map(
+    level.nodes.map((node) => {
+      const same = found.find(
+        (other) =>
+          Math.abs(other.x - node.x) < 1e-3 && Math.abs(other.y - node.y) < 1e-3,
+      );
+      if (!same) found.push(node);
+      return [node.id, (same ?? node).id];
+    }),
+  );
+}
+
 export function wallGeometry(level: Level) {
+  const corners = cornerIds(level);
   const frames = curvedFrames(level, framesFor(level));
   const heights = [
     ...new Set([
@@ -655,7 +766,7 @@ export function wallGeometry(level: Level) {
   ].sort((a, b) => a - b);
   const bands = heights
     .slice(1)
-    .map((top, index) => bandAt(frames, heights[index]!, top));
+    .map((top, index) => bandAt(frames, corners, heights[index]!, top));
   const surfaces: WallSurface[] = [];
   const groups = new Map<string, VerticalGroup>();
   const curves = new Map<string, CurvedFace>();
@@ -682,8 +793,9 @@ export function wallGeometry(level: Level) {
     direction: [dx, dy],
     across,
     pieces,
-  } of groups.values()) {
-    const cutouts = masks.get(fields.name) ?? [];
+    main,
+  } of [...groups.values()].sort((a, b) => Number(b.main) - Number(a.main))) {
+    const cutouts = main ? (masks.get(fields.name) ?? []) : [];
     for (const polygon of union(pieces).flatMap((p) =>
       difference(p, cutouts),
     )) {

@@ -17,12 +17,13 @@ import { CatalogueSidebar, fileUrl, request } from "./CatalogueSidebar";
 import {
   animationsPreferred,
   preferAnimations,
+  type FinishTarget,
   type Renovation,
 } from "../viewer3d/renovation/config";
 import { uid } from "./model";
 import "./finishes.css";
 
-type Target = { roomId: string } | { wallId: string; side: "A" | "B" };
+type Target = FinishTarget;
 type SurfaceChange = {
   target: Target;
   before: CatalogueAsset | null;
@@ -71,7 +72,9 @@ function withItem(
 function matches(f: SurfaceFinish, t: Target) {
   return "roomId" in t
     ? "roomId" in f && f.roomId === t.roomId
-    : "wallId" in f && f.wallId === t.wallId && f.side === t.side;
+    : "columnId" in t
+      ? "columnId" in f && f.columnId === t.columnId
+      : "wallId" in f && f.wallId === t.wallId && f.side === t.side;
 }
 function preview(
   state: DesignState,
@@ -111,6 +114,8 @@ export function useDesign(
   id: string | undefined,
   side: "A" | "B" | undefined,
   select: (id: string | undefined) => void,
+  /** The CAD draft's structure when there is one; the plan's own otherwise. */
+  structural: readonly { id: string; kind: string; status: string }[],
 ) {
   const url = API_BASE_PATH + "/projects/" + projectId + "/design";
   const [saved, setSaved] = useState<DesignState>();
@@ -161,11 +166,18 @@ export function useDesign(
   }, [draft, busy]);
   const room = level.rooms.find((r) => r.id === id);
   const wall = side && level.walls.find((w) => w.id === id);
+  const isColumn = (key: string | undefined) =>
+    structural.some(
+      (s) => s.id === key && s.kind === "column" && s.status !== "dismissed",
+    ) || !!level.fixtures?.some((f) => f.id === key && f.kind === "round");
+  const column = !!id && isColumn(id);
   const target: Target | undefined = room
     ? { roomId: room.id }
     : wall && side
       ? { wallId: wall.id, side }
-      : undefined;
+      : column
+        ? { columnId: id }
+        : undefined;
   const display =
     state && draft
       ? preview(state, level.id, draft.target, draft.after)
@@ -307,6 +319,7 @@ export function useDesign(
     renovation: animations ? renovation : null,
     locked,
     furniture,
+    isColumn,
     /** Puts the waiting catalogue item on the floor. */
     place: (at: Point) => {
       if (!placing) return;
@@ -339,7 +352,8 @@ export function useDesign(
     },
     catalogue: (
       <CatalogueSidebar
-        target={wall ? "wall" : room ? "floor" : undefined}
+        target={wall || column ? "wall" : room ? "floor" : undefined}
+        label={column ? "column" : undefined}
         current={material}
         busy={busy || !state}
         onApply={apply}
@@ -430,7 +444,13 @@ export function useDesign(
         <section className="finish-actions">
           <h2>
             {draft ? "Edit " : ""}
-            {wall ? "Wall · face " + side : room ? "Floor" : "Surface finishes"}
+            {wall
+              ? "Wall · face " + side
+              : room
+                ? "Floor"
+                : column
+                  ? "Column"
+                  : "Surface finishes"}
           </h2>
           {error && (
             <p role="alert">
@@ -461,8 +481,10 @@ export function useDesign(
               {wall.heightMm ?? level.ceilingHeightMm} mm · {wall.thicknessMm}{" "}
               mm thick
             </strong>
+          ) : column ? (
+            <strong>All sides</strong>
           ) : (
-            <p>Select a floor in either view or a wall face in 3D.</p>
+            <p>Select a floor in either view, or a wall face or column in 3D.</p>
           )}
           {target && (
             <>
@@ -534,7 +556,7 @@ export function useDesign(
                     })
                   }
                 >
-                  Edit {wall ? "Wall" : "Floor"}
+                  Edit {wall ? "Wall" : column ? "Column" : "Floor"}
                 </button>
               )}
             </>
