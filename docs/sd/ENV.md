@@ -1,6 +1,6 @@
 # Backend environment
 
-For host processes and host-run tests, copy the root `.env.example` to `.env` and populate it with local values. The API, worker, bucket initializer and backend integration tests load this file. Existing process environment variables take precedence. The full Docker stack uses `.env.compose.example` and constructs its internal connection strings from the supplied local credentials. [Full-stack configuration](../deployment/INFRASTRUCTURE.md#full-compose-stack)
+For host processes and host-run tests, create an ignored root `.env` with the variables below. The API, worker, bucket initializer and backend integration tests load this file. Existing process environment variables take precedence. The Docker stack needs no env file and builds its internal connection strings from `compose.yaml` defaults. [Full-stack configuration](../deployment/INFRASTRUCTURE.md#full-compose-stack)
 
 | Variable | Purpose |
 | --- | --- |
@@ -24,4 +24,4 @@ For host processes and host-run tests, copy the root `.env.example` to `.env` an
 | `PRESIGN_TTL_SECONDS` | Signed upload and download lifetime. Defaults to 120 seconds and accepts up to 600 seconds. |
 | `UPLOAD_RATE_LIMIT_PER_MINUTE` | Shared per-process limit for presign and complete calls. Defaults to 30 requests per minute. |
 
-The infrastructure-only Compose file also reads `MONGO_PORT`, `MONGO_USER`, `MONGO_PASSWORD`, `REDIS_PORT`, `REDIS_PASSWORD`, `S3_PORT`, and `S3_CONSOLE_PORT`. Update the corresponding host connection URLs if a port or password changes. The full stack uses `WEB_PORT` and `SD_DATABASE` and keeps service ports internal. [Infrastructure setup](../deployment/INFRASTRUCTURE.md)
+The Docker stack also reads `MONGO_USER`, `MONGO_PASSWORD`, `REDIS_PASSWORD`, `WEB_PORT` and `SD_DATABASE` and keeps service ports internal. [Infrastructure setup](../deployment/INFRASTRUCTURE.md)

@@ -41,7 +41,7 @@ function Run-Vision($script, [string[]]$more) {
 
 ## 1. The app no longer uses the detector
 
-Since V3.6 the worker ignores the detector, so `compose.vision.yaml` and `CAD_VISION_MODEL` have no effect on uploads. Everything below is offline evaluation.
+Since V3.6 the worker ignores the detector, so `CAD_VISION_MODEL` has no effect on uploads. Everything below is offline evaluation.
 
 ## 2. Does the model change anything on a drawing? (no labelling needed)
 

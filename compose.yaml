@@ -1,3 +1,6 @@
+# The whole application: docker compose up -d --build --wait
+# Every setting has a local default, so no env file is needed. Override any of
+# them in .env (see .env.example). Only the web gateway is published, on loopback.
 name: scan-design
 
 x-backend: &backend
@@ -5,31 +8,34 @@ x-backend: &backend
     context: .
     dockerfile: deploy/backend.Dockerfile
     target: runtime
+  # The CAD, DWG and renderer images are x86-64 only.
+  platform: linux/amd64
   init: true
   networks: [sd]
   environment: &backend-environment
     NODE_ENV: production
-    MONGODB_URI: mongodb://${MONGO_USER:?set MONGO_USER}:${MONGO_PASSWORD:?set MONGO_PASSWORD}@mongo:27017/${SD_DATABASE:-sd_dev}?authSource=admin&replicaSet=sd-rs
-    REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+    MONGODB_URI: mongodb://${MONGO_USER:-sd_local}:${MONGO_PASSWORD:-sd-local-mongo}@mongo:27017/${SD_DATABASE:-sd_dev}?authSource=admin&replicaSet=sd-rs
+    REDIS_URL: redis://:${REDIS_PASSWORD:-sd-local-redis}@redis:6379
     REDIS_QUEUE_PREFIX: ${REDIS_QUEUE_PREFIX:-sd}
     S3_ENDPOINT: http://rustfs:9000
     S3_BROWSER_ENDPOINT: ${SD_PUBLIC_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080}}
     S3_REGION: us-east-1
-    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
-    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-sd-local-access}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-sd-local-secret-key}
     S3_BUCKET: ${S3_BUCKET:-scan-design-local}
     S3_FORCE_PATH_STYLE: "true"
     S3_OBJECT_PREFIX: ${S3_OBJECT_PREFIX:-dev}
     CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080},http://localhost:${WEB_PORT:-8080}}
     CAD_V2_ENABLED: ${CAD_V2_ENABLED:-true}
     CAD_V3_ENABLED: ${CAD_V3_ENABLED:-true}
-    MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+    CAD_DWG_QUALIFICATION: ${CAD_DWG_QUALIFICATION:-true}
+    MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-524288000}
     MAX_DXF_ENTITIES: ${MAX_DXF_ENTITIES:-500000}
     MAX_PDF_PAGES: ${MAX_PDF_PAGES:-20}
     PRESIGN_TTL_SECONDS: ${PRESIGN_TTL_SECONDS:-120}
     UPLOAD_RATE_LIMIT_PER_MINUTE: ${UPLOAD_RATE_LIMIT_PER_MINUTE:-30}
 
-x-node-health: &node-health
+x-health: &health
   interval: 5s
   timeout: 4s
   start_period: 10s
@@ -41,9 +47,14 @@ services:
       context: .
       dockerfile: deploy/frontend.Dockerfile
       args:
-        MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+        MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-524288000}
+        VITE_SD_DWG_QUALIFICATION: ${CAD_DWG_QUALIFICATION:-true}
+        VITE_SD_WEB_ORIGIN: ${VITE_SD_WEB_ORIGIN:-}
+        VITE_SD_SCANNER_APP_STORE_URL: ${VITE_SD_SCANNER_APP_STORE_URL:-}
+        VITE_SD_NESTLIKE_AUTH_ORIGIN: ${VITE_SD_NESTLIKE_AUTH_ORIGIN:-}
+        VITE_SD_NESTLIKE_LOGIN_URL: ${VITE_SD_NESTLIKE_LOGIN_URL:-}
     environment:
-      NGINX_ENVSUBST_FILTER: ^(S3_BUCKET|SD_EXTRA_SERVER_NAMES|SD_IOS_APP_ID)$
+      NGINX_ENVSUBST_FILTER: ^(S3_BUCKET|SD_EXTRA_SERVER_NAMES|SD_IOS_APP_ID)$$
       S3_BUCKET: ${S3_BUCKET:-scan-design-local}
       SD_EXTRA_SERVER_NAMES: ${SD_EXTRA_SERVER_NAMES:-}
       SD_IOS_APP_ID: ${SD_IOS_APP_ID:-}
@@ -55,49 +66,64 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      <<: *node-health
+      <<: *health
       test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:8080/health/ready]
 
   api:
     <<: *backend
+    # Outbound access for mail, SMS or a NestLIKE session service.
+    networks: [sd, edge]
     environment:
       <<: *backend-environment
       API_BIND_HOST: 0.0.0.0
-    command: [node, dist/index.js]
+      SD_LOCAL_ACCOUNTS: ${SD_LOCAL_ACCOUNTS:-true}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
+      AUTH_ACCESS_MINUTES: ${AUTH_ACCESS_MINUTES:-15}
+      AUTH_REFRESH_DAYS: ${AUTH_REFRESH_DAYS:-7}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
+      AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      AUTH_CODE_DELIVERY: ${AUTH_CODE_DELIVERY:-console}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_SERVICE: ${EMAIL_SERVICE:-}
+      EMAIL_PORT: ${EMAIL_PORT:-}
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      NESTLIKE_AUTH_ORIGIN: ${NESTLIKE_AUTH_ORIGIN:-}
+      SCANNER_HANDOFF_ORIGIN: ${SCANNER_HANDOFF_ORIGIN:-}
+      SCANNER_DASHBOARD_ENABLED: ${SCANNER_DASHBOARD_ENABLED:-false}
+    volumes:
+      - app-secrets:/secrets
+    # Creates a sign-in secret for this machine on first start unless one is set.
+    command:
+      - sh
+      - -ec
+      - |
+        if [ "$$SD_LOCAL_ACCOUNTS" = true ] && [ -z "$$AUTH_JWT_SECRET" ] && [ -z "$$NESTLIKE_AUTH_ORIGIN" ]; then
+          [ -s /secrets/jwt ] || node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))' > /secrets/jwt
+          AUTH_JWT_SECRET="$$(cat /secrets/jwt)"
+          export AUTH_JWT_SECRET
+        fi
+        exec node dist/index.js
     depends_on:
       worker:
         condition: service_healthy
+      catalogue-seed:
+        condition: service_completed_successfully
     restart: unless-stopped
     stop_grace_period: 85s
     healthcheck:
-      <<: *node-health
+      <<: *health
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
-
-  renderer:
-    <<: *backend
-    build:
-      context: .
-      dockerfile: deploy/backend.Dockerfile
-      target: renderer
-    environment:
-      <<: *backend-environment
-      CYCLES_DEVICE: ${CYCLES_DEVICE:-CPU}
-    cpus: ${RENDER_CPUS:-6}
-    mem_limit: 3g
-    read_only: true
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,size=536870912,mode=1777
-    depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
 
   worker:
     <<: *backend
     build:
       context: .
       dockerfile: deploy/backend.Dockerfile
-      target: cad-worker
+      target: dwg-worker
     environment:
       <<: *backend-environment
       WORKER_HEALTH_PORT: 4101
@@ -119,8 +145,27 @@ services:
     restart: unless-stopped
     stop_grace_period: 90s
     healthcheck:
-      <<: *node-health
+      <<: *health
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4101/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
+
+  renderer:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+      target: renderer
+    environment:
+      <<: *backend-environment
+      CYCLES_DEVICE: ${CYCLES_DEVICE:-CPU}
+    cpus: ${RENDER_CPUS:-4}
+    mem_limit: 3g
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=536870912,mode=1777
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
 
   storage-init:
     <<: *backend
@@ -129,29 +174,101 @@ services:
       rustfs:
         condition: service_healthy
 
+  # Publishes the Design Studio catalogue to RustFS and MongoDB. Safe to rerun.
+  catalogue-seed:
+    <<: *backend
+    volumes:
+      - ./assets:/assets:ro
+    command:
+      - sh
+      - -ec
+      - |
+        textures=/assets/sources/materials/ambientcg
+        models=/assets/sources/models/nestlike
+        for file in \
+          "$$textures/Tiles043_2K-JPG/Tiles043_2K-JPG_Color.jpg" \
+          "$$textures/WoodFloor007_2K-JPG/WoodFloor007_2K-JPG_Color.jpg" \
+          "$$textures/Wallpaper002C_2K-JPG/Wallpaper002C_2K-JPG_Color.jpg" \
+          "$$models/lv-ct-001-02.glb" "$$models/lv-ct-001-02.jpg" \
+          "$$models/lv-st-001.glb" "$$models/lv-st-001.jpg"; do
+          [ -f "$$file" ] || { echo "Missing $$file. Unzip scan-design-assets.zip into the repository root and run the command again."; exit 1; }
+        done
+        exec node dist/seed-catalogue.js "$$textures" "$$models"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+
   mongo:
-    extends:
-      file: docker-compose.infra.yml
-      service: mongo
+    image: mongo:8.0.32-noble
+    restart: unless-stopped
+    entrypoint: [bash, -ec]
+    command:
+      - |
+        if [ ! -s /data/configdb/sd-keyfile ]; then
+          umask 077
+          openssl rand -base64 504 > /data/configdb/sd-keyfile
+        fi
+        chown mongodb:mongodb /data/configdb/sd-keyfile
+        exec docker-entrypoint.sh mongod --bind_ip_all --replSet sd-rs --keyFile /data/configdb/sd-keyfile
     environment:
-      SD_MONGO_MEMBER: mongo:27017
-    ports: !reset []
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-sd_local}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-sd-local-mongo}
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    networks: [sd]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --authenticationDatabase admin
+          --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD"
+          --eval 'try { if (!rs.status().ok) quit(1) } catch (e) {
+            if (e.code !== 94) throw e;
+            rs.initiate({_id:"sd-rs",members:[{_id:0,host:"mongo:27017"}]});
+          } quit(db.hello().isWritablePrimary ? 0 : 1)'
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   redis:
-    extends:
-      file: docker-compose.infra.yml
-      service: redis
-    ports: !reset []
+    image: redis:8.4.6-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-sd-local-redis}
+    command:
+      - sh
+      - -ec
+      - exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis-data:/data
+    networks: [sd]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   rustfs:
-    extends:
-      file: docker-compose.infra.yml
-      service: rustfs
+    image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
     environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-sd-local-access}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-sd-local-secret-key}
+      RUSTFS_ADDRESS: ":9000"
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_CORS_ALLOWED_ORIGINS: ${CORS_ORIGIN:-http://127.0.0.1:${WEB_PORT:-8080},http://localhost:${WEB_PORT:-8080}}
-    profiles: !reset []
-    ports: !reset []
+    command: ["/data"]
+    volumes:
+      - rustfs-data:/data
+    networks: [sd]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
 networks:
   edge:
@@ -163,3 +280,4 @@ volumes:
   mongo-config:
   redis-data:
   rustfs-data:
+  app-secrets:

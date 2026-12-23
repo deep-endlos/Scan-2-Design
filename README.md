@@ -2,7 +2,7 @@
 
 Scan To Design is a local prototype for turning a home or office floor plan into an editable 2D layout and a deterministic 3D model. It supports project creation and resume, source review, floorplan editing, model review, validation, and a Design Studio placeholder.
 
-> **Development baseline:** CAD V2 MVP, tagged `v0.2.0-cad-v2-mvp`. Run on a trusted local machine only. Authentication and tenant isolation are not implemented, so do not expose the application publicly.
+> **Local prototype.** Sign-in is on by default, but this is not hardened for public hosting. Run it on a trusted machine only.
 
 ## Current capabilities
 
@@ -14,7 +14,7 @@ Scan To Design is a local prototype for turning a home or office floor plan into
 - Edit walls, openings, room labels, ceiling height, and structural suggestions. Validate and save immutable floorplan versions.
 - Review generated geometry in 2D and Babylon.js 3D, with guarded project transitions and resumable progress.
 
-**Limitations:** extraction can require manual correction, especially for complex wall topology and openings. Raster extraction is not automatic. Binary DXF is rejected. DWG upload and production ingestion are disabled; local conversion is a development qualification path and is not a supported product capability. Design Studio displays the validated model. First-person walkthrough navigation is deferred.
+**Limitations:** extraction can require manual correction, especially for complex wall topology and openings. Raster extraction is not automatic. DWG and binary DXF upload is enabled in the local stack for evaluation only; production DWG ingestion is not approved, so compare the preview with the original. Design Studio applies catalogue finishes and furniture and renders stills.
 
 ## Architecture and stack
 
@@ -46,48 +46,59 @@ shared/                     Contracts, geometry, validation, and fixtures
 
 `AGENTS.md`, `AGENT_PROMPTS.md`, `CAD_AGENT_PROMPTS.md`, and `INSTRUCTIONS.md` remain at the repository root for development tooling and workflow guidance. Historical reports are retained under `docs/reports/`.
 
-## Prerequisites
+## Run it on a new computer
 
-- Docker Desktop in Linux-container mode or Docker Engine with Compose support for `!reset` and `up --wait` (verified with Compose 5.1.4).
-- Node.js 24 (the verified host setup used 24.22.3) and npm.
-- Python 3.12 for CAD engine development and tests.
-- Docker registry access on first image build. Google Chrome is needed for some browser tests.
+You need Git and Docker (Docker Desktop with Linux containers, or Docker Engine with Compose v2; verified with Compose 5.1.4). Nothing else is installed on the host. Allow about 20 GB of free disk and an internet connection for the first build, which also compiles LibreDWG and takes a while. The images are built for x86-64. On ARM machines Docker has to emulate them, which is slow and has not been tested.
 
-## Start the local Docker stack
+1. Clone the repository.
 
-From the repository root, create an ignored full-stack environment file and provide unique local credentials. Keep credential values URL-safe (letters, digits, `_`, `-`). The example listens on `127.0.0.1:8080`. If `.env` already contains host-development settings, preserve it and use `.env.compose` for the Compose stack.
+   ```sh
+   git clone https://github.com/deep-endlos/Scan-2-Design.git
+   cd Scan-2-Design
+   ```
 
-```powershell
-# Fresh checkout with no existing .env:
-Copy-Item .env.compose.example .env
-# If .env already contains host settings, use this instead:
-# Copy-Item .env.compose.example .env.compose
-# Add --env-file .env.compose to each Compose command below.
-# Set MONGO_PASSWORD, REDIS_PASSWORD, S3_ACCESS_KEY_ID,
-# and S3_SECRET_ACCESS_KEY in the selected environment file.
-docker compose up -d --build --wait
-docker compose ps --all
-curl.exe -f http://127.0.0.1:8080/health/ready
+2. Ask the project owner for `scan-design-assets.zip` and unzip it into the repository root, so that `assets/sources/` sits next to `compose.yaml`. It holds the catalogue textures and furniture models, which are not in version control.
+
+   ```sh
+   tar -xf scan-design-assets.zip        # Windows
+   unzip scan-design-assets.zip          # macOS or Linux
+   ```
+
+3. Start everything.
+
+   ```sh
+   docker compose up -d --build --wait
+   ```
+
+Open [http://localhost:8080](http://localhost:8080). The command starts MongoDB, Redis and RustFS, creates the bucket, publishes the catalogue into RustFS and MongoDB, and starts the API, worker, renderer and web app. No env file is needed.
+
+### Sign in
+
+Create an account with any email address. No mail is sent. Read each one-time code from the API log:
+
+```sh
+docker compose logs api
 ```
 
-Open [http://localhost:8080/scan-design](http://localhost:8080/scan-design). The gateway serves the application, REST API, and event stream. Internal MongoDB, Redis, and RustFS ports are not published. `storage-init` verifies or creates the object bucket. Use the same environment and Compose project name to resume the stack. `docker compose down` retains named data volumes; `docker compose down --volumes` deletes them.
+Look for the last `auth.development_code` line. A new install has the catalogue and no accounts or projects.
 
-Local Compose uses CAD V3 by default. Verified ASCII DXF uploads use the Step 1 path first. Drawings with ambiguous roles or insufficient wall coverage can open an assisted draft for review and correction. The CAD V2 compatibility route is available from drawing review. Direct DWG uploads remain gated by the [LibreDWG qualification](deploy/cad/DWG_QUALIFICATION.md).
+### Everyday commands
 
-## Try CAD V2 locally
-
-The Compose stack uses the Phase 3A compatibility path by default. To exercise the integrated CAD V2 workflow, set `CAD_V2_ENABLED=true` in the full-stack environment, then rebuild and restart the stack:
-
-```powershell
-docker compose up -d --build --wait
+```sh
+docker compose up -d --wait                  # start again
+docker compose ps --all                      # status
+docker compose logs --tail 100 api worker    # logs
+docker compose down                          # stop, keep data
+docker compose down --volumes                # stop and delete all data
 ```
 
-Open the application at the local dashboard URL above. Use an isolated Compose project and an available `WEB_PORT` if another stack is already running. Production DWG ingestion remains disabled. Review the [acceptance checklist](docs/reports/cad-v2/CAD_ACCEPTANCE_REPORT.md) and [release gates](docs/reports/cad-v2/CAD_RELEASE_GATES.md).
-## Use existing MongoDB, Redis, and S3-compatible storage
+If the start fails, check `docker compose logs catalogue-seed` first: it names any asset file that is missing. To change the port or another default, copy [.env.example](.env.example) to `.env`.
 
-For host-run development against existing services, copy `.env.example` to the ignored root `.env`, then set `MONGODB_URI`, `REDIS_URL`, `S3_ENDPOINT`, `S3_BROWSER_ENDPOINT`, bucket credentials, and `CORS_ORIGIN` for your local services. Use a dedicated MongoDB database, Redis queue prefix, and object prefix. MongoDB must support transactions. RustFS must allow browser PUT/GET requests from the frontend origin.
+The default passwords are public and only the web port is published, on `127.0.0.1`. Before exposing the app through a tunnel, set your own values as described in `.env.example`.
 
-Build and run the host application as described in the [frontend development guide](frontend/README.md#run-locally). The infrastructure-only `docker-compose.infra.yml` is optional and intended for isolated local services; it does not replace existing services.
+## Host development
+
+Node.js 24 and npm are needed to build and test outside Docker, and Python 3.12 for CAD engine work. Google Chrome is needed for some browser tests. To run the API, worker and Vite on the host, point them at your own MongoDB (with transactions), Redis and S3-compatible storage using the variables in [docs/sd/ENV.md](docs/sd/ENV.md) in an ignored root `.env`, then follow the [frontend development guide](frontend/README.md#run-locally). RustFS must allow browser PUT and GET requests from the frontend origin.
 
 ## Build and verification
 

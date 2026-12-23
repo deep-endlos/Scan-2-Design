@@ -70,6 +70,8 @@ const composeEnvironment = {
   PRESIGN_TTL_SECONDS: "25",
   UPLOAD_RATE_LIMIT_PER_MINUTE: "100",
   CAD_V2_ENABLED: String(cad),
+  // The smoke flows run without sign-in.
+  SD_LOCAL_ACCOUNTS: "false",
 };
 
 async function run(file, args, { cwd, env, capture = false } = {}) {
