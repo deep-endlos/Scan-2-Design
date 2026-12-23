@@ -330,3 +330,81 @@
   color: #708097;
   font-size: 11px;
 }
+.fp-item .fp-item-reach {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 16;
+}
+.fp-item rect {
+  fill: white;
+  stroke: var(--accent);
+  stroke-width: 2;
+  pointer-events: all;
+  cursor: ew-resize;
+}
+.fp-item .fp-gaps line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.fp-item text {
+  fill: #143c70;
+  stroke: white;
+  stroke-width: 4;
+  paint-order: stroke;
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.fp-item .fp-turned {
+  font-size: 13px;
+}
+.fp-item .fp-dial :is(circle, path) {
+  fill: none;
+  stroke: #1266fa66;
+  stroke-width: 9;
+  pointer-events: none;
+}
+.fp-item .fp-dial path {
+  stroke: var(--accent);
+}
+.fp-item .fp-dial .fp-dial-mark {
+  stroke: white;
+}
+.fp-guide {
+  stroke: #e8348b;
+  stroke-width: 1.5;
+}
+.fp-guide--wall {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.finish-actions fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid #e3e9f0;
+}
+.finish-actions legend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
+}
+.finish-studio .fp-side .finish-actions fieldset label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.finish-studio .fp-side .finish-actions fieldset input {
+  width: 96px;
+  padding: 6px 8px;
+}
+.finish-studio .fp-side .finish-actions fieldset input:disabled {
+  background: #eef1f5;
+  border-color: #e3e9f0;
+  color: #8190a3;
+}

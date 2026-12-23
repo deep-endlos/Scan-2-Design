@@ -1,4 +1,13 @@
+import type { CatalogueAsset, PlacedItem, Point } from "@scan-design/shared";
+import {
+  itemAxes,
+  itemSize,
+  type Fit,
+  type FitOptions,
+  type Grip,
+} from "@scan-design/shared/geometry";
 import { furniture } from "./furniture";
+import { gizmo, type Handle } from "./gizmo";
 import { navigation } from "./navigation";
 import { measurement } from "./measurement";
 import type { ViewControl } from "./pose";
@@ -49,14 +58,31 @@ function isSelected(
 export interface FurnitureEvents {
   /** False while the design is saving or not being edited. */
   interactive: boolean;
-  /** A catalogue item is waiting for its spot. */
-  placing: boolean;
+  /** A catalogue item waiting for its spot. */
+  placing: CatalogueAsset | undefined;
   selected: string | undefined;
   onSelect: (id: string) => void;
-  /** Returns false when the move was not accepted. */
-  onMove: (id: string, to: { x: number; y: number }) => boolean;
-  onPlace: (at: { x: number; y: number }) => void;
+  /** The legal place nearest to a wanted one. */
+  fit: (item: PlacedItem, options?: FitOptions) => Fit | undefined;
+  /** An item turned to an angle and nudged clear of the walls. */
+  turn: (
+    item: PlacedItem,
+    deg: number,
+    free: boolean,
+  ) => PlacedItem | undefined;
+  resize: (item: PlacedItem, grip: Grip, toMm: number) => PlacedItem;
+  /** Where the waiting catalogue item would land. */
+  land: (at: Spot, snapMm: number) => Fit | undefined;
+  /** Returns false when the change was not accepted. */
+  onChange: (item: PlacedItem) => boolean;
+  onPlace: (at: Spot, snapMm: number) => void;
 }
+/** A point on the plan, with the height when it is on a wall. */
+export type Spot = Point & {
+  elevationMm?: number;
+  /** Someone walking here can only place things in the room around them. */
+  within?: Point | undefined;
+};
 
 export function makeViewerRuntime(
   canvas: HTMLCanvasElement,
@@ -122,13 +148,157 @@ export function makeViewerRuntime(
       };
     const measure = measurement(scene, overlay);
     const items = furniture(scene);
-    let grabbed: ReturnType<typeof items.grab>;
-    let grabbedId = "";
-    function release() {
-      const to = grabbed?.moved();
-      if (to && !itemEvents?.()?.onMove(grabbedId, to)) grabbed?.cancel();
-      if (grabbed) nav.hold(false);
-      grabbed = undefined;
+    const handles = gizmo(scene, canvas);
+    let drag:
+      | {
+          id: string;
+          move: (free: boolean) => PlacedItem | undefined;
+          live?: PlacedItem;
+        }
+      | undefined;
+    // A click that began on a handle must not select what lies behind it.
+    let onHandle = false;
+    const showHandles = (item?: PlacedItem) => {
+      const events = itemEvents?.();
+      const found =
+        events?.interactive && !events.placing
+          ? items.find(events.selected)
+          : undefined;
+      const at = item ?? found?.item;
+      handles.show(at, found?.asset, found && at && found.heightOf(at));
+    };
+    function endDrag(keep: boolean) {
+      const done = drag;
+      drag = undefined;
+      if (!done) return;
+      nav.hold(false);
+      handles.turned(undefined);
+      handles.guides([], 0);
+      if (!done.live) return;
+      if (!keep || !itemEvents?.()?.onChange(done.live)) items.preview(done.id);
+      showHandles(keep ? done.live : undefined);
+    }
+    /** About ten pixels at this distance, within reason. */
+    const snapReach = (at: Vector3) =>
+      Math.min(200, Math.max(30, handles.metresPerPixel(at) * 10000));
+    const direction = (p: Point) => new Vector3(p.x, 0, p.y);
+
+    function startDrag(id: string, handle: Handle | undefined, at?: Vector3) {
+      const events = itemEvents?.();
+      const found = items.find(id);
+      if (!events || !found) return;
+      const { item, asset, floor, heightOf } = found;
+      const size = itemSize(item, asset);
+      const { u, v } = itemAxes(item.rotationDeg);
+      const base = new Vector3(item.x / 1000, heightOf(item), item.y / 1000);
+      const show = (fit: Fit | undefined) => {
+        if (fit) handles.guides(fit.guides, heightOf(fit.item) + 0.01);
+        return fit?.item;
+      };
+      let move: (free: boolean) => PlacedItem | undefined;
+      if (handle?.kind === "turn") {
+        const angle = () => {
+          const p = handles.onPlane(base.y);
+          return p && Math.atan2(p.y - item.y, p.x - item.x) / (Math.PI / 180);
+        };
+        const from = angle();
+        if (from === undefined) return;
+        handles.turned(0, scene.pointerX, scene.pointerY);
+        move = (free) => {
+          const to = angle();
+          if (to === undefined) return undefined;
+          const next = events.turn(item, item.rotationDeg + to - from, free);
+          if (next)
+            handles.turned(
+              next.rotationDeg - item.rotationDeg,
+              scene.pointerX,
+              scene.pointerY,
+            );
+          return next;
+        };
+      } else if (handle) {
+        // Everything else slides along a line.
+        const grip = handle.kind === "size" ? handle : undefined;
+        const axis = grip
+          ? { widthMm: "u", depthMm: "v", heightMm: "up" }[grip.axis]
+          : (handle as { along: string }).along;
+        const dir =
+          axis === "up" ? Vector3.Up() : direction(axis === "u" ? u : v);
+        const start = handles.along(base, dir);
+        if (start === undefined) return;
+        move = (free) => {
+          const now = handles.along(base, dir);
+          if (now === undefined) return undefined;
+          const by = (now - start) * 1000;
+          if (grip)
+            return events.resize(item, grip, size[grip.axis] + grip.side * by);
+          const snapMm = free ? 0 : snapReach(base);
+          if (axis === "up")
+            return show(
+              events.fit(
+                {
+                  ...item,
+                  elevationMm:
+                    Math.round((base.y * 1000 - floor + by) / 10) * 10,
+                },
+                // On the same wall.
+                { axis: { dir: u, from: item } },
+              ),
+            );
+          const plan = axis === "u" ? u : v;
+          return show(
+            events.fit(
+              { ...item, x: item.x + plan.x * by, y: item.y + plan.y * by },
+              { axis: { dir: plan, from: item }, snapMm },
+            ),
+          );
+        };
+      } else if (!at) return;
+      else if (asset.mount === "wall") {
+        const from = at.subtract(base);
+        const aside = Vector3.Dot(from, direction(u)) * 1000;
+        let now = item;
+        move = (free) => {
+          const hit = wallAt(scene.pointerX, scene.pointerY);
+          if (!hit) return undefined;
+          const side = itemAxes(now.rotationDeg).u;
+          const next = show(
+            events.fit(
+              {
+                ...item,
+                x: hit.x - side.x * aside,
+                y: hit.y - side.y * aside,
+                elevationMm:
+                  Math.round((hit.elevationMm! - from.y * 1000) / 10) * 10,
+              },
+              { snapMm: free ? 0 : snapReach(base) },
+            ),
+          );
+          now = next ?? now;
+          return next;
+        };
+      } else {
+        const from = handles.onPlane(at.y);
+        if (!from) return;
+        move = (free) => {
+          const p = handles.onPlane(at.y);
+          return (
+            p &&
+            show(
+              events.fit(
+                {
+                  ...item,
+                  x: item.x + p.x - from.x,
+                  y: item.y + p.y - from.y,
+                },
+                { snapMm: free ? 0 : snapReach(base), turn: "align" },
+              ),
+            )
+          );
+        };
+      }
+      drag = { id, move };
+      nav.hold(true);
     }
     let display = defaultDisplay;
     const ambient = new HemisphericLight(
@@ -195,24 +365,85 @@ export function makeViewerRuntime(
       updateHighlights();
     }
 
-    /** Room floor under a page position, in plan millimetres. */
-    function floorAt(clientX: number, clientY: number) {
-      const rect = canvas.getBoundingClientRect();
-      const p = scene.pick(
-        clientX - rect.left,
-        clientY - rect.top,
+    const surface = (x: number, y: number, kinds: ScenePick["kind"][]) => {
+      const hit = scene.pick(
+        x,
+        y,
         (mesh) =>
           mesh.isEnabled() &&
           meshes.get(mesh.id) === mesh &&
-          pickMetadata(mesh)?.kind === "floor",
-      )?.pickedPoint;
-      return p && { x: Math.round(p.x * 1000), y: Math.round(p.z * 1000) };
-    }
-    const cancelGrab = () => {
-      grabbed?.cancel();
-      if (grabbed) nav.hold(false);
-      grabbed = undefined;
+          kinds.includes(pickMetadata(mesh)!.kind),
+      );
+      const p = hit?.pickedPoint,
+        pick = pickMetadata(hit?.pickedMesh);
+      return (
+        p &&
+        pick && {
+          x: Math.round(p.x * 1000),
+          y: Math.round(p.z * 1000),
+          height: p.y * 1000,
+          pick,
+        }
+      );
     };
+    const floors = new Map<string, number>();
+    /** The wall under a canvas position, with the height above its floor. */
+    function wallAt(
+      x: number,
+      y: number,
+    ): (Spot & { floor: number }) | undefined {
+      const hit = surface(x, y, ["wall"]);
+      if (!hit) return undefined;
+      const floor = floors.get(hit.pick.levelId) ?? 0;
+      return { x: hit.x, y: hit.y, elevationMm: hit.height - floor, floor };
+    }
+    /** Where the waiting catalogue item would go at a page position. */
+    function spotAt(clientX: number, clientY: number) {
+      const placing = itemEvents?.()?.placing;
+      if (!placing) return undefined;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left,
+        y = clientY - rect.top;
+      const pose = nav.pose();
+      const within = pose.mode === "walk" ? pose : undefined;
+      const wall = placing.mount === "wall" ? wallAt(x, y) : undefined;
+      if (wall)
+        return {
+          floor: wall.floor,
+          at: {
+            x: wall.x,
+            y: wall.y,
+            // Centred on the pointer.
+            elevationMm:
+              Math.round(
+                (wall.elevationMm! - placing.dimensions.heightMm / 2) / 10,
+              ) * 10,
+            within,
+          } as Spot,
+        };
+      const hit = surface(x, y, ["floor"]);
+      return (
+        hit && {
+          floor: floors.get(hit.pick.levelId) ?? 0,
+          at: { x: hit.x, y: hit.y, within } as Spot,
+        }
+      );
+    }
+    const reachAt = (at: Spot) =>
+      snapReach(new Vector3(at.x / 1000, 0, at.y / 1000));
+    function hoverPlace(clientX: number, clientY: number) {
+      const events = itemEvents?.();
+      const spot = events?.interactive && spotAt(clientX, clientY);
+      const fit = spot && events.land(spot.at, reachAt(spot.at));
+      if (fit) items.ghost(fit.item, events.placing, spot.floor);
+      else items.ghost();
+    }
+    function dropPlace(clientX: number, clientY: number) {
+      const spot = spotAt(clientX, clientY);
+      items.ghost();
+      if (spot) itemEvents?.()?.onPlace(spot.at, reachAt(spot.at));
+    }
+    const cancelGrab = () => endDrag(false);
     canvas.addEventListener("pointercancel", cancelGrab);
     scene.pointerMovePredicate = (mesh) =>
       mesh.isPickable &&
@@ -226,8 +457,15 @@ export function makeViewerRuntime(
         const current = mesh === picked ? mesh : undefined;
         const item = items.idOf(picked);
         const events = itemEvents?.();
-        if (type === PointerEventTypes.POINTERUP) return release();
+        if (type === PointerEventTypes.POINTERUP) return endDrag(true);
+        const free = "altKey" in event && event.altKey;
         if (type === PointerEventTypes.POINTERDOWN) {
+          const handle =
+            "button" in event && event.button === 0
+              ? handles.pick(scene.pointerX, scene.pointerY)
+              : undefined;
+          onHandle = !!handle;
+          if (handle) return startDrag(events!.selected!, handle);
           // Select first, then drag. The camera can still start on furniture.
           if (
             item &&
@@ -238,24 +476,34 @@ export function makeViewerRuntime(
             event.button === 0 &&
             pickInfo?.pickedPoint
           ) {
-            grabbed = items.grab(item, pickInfo.pickedPoint);
-            grabbedId = item;
-            if (grabbed) nav.hold(true);
+            startDrag(item, undefined, pickInfo.pickedPoint);
           }
           return;
         }
         if (type === PointerEventTypes.POINTERMOVE) {
-          if (grabbed) return grabbed.move();
-          const next =
-            "buttons" in event && event.buttons ? undefined : current;
+          if (drag) {
+            const next = drag.move(free || event.shiftKey);
+            if (!next) return;
+            drag.live = next;
+            items.preview(drag.id, next);
+            showHandles(next);
+            return;
+          }
+          const idle = !("buttons" in event && event.buttons);
+          if (events?.placing) hoverPlace(event.clientX, event.clientY);
+          const handle = idle
+            ? handles.pick(scene.pointerX, scene.pointerY)
+            : undefined;
+          handles.hover(handle);
+          const next = idle && !handle ? current : undefined;
           if (next === hover) return;
           hover = next;
           updateHighlights();
         } else if (!("button" in event) || event.button === 0) {
           const pick = pickMetadata(current);
+          if (onHandle) return;
           if (events?.interactive && events.placing) {
-            const at = floorAt(event.clientX, event.clientY);
-            if (at) events.onPlace(at);
+            dropPlace(event.clientX, event.clientY);
           } else if (item) {
             if (events?.interactive) events.onSelect(item);
           } else if (pick) {
@@ -270,7 +518,11 @@ export function makeViewerRuntime(
         PointerEventTypes.POINTERTAP |
         PointerEventTypes.POINTERDOUBLETAP,
     );
-    canvas.addEventListener("pointerleave", clearHover);
+    const leave = () => {
+      clearHover();
+      items.ghost();
+    };
+    canvas.addEventListener("pointerleave", leave);
 
     const resize = () => {
       if (!scene.isDisposed) engine.resize();
@@ -308,7 +560,16 @@ export function makeViewerRuntime(
       scene,
       nav,
       items,
-      floorAt,
+      hoverPlace,
+      dropPlace,
+      /** Redraws the handles after the furniture or the selection changed. */
+      refreshHandles(elevations: ReadonlyMap<string, number>) {
+        floors.clear();
+        for (const [id, mm] of elevations) floors.set(id, mm);
+        if (!itemEvents?.()?.placing) items.ghost();
+        if (drag?.live) return;
+        showHandles();
+      },
       update(
         next: ReadonlyMap<string, Mesh>,
         selected: SceneSelection | null | undefined,
@@ -369,7 +630,8 @@ export function makeViewerRuntime(
       },
       dispose() {
         disposeResize?.();
-        canvas.removeEventListener("pointerleave", clearHover);
+        canvas.removeEventListener("pointerleave", leave);
+        handles.dispose();
         canvas.removeEventListener("pointercancel", cancelGrab);
         engine.stopRenderLoop(render);
         control?.attach(undefined);

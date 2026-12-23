@@ -8,7 +8,7 @@ export {
 export { columnJunctions } from "./column-junctions.js";
 export { detectRooms } from "./rooms.js";
 export * from "./studio.js";
-export { itemFootprint, placementIssue } from "./placement.js";
+export * from "./placement.js";
 export { strictlyInside } from "./math.js";
 export {
   structuralElevation,

@@ -1,7 +1,13 @@
 import { pipeline } from "node:stream/promises";
 import { Router } from "express";
 import { z } from "zod";
-import { idSchema, type CatalogueAsset } from "@scan-design/shared";
+import {
+  idSchema,
+  type CatalogueAsset,
+  type ItemSize,
+  type PlacedItem,
+} from "@scan-design/shared";
+import { boundaryIssue, itemSize } from "@scan-design/shared/geometry";
 import { ApiError, parse } from "./errors.js";
 import { fileKey, type catalogue } from "../catalogue.js";
 import type { ScanRepository } from "../repositories/scan-repository.js";
@@ -15,6 +21,7 @@ const slugId = z.string().regex(/^[\w-]{1,100}$/);
 const positive = z.number().int().positive();
 const ref = z.object({ assetId: slug, revision: positive });
 const maxItems = 500;
+const length = z.number().positive().max(50000);
 const coordinate = z.number().min(-1e6).max(1e6);
 const base = {
   versionId: idSchema,
@@ -36,10 +43,34 @@ const change = z.union([
         x: coordinate,
         y: coordinate,
         rotationDeg: z.number().min(0).lt(360),
+        elevationMm: z.number().min(0).max(50000).optional(),
+        size: z
+          .strictObject({
+            widthMm: length,
+            depthMm: length,
+            heightMm: length,
+          })
+          .optional(),
       })
       .nullable(),
   }),
 ]);
+/** Why an item may not have the height or size it asks for. */
+function adjustmentIssue(
+  asset: CatalogueAsset,
+  { elevationMm, size }: Pick<PlacedItem, "elevationMm" | "size">,
+) {
+  if (elevationMm !== undefined && asset.mount !== "wall")
+    return "This item stands on the floor.";
+  if (!size) return undefined;
+  const usual = itemSize({}, asset);
+  for (const key of Object.keys(usual) as (keyof ItemSize)[]) {
+    const [low, high] = asset.resize?.[key] ?? [usual[key], usual[key]];
+    if (size[key] < low || size[key] > high)
+      return "This item is not made in that size.";
+  }
+  return undefined;
+}
 const projection = { _id: 0 };
 const latest = [
   { $sort: { assetId: 1, revision: -1 } },
@@ -217,15 +248,15 @@ export function catalogueRoutes(
         throw new ApiError(400, "INVALID_REQUEST", "Unknown surface.");
       if ("itemId" in input) {
         const { itemId: id, item } = input;
-        if (
+        const model =
           item &&
-          !(await assets.findOne({
+          (await assets.findOne({
             assetId: item.assetId,
             revision: item.revision,
             type: "furniture",
             model: { $exists: true },
-          }))
-        )
+          }));
+        if (item && !model)
           throw new ApiError(
             400,
             "INVALID_REQUEST",
@@ -240,7 +271,20 @@ export function catalogueRoutes(
             "INVALID_REQUEST",
             "This design has reached its furniture limit.",
           );
-        const placed = item && { id, levelId, ...item };
+        const { elevationMm, size, ...rest } = item ?? {};
+        const placed = item && {
+          id,
+          levelId,
+          ...(rest as Omit<typeof item, "elevationMm" | "size">),
+          ...(elevationMm === undefined ? {} : { elevationMm }),
+          ...(size ? { size } : {}),
+        };
+        const problem =
+          placed &&
+          model &&
+          (adjustmentIssue(model, placed) ??
+            boundaryIssue({ ...level, structural }, placed, model));
+        if (problem) throw new ApiError(400, "INVALID_REQUEST", problem);
         items = known
           ? items.flatMap((i) => (i.id === id ? (placed ?? []) : i))
           : [...items, placed!];

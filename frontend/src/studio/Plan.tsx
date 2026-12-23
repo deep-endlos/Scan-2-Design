@@ -1,6 +1,6 @@
 import {FloorPatterns,FinishOutlines} from "./PlanFinishes";
 import { ViewMarker } from "./ViewMarker";
-import { PlanItems } from "./PlanItems";
+import { PlanItems, snapReach } from "./PlanItems";
 import type { Furniture } from "./DesignStudio";
 import type { ViewControl } from "../viewer3d/pose";
 import type {NicheDimensions} from "./niche";
@@ -86,7 +86,7 @@ type Props = {
   furniture?: Furniture | undefined;
   /** Furniture can be picked, dragged and dropped in. */
   furnish?: boolean;
-  onPlace?: (p: Point) => void;
+  onPlace?: (p: Point, snapMm: number) => void;
   settings?: Settings;
   grid?: boolean;
   issue?: Point | undefined;
@@ -1184,7 +1184,7 @@ export function Plan({
           if (!furnish || !furniture?.placing) return;
           e.preventDefault();
           point(undefined);
-          onPlace?.(world(local(e)));
+          onPlace?.(world(local(e)), snapReach(mm));
         }}
         onPointerCancel={() => {
           drag.current = null;

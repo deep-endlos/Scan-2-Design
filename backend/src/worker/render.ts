@@ -81,14 +81,15 @@ const worker = new Worker<{ id: string }>(
       await writeFile(
         join(cwd, "furniture.json"),
         JSON.stringify(
-          items.map(({ id, levelId, x, y, rotationDeg, ...ref }) => ({
+          items.map(({ id, levelId, x, y, rotationDeg, size, ...ref }) => ({
             id,
             x,
             y,
             rotationDeg,
+            size,
             elevationMm:
-              plan.document.levels.find((l) => l.id === levelId)?.elevationMm ??
-              0,
+              (plan.document.levels.find((l) => l.id === levelId)
+                ?.elevationMm ?? 0) + (ref.elevationMm ?? 0),
             model:
               assets.findIndex(
                 (a) => a.assetId === ref.assetId && a.revision === ref.revision,

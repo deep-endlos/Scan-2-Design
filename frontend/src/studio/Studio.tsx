@@ -48,6 +48,7 @@ import { prepareCadPreview, previewDimensions } from "../flow/cad-preview";
 import { Catalog, labels, type Tool } from "./Catalog";
 import { Inspector, OpeningStyle } from "./Inspector";
 import { Plan } from "./Plan";
+import { snapReach } from "./PlanItems";
 import {
   arcOf,
   reshapeCadStructure,
@@ -254,6 +255,7 @@ export default function Studio({
     side,
     select,
     planCad?.structural ?? l.structural,
+    three && preset.mode === "walk",
   );
   // Furniture is for arranging, except while framing a render.
   const furnish = designing && !rendering && !design.editing;
@@ -272,16 +274,17 @@ export default function Studio({
   }
   const itemEvents = {
     interactive: furnish && tool === "select",
-    placing: !!design.furniture.placing,
+    placing: design.furniture.placing,
     selected: designing ? design.furniture.selected : undefined,
     onSelect: (key: string) => {
       setFace(undefined);
       select(key);
     },
-    onMove: (key: string, to: Point) => {
-      const item = design.furniture.items.find((i) => i.id === key);
-      return !!item && design.furniture.change({ ...item, ...to });
-    },
+    fit: design.furniture.fit,
+    turn: design.furniture.turn,
+    resize: design.furniture.resize,
+    land: design.furniture.land,
+    onChange: design.furniture.change,
     onPlace: design.place,
   };
   const [error, warn] = useState("");
@@ -434,7 +437,7 @@ export default function Studio({
   function click(p: Point, r: number) {
     if (designing) {
       if (tool !== "select") return;
-      if (furnish && design.furniture.placing) design.place(p);
+      if (furnish && design.furniture.placing) design.place(p, snapReach(r / 9));
       else
         select(
           (furnish ? design.itemAt(p) : undefined) ??
