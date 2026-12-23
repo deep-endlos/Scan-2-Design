@@ -153,8 +153,8 @@ export function Viewer3D({
         const asset = design?.assets.find(
           (a) => a.assetId === item.assetId && a.revision === item.revision,
         );
-        return asset && item.levelId === work.levelId
-          ? [itemFootprint(item, asset.dimensions)]
+        return asset && !asset.mount && item.levelId === work.levelId
+          ? [itemFootprint(item, asset)]
           : [];
       });
       renovator.current?.run(work, scene, before, items);
@@ -162,24 +162,26 @@ export function Viewer3D({
   }, [attempt, scene, materials, studio, design, renovation]);
 
   const selectedItem = furniture?.selected;
+  const arranging = !!furniture?.interactive && !furniture.placing;
   useEffect(() => {
+    const elevations = new Map(
+      scene.levels
+        .filter((l) => maxLevelIndex === undefined || l.index <= maxLevelIndex)
+        .map((l) => [l.id, l.elevationMm]),
+    );
     runtime.current?.items.sync(
       design?.items ?? [],
       design?.assets ?? [],
-      new Map(
-        scene.levels
-          .filter(
-            (l) => maxLevelIndex === undefined || l.index <= maxLevelIndex,
-          )
-          .map((l) => [l.id, l.elevationMm]),
-      ),
+      elevations,
       {
         selected: selectedItem,
         hidden: !!display.hidden.furniture,
         faded: !!isolate,
       },
     );
+    runtime.current?.refreshHandles(elevations);
   }, [
+    arranging,
     attempt,
     design,
     scene,
@@ -268,13 +270,14 @@ export function Viewer3D({
       className={["sd-viewer3d", className].filter(Boolean).join(" ")}
       aria-label="3D floorplan"
       onDragOver={(e) => {
-        if (furniture?.interactive && furniture.placing) e.preventDefault();
+        if (!furniture?.interactive || !furniture.placing) return;
+        e.preventDefault();
+        runtime.current?.hoverPlace(e.clientX, e.clientY);
       }}
       onDrop={(e) => {
         if (!furniture?.interactive || !furniture.placing) return;
         e.preventDefault();
-        const at = runtime.current?.floorAt(e.clientX, e.clientY);
-        if (at) furniture.onPlace(at);
+        runtime.current?.dropPlace(e.clientX, e.clientY);
       }}
     >
       <div

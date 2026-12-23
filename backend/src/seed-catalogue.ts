@@ -12,6 +12,7 @@ import {
   solidRevision,
 } from "./catalogue-data.js";
 import { readConfig } from "./config.js";
+import { mirrorModel } from "./mirror-model.js";
 import { createS3Storage } from "./storage/s3.js";
 
 const manifest = [
@@ -167,6 +168,42 @@ try {
       { id: "furniture-models", name: "Furniture models" },
     );
   }
+
+  const mirror = { widthMm: 600, heightMm: 800, depthMm: 30 };
+  await publish(
+    {
+      assetId: "wall-mirror",
+      revision: 1,
+      name: "Wall Mirror",
+      categoryId: slugOf("Mirrors"),
+      type: "furniture",
+      targets: [],
+      mount: "wall",
+      // Above a basin or a vanity.
+      mountHeightMm: 1000,
+      resize: { widthMm: [300, 2400], heightMm: [300, 2200] },
+      thumbnail: await thumbnailOf((context, size) => {
+        context.fillStyle = "#f1f2f4";
+        context.fillRect(0, 0, size, size);
+        context.fillStyle = "#303136";
+        context.fillRect(size * 0.2, size * 0.1, size * 0.6, size * 0.8);
+        const shine = context.createLinearGradient(0, 0, size, size);
+        shine.addColorStop(0.2, "#dfe9ef");
+        shine.addColorStop(0.5, "#f8fbfc");
+        shine.addColorStop(0.8, "#bccad3");
+        context.fillStyle = shine;
+        context.fillRect(size * 0.22, size * 0.12, size * 0.56, size * 0.76);
+      }),
+      model: await storeFile(
+        mirrorModel(mirror.widthMm, mirror.heightMm, mirror.depthMm),
+        "model/gltf-binary",
+      ),
+      maps: {},
+      dimensions: { ...mirror, estimated: false },
+      source: { creator: "Scan To Design", license: "Generated model" },
+    },
+    { id: "furniture-models", name: "Furniture models" },
+  );
 
   for (const { name, category, target, revision, repeat } of manifest) {
     const categoryId = slugOf(category);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   API_BASE_PATH,
   type DesignState,
@@ -9,9 +9,19 @@ import {
   type SurfaceFinish,
 } from "@scan-design/shared";
 import {
+  clearances,
+  fitItem,
   itemFootprint,
+  itemSize,
   placementIssue,
+  resizeItem,
+  squareTurn,
   strictlyInside,
+  turnTo,
+  type Fit,
+  type FitOptions,
+  type Grip,
+  type Space,
 } from "@scan-design/shared/geometry";
 import { CatalogueSidebar, fileUrl, request } from "./CatalogueSidebar";
 import {
@@ -20,6 +30,7 @@ import {
   type FinishTarget,
   type Renovation,
 } from "../viewer3d/renovation/config";
+import type { Spot } from "../viewer3d/runtime";
 import { uid } from "./model";
 import "./finishes.css";
 
@@ -44,10 +55,30 @@ export interface Furniture {
   assetOf: (item: PlacedItem) => CatalogueAsset | undefined;
   issueOf: (item: PlacedItem, asset: CatalogueAsset) => string | undefined;
   onSelect: (id: string) => void;
-  /** Saves a moved or turned item. False when another save is running. */
+  /** The legal place nearest to a wanted one. */
+  fit: (item: PlacedItem, options?: FitOptions) => Fit | undefined;
+  /** Turned to an angle and nudged clear of the walls. */
+  turn: (
+    item: PlacedItem,
+    deg: number,
+    free: boolean,
+  ) => PlacedItem | undefined;
+  resize: (item: PlacedItem, grip: Grip, toMm: number) => PlacedItem;
+  /** Where the waiting catalogue item would land. */
+  land: (at: Spot, snapMm: number) => Fit | undefined;
+  clearances: (item: PlacedItem) => ReturnType<typeof clearances>;
+  /** Saves a changed item. False when it cannot be changed now. */
   change: (item: PlacedItem) => boolean;
 }
-const quarter = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+const NO_ROOM = "There is not enough room for this here.";
+const sameItem = (a: PlacedItem, b: PlacedItem) =>
+  a.x === b.x &&
+  a.y === b.y &&
+  a.rotationDeg === b.rotationDeg &&
+  a.elevationMm === b.elevationMm &&
+  a.size?.widthMm === b.size?.widthMm &&
+  a.size?.depthMm === b.size?.depthMm &&
+  a.size?.heightMm === b.size?.heightMm;
 /** The design as it will look once an item change is saved. */
 function withItem(
   state: DesignState,
@@ -107,6 +138,49 @@ function preview(
   };
 }
 
+const SIDES = [
+  ["widthMm", "Width"],
+  ["depthMm", "Depth"],
+  ["heightMm", "Height"],
+] as const;
+
+function NumberField({
+  label,
+  title,
+  value,
+  disabled,
+  onCommit,
+}: {
+  label: string;
+  title?: string;
+  value: number;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}) {
+  return (
+    <label title={title}>
+      {label}
+      <input
+        // Remount so the field follows drags, undo and redo.
+        key={value}
+        type="number"
+        step="any"
+        disabled={disabled}
+        defaultValue={value}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const next = e.target.valueAsNumber;
+          // Shows the old value until the new one, or the nearest legal one, is in.
+          e.target.value = String(value);
+          if (Number.isFinite(next) && next !== value) onCommit(next);
+        }}
+      />
+    </label>
+  );
+}
+
 export function useDesign(
   projectId: string,
   versionId: string | undefined,
@@ -115,7 +189,9 @@ export function useDesign(
   side: "A" | "B" | undefined,
   select: (id: string | undefined) => void,
   /** The CAD draft's structure when there is one; the plan's own otherwise. */
-  structural: readonly { id: string; kind: string; status: string }[],
+  structural: Space["structural"],
+  /** In the walk view furniture stays in its room. */
+  walking: boolean,
 ) {
   const url = API_BASE_PATH + "/projects/" + projectId + "/design";
   const [saved, setSaved] = useState<DesignState>();
@@ -126,7 +202,14 @@ export function useDesign(
   const [draft, setDraft] = useState<SurfaceChange>();
   // Shows a moved item in its new place while the save is on its way.
   const [pending, setPending] = useState<DesignState>();
+  // An item change made while the previous one was still being saved.
+  const [queued, setQueued] = useState<ItemChange>();
   const [placing, setPlacing] = useState<CatalogueAsset>();
+  const [notice, setNotice] = useState("");
+  const space = useMemo(
+    (): Space => ({ ...level, structural }),
+    [level, structural],
+  );
   // Transient cue for the 3D worker. It is never saved or added to the history.
   const [renovation, setRenovation] = useState<Renovation>();
   const [animations, setAnimations] = useState(animationsPreferred);
@@ -139,6 +222,7 @@ export function useDesign(
     setDraft(undefined);
     setRenovation(undefined);
     setPending(undefined);
+    setQueued(undefined);
     setPlacing(undefined);
     fail("");
     if (versionId)
@@ -181,7 +265,10 @@ export function useDesign(
   const display =
     state && draft
       ? preview(state, level.id, draft.target, draft.after)
-      : state && (pending ?? state);
+      : state &&
+        (queued
+          ? withItem(pending ?? state, queued, queued.to)
+          : (pending ?? state));
   const item = display?.items.find((i) => i.id === id);
   const assetOf = (i: PlacedItem) =>
     display?.assets.find(
@@ -214,6 +301,10 @@ export function useDesign(
           x: to.x,
           y: to.y,
           rotationDeg: to.rotationDeg,
+          ...(to.elevationMm === undefined
+            ? {}
+            : { elevationMm: to.elevationMm }),
+          ...(to.size ? { size: to.size } : {}),
         },
       };
     } else {
@@ -247,11 +338,17 @@ export function useDesign(
       );
     } catch (e) {
       fail(e instanceof Error ? e.message : "Save failed");
+      setQueued(undefined);
     } finally {
       setPending(undefined);
       setBusy(false);
     }
   }
+  useEffect(() => {
+    if (busy || !queued) return;
+    setQueued(undefined);
+    void save(queued);
+  });
   function apply(after: CatalogueAsset | null) {
     const on = draft?.target ?? target;
     const cue =
@@ -268,21 +365,42 @@ export function useDesign(
     to: PlacedItem | null,
     asset: CatalogueAsset | undefined,
   ) {
-    if (!state || busy || draft || !asset) return false;
-    void save({ itemId, from, to, asset });
+    if (!state || draft || !asset) return false;
+    setNotice("");
+    const next = { itemId, from, to, asset };
+    if (!busy) void save(next);
+    // Fast edits of one item collapse into the newest.
+    else if (!queued) setQueued(next);
+    else if (queued.itemId === itemId)
+      setQueued({ ...next, from: queued.from });
+    else return false;
     return true;
   }
-  function add(asset: CatalogueAsset, at: Point, rotationDeg = 0) {
-    const next: PlacedItem = {
-      id: uid("item"),
+  const others = (display?.items ?? []).flatMap((other) => {
+    const kind = assetOf(other);
+    return kind ? [{ item: other, kind }] : [];
+  });
+  function add(fit: Fit | undefined, asset: CatalogueAsset) {
+    if (!fit) return setNotice(NO_ROOM);
+    const next = { ...fit.item, id: uid("item") };
+    if (changeItem(next.id, null, next, asset)) select(next.id);
+  }
+  function land(asset: CatalogueAsset, at: Spot, snapMm: number) {
+    const wanted: PlacedItem = {
+      id: "new",
       levelId: level.id,
       assetId: asset.assetId,
       revision: asset.revision,
       x: Math.round(at.x),
       y: Math.round(at.y),
-      rotationDeg,
+      rotationDeg: 0,
+      ...(at.elevationMm === undefined ? {} : { elevationMm: at.elevationMm }),
     };
-    if (changeItem(next.id, null, next, asset)) select(next.id);
+    return fitItem(space, wanted, asset, others, {
+      snapMm,
+      turn: "back",
+      within: at.within,
+    });
   }
   const furniture: Furniture = {
     items: display?.items.filter((i) => i.levelId === level.id) ?? [],
@@ -290,30 +408,65 @@ export function useDesign(
     placing,
     assetOf,
     issueOf: (i, asset) =>
-      placementIssue(
-        level,
-        { ...i, levelId: level.id },
-        asset.dimensions,
-        (display?.items ?? []).flatMap((other) => {
-          const size = assetOf(other)?.dimensions;
-          return size ? [{ item: other, size }] : [];
-        }),
-      ),
-    onSelect: select,
+      placementIssue(space, { ...i, levelId: level.id }, asset, others),
+    onSelect: (key) => {
+      setNotice("");
+      select(key);
+    },
+    fit: (i, options) => {
+      const kind = assetOf(i);
+      // A copy counts from the selected original.
+      const home = display?.items.find((other) => other.id === i.id) ?? item;
+      return (
+        kind &&
+        fitItem(space, i, kind, others, {
+          ...(walking ? { within: home } : {}),
+          ...options,
+        })
+      );
+    },
+    turn: (i, deg, free) => {
+      const to = free
+        ? turnTo(deg)
+        : squareTurn(space, i, Math.round(deg / 15) * 15);
+      return furniture.fit({ ...i, rotationDeg: to }, { within: i })?.item;
+    },
+    resize: (i, grip, toMm) => {
+      const kind = assetOf(i);
+      return kind ? resizeItem(space, i, kind, grip, toMm) : i;
+    },
+    land: (at, snapMm) => placing && land(placing, at, snapMm),
+    clearances: (i) => {
+      const kind = assetOf(i);
+      return kind ? clearances(space, i, kind) : [];
+    },
     change: (to) => {
-      const from = state?.items.find((i) => i.id === to.id);
-      return !!from && changeItem(to.id, from, to, assetOf(from));
+      const from = display?.items.find((i) => i.id === to.id);
+      if (!from) return false;
+      if (sameItem(from, to)) return true;
+      return changeItem(to.id, from, to, assetOf(from));
     },
   };
+  /** Saves an item as close to the wanted place as the room allows. */
+  function settle(wanted: PlacedItem) {
+    const fit = furniture.fit(wanted);
+    if (fit) furniture.change(fit.item);
+    else setNotice(NO_ROOM);
+  }
+  const adjust = (to: Partial<PlacedItem>) =>
+    item && settle({ ...item, ...to });
   const turnBy = (deg: number) =>
     item &&
-    furniture.change({ ...item, rotationDeg: quarter(item.rotationDeg + deg) });
+    itemAsset?.mount !== "wall" &&
+    adjust({ rotationDeg: turnTo(item.rotationDeg + deg) });
   const remove = () =>
     item && changeItem(item.id, item, null, itemAsset) && select(undefined);
   const issue = item && itemAsset && furniture.issueOf(item, itemAsset);
   const a = wall && level.nodes.find((n) => n.id === wall.startNodeId),
     b = wall && level.nodes.find((n) => n.id === wall.endNodeId);
   const locked = !!draft || busy;
+  const size = item && itemAsset && itemSize(item, itemAsset);
+  const hangs = itemAsset?.mount === "wall";
   return {
     display,
     renovation: animations ? renovation : null,
@@ -321,16 +474,16 @@ export function useDesign(
     furniture,
     isColumn,
     /** Puts the waiting catalogue item on the floor. */
-    place: (at: Point) => {
+    place: (at: Spot, snapMm: number) => {
       if (!placing) return;
       setPlacing(undefined);
-      add(placing, at);
+      add(land(placing, at, snapMm), placing);
     },
     cancelPlacing: () => setPlacing(undefined),
     itemAt: (p: Point) =>
       furniture.items.findLast((i) => {
         const asset = assetOf(i);
-        return asset && strictlyInside(p, itemFootprint(i, asset.dimensions));
+        return asset && strictlyInside(p, itemFootprint(i, asset));
       })?.id,
     turn: () => turnBy(90),
     remove,
@@ -379,58 +532,98 @@ export function useDesign(
             alt=""
           />
           <strong>{itemAsset.name}</strong>
-          <span>
-            {itemAsset.dimensions.widthMm} ×{" "}
-            {itemAsset.dimensions.depthMm ?? itemAsset.dimensions.widthMm} ×{" "}
-            {itemAsset.dimensions.heightMm} mm
-          </span>
-          {issue && (
+          {(notice || issue) && (
             <p className="finish-warning" role="status">
-              {issue}
+              {notice || issue}
             </p>
           )}
-          <label>
-            Rotation (°)
-            <input
-              // Remount so the field follows drags, undo and redo.
-              key={item.id + item.rotationDeg}
-              type="number"
-              min={0}
-              max={359}
-              defaultValue={item.rotationDeg}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              onBlur={(e) => {
-                const value = quarter(e.target.valueAsNumber || 0);
-                e.target.value = String(value);
-                if (value !== item.rotationDeg)
-                  furniture.change({ ...item, rotationDeg: value });
-              }}
+          <fieldset>
+            <legend>Size (mm)</legend>
+            {SIDES.map(([key, name]) => (
+              <NumberField
+                key={key}
+                label={name}
+                value={size![key]}
+                disabled={!itemAsset.resize?.[key]}
+                onCommit={(value) => {
+                  // Grows to the other side when the first runs out of room.
+                  furniture.change(
+                    ([1, -1] as const).reduce(
+                      (next, side) =>
+                        itemSize(next, itemAsset)[key] === value
+                          ? next
+                          : furniture.resize(next, { axis: key, side }, value),
+                      item,
+                    ),
+                  );
+                }}
+              />
+            ))}
+            {itemAsset.resize ? (
+              <button
+                disabled={locked || !item.size}
+                onClick={() => {
+                  const { size: _size, ...usual } = item;
+                  void _size;
+                  settle(usual);
+                }}
+              >
+                Reset size
+              </button>
+            ) : (
+              <small>This item comes in one size.</small>
+            )}
+          </fieldset>
+          <fieldset>
+            <legend>Position (mm)</legend>
+            <NumberField
+              label="X"
+              value={item.x}
+              onCommit={(x) => adjust({ x })}
             />
-          </label>
-          <button disabled={locked} onClick={() => turnBy(90)}>
-            Rotate 90° <kbd>R</kbd>
-          </button>
+            <NumberField
+              label="Y"
+              value={item.y}
+              onCommit={(y) => adjust({ y })}
+            />
+            <NumberField
+              label="Z"
+              title="Height above the floor"
+              value={hangs ? (item.elevationMm ?? 0) : 0}
+              disabled={!hangs}
+              onCommit={(elevationMm) => adjust({ elevationMm })}
+            />
+          </fieldset>
+          {!hangs && (
+            <fieldset>
+              <legend>Rotation</legend>
+              <NumberField
+                label="Rotation (°)"
+                value={item.rotationDeg}
+                onCommit={(deg) => adjust({ rotationDeg: turnTo(deg) })}
+              />
+              <button disabled={locked} onClick={() => turnBy(90)}>
+                Rotate 90° <kbd>R</kbd>
+              </button>
+            </fieldset>
+          )}
           <button
             disabled={locked}
             onClick={() => {
               // Beside the original, on whichever side has room.
-              const gap =
-                Math.max(
-                  itemAsset.dimensions.widthMm,
-                  itemAsset.dimensions.depthMm ?? 0,
-                ) + 100;
+              const gap = Math.max(size!.widthMm, size!.depthMm) + 100;
+              const copy = { ...item, id: "copy" };
               const spots = [
-                { ...item, id: "copy", x: item.x + gap },
-                { ...item, id: "copy", x: item.x - gap },
-                { ...item, id: "copy", y: item.y - gap },
-                { ...item, id: "copy", y: item.y + gap },
-              ];
-              const spot =
-                spots.find((s) => !furniture.issueOf(s, itemAsset)) ??
-                spots[0]!;
-              add(itemAsset, spot, item.rotationDeg);
+                { ...copy, x: item.x + gap },
+                { ...copy, x: item.x - gap },
+                { ...copy, y: item.y - gap },
+                { ...copy, y: item.y + gap },
+              ].flatMap((spot) => furniture.fit(spot) ?? []);
+              add(
+                spots.find((s) => !furniture.issueOf(s.item, itemAsset)) ??
+                  spots[0],
+                itemAsset,
+              );
             }}
           >
             Duplicate
@@ -438,7 +631,12 @@ export function useDesign(
           <button disabled={locked} onClick={remove}>
             Remove <kbd>Del</kbd>
           </button>
-          <p>Drag it in the plan or the 3D view to move it.</p>
+          <p>
+            {hangs
+              ? "Drag it along the walls. The handles raise and resize it."
+              : "Drag it, or use the arrows and the ring around it."}{" "}
+            Hold Alt to stop snapping.
+          </p>
         </section>
       ) : (
         <section className="finish-actions">
@@ -455,6 +653,11 @@ export function useDesign(
           {error && (
             <p role="alert">
               {error} <button onClick={() => location.reload()}>Reload</button>
+            </p>
+          )}
+          {notice && (
+            <p className="finish-warning" role="status">
+              {notice}
             </p>
           )}
           {!draft && (
@@ -484,7 +687,9 @@ export function useDesign(
           ) : column ? (
             <strong>All sides</strong>
           ) : (
-            <p>Select a floor in either view, or a wall face or column in 3D.</p>
+            <p>
+              Select a floor in either view, or a wall face or column in 3D.
+            </p>
           )}
           {target && (
             <>

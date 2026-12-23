@@ -1,7 +1,8 @@
 import type { AssetContainer } from "@babylonjs/core/assetContainer.js";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
-import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
@@ -13,17 +14,23 @@ import {
   type CatalogueAsset,
   type PlacedItem,
 } from "@scan-design/shared";
+import { itemSize } from "@scan-design/shared/geometry";
 import { fetchWithNestlikeSession } from "../api/nestlike";
 
 interface Entry {
-  asset: string;
+  key: string;
+  asset: CatalogueAsset;
   holder: TransformNode;
   /** Shown at the real size until the model loads, and if it cannot. */
   block: AbstractMesh;
   frame: AbstractMesh;
   model: AbstractMesh[];
-  home: { x: number; y: number };
+  home: PlacedItem;
+  /** Height of the level's floor in millimetres. */
+  floor: number;
 }
+/** Stands in for the catalogue item that is about to be placed. */
+const GHOST = "ghost";
 
 async function load(url: string, scene: Scene): Promise<AssetContainer> {
   const [response] = await Promise.all([
@@ -37,7 +44,21 @@ async function load(url: string, scene: Scene): Promise<AssetContainer> {
   if (!response.ok) throw new Error("Model unavailable");
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (scene.isDisposed) throw new Error("Viewer closed");
-  return LoadAssetContainerAsync(bytes, scene, { pluginExtension: ".glb" });
+  const container = await LoadAssetContainerAsync(bytes, scene, {
+    pluginExtension: ".glb",
+  });
+  // The viewer has no surroundings to reflect, so a mirror would be black.
+  for (const material of container.materials)
+    if (
+      material instanceof PBRMaterial &&
+      (material.metallic ?? 0) > 0.9 &&
+      (material.roughness ?? 1) < 0.1
+    ) {
+      material.metallic = 0;
+      material.roughness = 0.25;
+      material.albedoColor = new Color3(0.62, 0.74, 0.8);
+    }
+  return container;
 }
 
 /** Placed GLB furniture. Kept apart from the generated architecture meshes. */
@@ -48,22 +69,42 @@ export function furniture(scene: Scene) {
   let opacity = 1;
   let blockMaterial: StandardMaterial | undefined;
 
-  function stand(entry: Entry, { x, y }: { x: number; y: number }) {
-    entry.holder.position.x = x / 1000;
-    entry.holder.position.z = y / 1000;
+  const baseOf = ({ asset }: Entry, item: PlacedItem) =>
+    asset.mount === "wall" ? (item.elevationMm ?? asset.mountHeightMm ?? 0) : 0;
+  function stand(entry: Entry, item: PlacedItem) {
+    const { holder, asset } = entry;
+    holder.position.set(
+      item.x / 1000,
+      (entry.floor + baseOf(entry, item)) / 1000,
+      item.y / 1000,
+    );
+    // Plan angles run counter-clockwise, Babylon's run clockwise from above.
+    holder.rotation.y = (-item.rotationDeg * Math.PI) / 180;
+    const size = itemSize(item, asset),
+      usual = itemSize({}, asset);
+    holder.scaling.set(
+      size.widthMm / usual.widthMm,
+      size.heightMm / usual.heightMm,
+      size.depthMm / usual.depthMm,
+    );
   }
   function own(mesh: AbstractMesh, id: string) {
+    if (id === GHOST) {
+      mesh.isPickable = false;
+      mesh.visibility = 0.65;
+      return;
+    }
     owners.set(mesh, id);
     mesh.visibility = opacity;
   }
   async function fill(id: string, entry: Entry) {
-    let pending = models.get(entry.asset);
+    let pending = models.get(entry.key);
     if (!pending) {
-      const url = API_BASE_PATH + "/catalogue/" + entry.asset + "/model";
+      const url = API_BASE_PATH + "/catalogue/" + entry.key + "/model";
       pending = load(url, scene);
-      models.set(entry.asset, pending);
+      models.set(entry.key, pending);
       // A later placement of the same item tries again.
-      pending.catch(() => models.delete(entry.asset));
+      pending.catch(() => models.delete(entry.key));
     }
     const container = await pending;
     if (scene.isDisposed || entries.get(id) !== entry) return;
@@ -85,7 +126,7 @@ export function furniture(scene: Scene) {
     entry.block.setEnabled(false);
   }
   function create(item: PlacedItem, asset: CatalogueAsset): Entry {
-    const { widthMm, heightMm, depthMm = widthMm } = asset.dimensions;
+    const { widthMm, heightMm, depthMm } = itemSize({}, asset);
     const w = widthMm / 1000,
       h = heightMm / 1000,
       d = depthMm / 1000;
@@ -125,12 +166,14 @@ export function furniture(scene: Scene) {
     frame.isPickable = false;
     frame.parent = holder;
     const entry: Entry = {
-      asset: asset.assetId + "/" + asset.revision,
+      key: asset.assetId + "/" + asset.revision,
+      asset,
       holder,
       block,
       frame,
       model: [],
       home: item,
+      floor: 0,
     };
     own(block, item.id);
     entries.set(item.id, entry);
@@ -155,7 +198,8 @@ export function furniture(scene: Scene) {
     ) {
       opacity = view.faded ? 0.18 : 1;
       const present = new Set(items.map((i) => i.id));
-      for (const [id, entry] of entries) if (!present.has(id)) drop(id, entry);
+      for (const [id, entry] of entries)
+        if (!present.has(id) && id !== GHOST) drop(id, entry);
       for (const item of items) {
         const asset = assets.find(
           (a) => a.assetId === item.assetId && a.revision === item.revision,
@@ -163,48 +207,49 @@ export function furniture(scene: Scene) {
         const elevation = elevations.get(item.levelId);
         if (!asset || elevation === undefined) continue;
         let entry = entries.get(item.id);
-        if (entry && entry.asset !== asset.assetId + "/" + asset.revision) {
+        if (entry && entry.key !== asset.assetId + "/" + asset.revision) {
           drop(item.id, entry);
           entry = undefined;
         }
         entry ??= create(item, asset);
         entry.home = item;
+        entry.floor = elevation;
         stand(entry, item);
-        entry.holder.position.y = elevation / 1000;
-        // Plan angles run counter-clockwise, Babylon's run clockwise from above.
-        entry.holder.rotation.y = (-item.rotationDeg * Math.PI) / 180;
         entry.holder.setEnabled(!view.hidden);
         entry.frame.setEnabled(item.id === view.selected);
         for (const mesh of [entry.block, ...entry.model])
           mesh.visibility = opacity;
       }
     },
-    /**
-     * Follows the pointer across the horizontal plane through the grabbed
-     * point. Returns undefined when the pointer is above the horizon.
-     */
-    grab(id: string, at: Vector3) {
+    /** The saved state of an item, with the height of its lower edge. */
+    find(id: string | undefined) {
+      const entry = id === undefined ? undefined : entries.get(id);
+      return (
+        entry && {
+          item: entry.home,
+          asset: entry.asset,
+          floor: entry.floor,
+          heightOf: (item: PlacedItem) =>
+            (entry.floor + baseOf(entry, item)) / 1000,
+        }
+      );
+    },
+    /** Shows an item somewhere else for now. Without a place it goes back. */
+    preview(id: string, item?: PlacedItem) {
       const entry = entries.get(id);
-      if (!entry) return undefined;
-      const offset = entry.holder.position.subtract(at);
-      let to: { x: number; y: number } | undefined;
-      return {
-        move() {
-          const ray = scene.createPickingRay(
-            scene.pointerX,
-            scene.pointerY,
-            Matrix.Identity(),
-            scene.activeCamera,
-          );
-          const reach = (at.y - ray.origin.y) / ray.direction.y;
-          if (!(reach > 0 && reach < 60)) return;
-          const p = ray.origin.add(ray.direction.scale(reach)).add(offset);
-          to = { x: Math.round(p.x * 1000), y: Math.round(p.z * 1000) };
-          stand(entry, to);
-        },
-        moved: () => to,
-        cancel: () => stand(entry, entry.home),
-      };
+      if (entry) stand(entry, item ?? entry.home);
+    },
+    /** Shows a catalogue item where it would land. */
+    ghost(item?: PlacedItem, asset?: CatalogueAsset, floor = 0) {
+      let entry = entries.get(GHOST);
+      if (entry && (!item || entry.asset !== asset)) {
+        drop(GHOST, entry);
+        entry = undefined;
+      }
+      if (!item || !asset) return;
+      entry ??= create({ ...item, id: GHOST }, asset);
+      entry.floor = floor;
+      stand(entry, item);
     },
   };
 }

@@ -1,7 +1,19 @@
-import { test, expect, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 
 const base = "/api/v1/scan-design/projects";
-type Item = { id: string; x: number; y: number; rotationDeg: number };
+type Item = {
+  id: string;
+  x: number;
+  y: number;
+  rotationDeg: number;
+  elevationMm?: number;
+  size?: { widthMm: number; depthMm: number; heightMm: number };
+};
 
 test("place, move, turn, copy and remove furniture in both views", async ({
   page,
@@ -9,32 +21,8 @@ test("place, move, turn, copy and remove furniture in both views", async ({
 }, testInfo) => {
   test.setTimeout(150000);
   page.setDefaultTimeout(15000);
-  const created = await request.post(base, {
-    data: {
-      name: "Furniture acceptance",
-      starter: "one-bedroom",
-      propertyType: "apartment",
-    },
-  });
-  const { id } = await created.json();
-  const url = base + "/" + id;
-  for (const stage of ["review", "final"]) {
-    await request.post(url + "/floorplan/validate", {
-      data: { baseVersion: 1, stage },
-    });
-    await expect
-      .poll(
-        async () =>
-          (await (await request.get(url + "/floorplan")).json()).validation?.[
-            stage
-          ]?.report.passed,
-      )
-      .toBe(true);
-    const moved = await request.post(url + "/transitions", {
-      data: { to: stage === "review" ? "model_review" : "ready_for_design" },
-    });
-    expect(moved.ok()).toBeTruthy();
-  }
+  const url = await approved(request, "Furniture acceptance");
+  const id = url.split("/").at(-1)!;
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -68,7 +56,14 @@ test("place, move, turn, copy and remove furniture in both views", async ({
   await page.mouse.click(living.x, living.y);
   await saved(1);
   await expect(pieces).toHaveCount(1);
-  await expect(props).toContainText("600 × 600 × 400 mm");
+  for (const [name, mm] of [
+    ["Width", "600"],
+    ["Depth", "600"],
+    ["Height", "400"],
+  ] as const) {
+    await expect(props.getByLabel(name, { exact: true })).toHaveValue(mm);
+    await expect(props.getByLabel(name, { exact: true })).toBeDisabled();
+  }
   await expect(props.locator(".finish-warning")).toHaveCount(0);
   const [first] = await items();
 
@@ -105,15 +100,15 @@ test("place, move, turn, copy and remove furniture in both views", async ({
   await saved(7);
   expect((await items())[1]!.rotationDeg).toBe(30);
 
-  // Leaving the room is allowed but flagged.
+  // Dragged past the wall, it squares up and stops against it.
   await drag(page, bedroom, { x: bedroom.x, y: bedroom.y + 146 });
   await saved(8);
-  await expect(props.locator(".finish-warning")).toContainText("wall");
-  await expect(page.locator(".fp-main .fp-item--issue")).toHaveCount(1);
+  await expect(page.locator(".fp-item--issue")).toHaveCount(0);
+  expect((await items())[1]!.rotationDeg % 90).toBe(0);
   await page.screenshot({ path: testInfo.outputPath("plan.png") });
   await button("↶ Undo").click();
   await saved(9);
-  await expect(page.locator(".fp-item--issue")).toHaveCount(0);
+  expect((await items())[1]!.rotationDeg).toBe(30);
 
   await button("Duplicate").click();
   await saved(10);
@@ -191,6 +186,18 @@ test("place, move, turn, copy and remove furniture in both views", async ({
     [{ baseRevision: 1 }, 409],
     [{ item: { ...data.item, assetId: "solid-blush" } }, 400],
     [{ item: { ...data.item, rotationDeg: 360 } }, 400],
+    // Outside the house, off the floor and in a size it is not made in.
+    [{ item: { ...data.item, x: -50000 } }, 400],
+    [{ item: { ...data.item, elevationMm: 500 } }, 400],
+    [
+      {
+        item: {
+          ...data.item,
+          size: { widthMm: 900, depthMm: 600, heightMm: 600 },
+        },
+      },
+      400,
+    ],
     [{ item: null }, 400],
     [{ levelId: "missing" }, 400],
   ] as const)
@@ -217,3 +224,133 @@ async function inside(page: Page, at: { x: number; y: number }) {
   const box = (await page.locator(".fp-main .fp-pixi").boundingBox())!;
   return { x: at.x - box.x, y: at.y - box.y };
 }
+/** Creates an approved project and returns its API address. */
+async function approved(request: APIRequestContext, name: string) {
+  const created = await request.post(base, {
+    data: {
+      name,
+      starter: "one-bedroom",
+      propertyType: "apartment",
+    },
+  });
+  const { id } = await created.json();
+  const url = base + "/" + id;
+  for (const stage of ["review", "final"]) {
+    await request.post(url + "/floorplan/validate", {
+      data: { baseVersion: 1, stage },
+    });
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get(url + "/floorplan")).json()).validation?.[
+            stage
+          ]?.report.passed,
+      )
+      .toBe(true);
+    const moved = await request.post(url + "/transitions", {
+      data: { to: stage === "review" ? "model_review" : "ready_for_design" },
+    });
+    expect(moved.ok()).toBeTruthy();
+  }
+  return url;
+}
+
+test("hang, raise and resize a mirror", async ({ page, request }, testInfo) => {
+  test.setTimeout(120000);
+  page.setDefaultTimeout(15000);
+  const url = await approved(request, "Mirror acceptance");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(
+    "/scan-design/projects/" + url.split("/").at(-1) + "/design-studio",
+  );
+  const mirror = async (): Promise<Item> =>
+    (await (await request.get(url + "/design")).json()).items[0];
+  const saved = (revision: number) =>
+    expect(page.locator(".fp-studio header small")).toContainText(
+      "r" + revision,
+    );
+  const field = (name: string) =>
+    page.locator(".finish-actions").getByLabel(name, { exact: true });
+  const set = async (name: string, value: number) => {
+    await field(name).fill(String(value));
+    await field(name).press("Enter");
+  };
+  await page
+    .locator(".finish-browser nav")
+    .getByRole("button", { name: "Bathroom" })
+    .click();
+  await page
+    .locator(".finish-grid")
+    .getByRole("button", { name: "Wall Mirror" })
+    .click();
+  // A click in the middle of a room hangs it on the nearest wall.
+  const box = (await page
+    .locator(".fp-main .fp-label:has-text('Kitchen')")
+    .boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await saved(1);
+  expect((await mirror()).elevationMm).toBe(1000);
+  await expect(field("Depth")).toBeDisabled();
+  await set("Z", 1200);
+  await saved(2);
+  await set("Width", 900);
+  await saved(3);
+  expect(await mirror()).toMatchObject({
+    elevationMm: 1200,
+    size: { widthMm: 900, depthMm: 30, heightMm: 800 },
+  });
+  // The ceiling is at 2700 mm.
+  await set("Z", 9000);
+  await saved(4);
+  expect((await mirror()).elevationMm).toBe(1900);
+
+  // The raising arrow and the size handles in 3D.
+  await page.getByRole("button", { name: "3D", exact: true }).click();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: testInfo.outputPath("mirror.png") });
+  await page.getByRole("button", { name: "Reset size" }).click();
+  await saved(5);
+  expect((await mirror()).size).toBeUndefined();
+});
+
+test("furniture stays in its room in the walk view", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120000);
+  page.setDefaultTimeout(15000);
+  const url = await approved(request, "Walk acceptance");
+  const read = async () => (await request.get(url + "/design")).json();
+  const { versionId } = await read();
+  const item = { assetId: "lv-st-001", revision: 1, rotationDeg: 0 };
+  // In the living room, in front of the opening to the kitchen.
+  const added = await request.post(url + "/design", {
+    data: {
+      versionId,
+      baseRevision: 0,
+      levelId: "level_ground",
+      itemId: "item_walk",
+      item: { ...item, x: 2300, y: 2700 },
+    },
+  });
+  expect(added.ok()).toBeTruthy();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(
+    "/scan-design/projects/" + url.split("/").at(-1) + "/design-studio",
+  );
+  const field = page
+    .locator(".finish-actions")
+    .getByLabel("Y", { exact: true });
+  const y = async () => (await read()).items[0].y;
+  await page.locator(".fp-main [data-item]").click();
+  await page.keyboard.press("4");
+  await expect(page.getByRole("button", { name: "Reset walk" })).toBeVisible();
+  await field.fill("5500");
+  await field.press("Enter");
+  // The kitchen begins beyond the wall at 3600 mm.
+  await expect.poll(y).toBe(3240);
+  await page.keyboard.press("1");
+  await field.fill("5500");
+  await field.press("Enter");
+  await expect.poll(y).toBeGreaterThan(3700);
+});

@@ -183,8 +183,13 @@ def add_furniture():
         low, high = [Vector([f(p[i] for p in points) for i in range(3)]) for f in (min, max)]
         base = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2, low.z))
         # The plan maps to Blender as (-x, -y), so its zero angle is a half turn.
+        # A resized item stretches its model to the chosen size.
+        size = item.get("size")
+        grow = [size[key] / 1000 / max(high[i] - low[i], 1e-6)
+                for i, key in enumerate(("widthMm", "depthMm", "heightMm"))] if size else (1, 1, 1)
         place = (Matrix.Translation(Vector((-item["x"], -item["y"], item["elevationMm"])) / 1000)
                  @ Matrix.Rotation(math.radians(item["rotationDeg"] + 180), 4, "Z")
+                 @ Matrix.Diagonal((*grow, 1))
                  @ Matrix.Translation(-base))
         for obj in [o for o in added if o.parent not in added]:
             obj.matrix_world = place @ obj.matrix_world

@@ -21,6 +21,12 @@ export interface AssetRef {
   assetId: string;
   revision: number;
 }
+/** Size of a placed item. Width runs along its front, depth from front to back. */
+export interface ItemSize {
+  widthMm: number;
+  depthMm: number;
+  heightMm: number;
+}
 export interface CatalogueAsset extends AssetRef {
   name: string;
   categoryId: string;
@@ -37,6 +43,12 @@ export interface CatalogueAsset extends AssetRef {
     depthMm?: number;
     estimated: boolean;
   };
+  /** Where furniture belongs. It stands on the floor unless it hangs on a wall. */
+  mount?: "wall";
+  /** Height of a wall item's lower edge when it is first placed. */
+  mountHeightMm?: number;
+  /** Dimensions a customer may change, each with its smallest and largest value. */
+  resize?: Partial<Record<keyof ItemSize, [number, number]>>;
   products?: { productId: string; sku?: string }[];
   thumbnail: AssetFile;
   model?: AssetFile;
@@ -74,7 +86,7 @@ export interface ColumnFinish extends AssetRef {
   columnId: string;
 }
 export type SurfaceFinish = FloorFinish | WallFinish | ColumnFinish;
-/** Furniture standing on a level's floor. Its asset supplies the real size. */
+/** Furniture on a level's floor or wall. Its asset supplies the usual size. */
 export interface PlacedItem extends AssetRef {
   id: string;
   levelId: string;
@@ -83,6 +95,10 @@ export interface PlacedItem extends AssetRef {
   y: number;
   /** Counter-clockwise on the plan. At 0 the front faces down the plan (-y). */
   rotationDeg: number;
+  /** Lower edge above the floor. Only for items that hang on a wall. */
+  elevationMm?: number;
+  /** Only when it differs from the asset. The asset's `resize` sets the limits. */
+  size?: ItemSize;
 }
 export interface DesignState {
   versionId: string;

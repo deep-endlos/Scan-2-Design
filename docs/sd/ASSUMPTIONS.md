@@ -124,7 +124,8 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 
 ## Furniture placement
 
-- The user approved furniture placement on 2026-12-22, ahead of the Phase 3A scope in AGENTS.md. Material editing, wall snapping, wall-mounted items and stacking are not included.
-- Items that cross a wall or overlap something are flagged, not rejected. Door swings are not checked. Overlap uses the rectangular footprint, also for round items.
+- The user approved furniture placement on 2026-12-22, ahead of the Phase 3A scope in AGENTS.md. Material editing and stacking are not included.
+- On 2026-12-23 the user asked for snapping, a hard limit at the walls, turning and resizing handles, and height only where it makes sense, for example a mirror above a basin. Resizing other furniture comes later. An asset opts in through `mount` and `resize`.
+- Items cannot cross a wall, column, fixture or floor opening. Overlap with other furniture is flagged, not rejected. Items turn about the vertical axis only. Door swings are not checked. Overlap uses the rectangular footprint, also for round items.
 - Furniture belongs to a design revision and its approved floorplan version, like finishes. A new floorplan version starts without it.
 - `@babylonjs/loaders` (Apache-2.0, same release as the engine) reads GLB files. The browser fetches it only when a design contains furniture.
