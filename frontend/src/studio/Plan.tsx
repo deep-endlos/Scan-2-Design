@@ -1,5 +1,7 @@
 import {FloorPatterns,FinishOutlines} from "./PlanFinishes";
 import { ViewMarker } from "./ViewMarker";
+import { PlanItems } from "./PlanItems";
+import type { Furniture } from "./DesignStudio";
 import type { ViewControl } from "../viewer3d/pose";
 import type {NicheDimensions} from "./niche";
 import type { CadEditableDraft } from "@scan-design/shared";
@@ -81,6 +83,10 @@ type Settings = {
 type Props = {
   design?:import("@scan-design/shared").DesignState|undefined;
   readOnly?:boolean;
+  furniture?: Furniture | undefined;
+  /** Furniture can be picked, dragged and dropped in. */
+  furnish?: boolean;
+  onPlace?: (p: Point) => void;
   settings?: Settings;
   grid?: boolean;
   issue?: Point | undefined;
@@ -560,6 +566,9 @@ export function Plan({
   settings,
   design,
   readOnly,
+  furniture,
+  furnish = false,
+  onPlace,
   grid = true,
   issue,
   external,
@@ -1157,6 +1166,18 @@ export function Plan({
           point(tool === "select" && !d?.id ? world(p) : snap(world(p)));
         }}
         onPointerLeave={() => point(undefined)}
+        onDragOver={(e) => {
+          if (!furnish || !furniture?.placing) return;
+          e.preventDefault();
+          point(world(local(e)));
+        }}
+        onDragLeave={() => point(undefined)}
+        onDrop={(e) => {
+          if (!furnish || !furniture?.placing) return;
+          e.preventDefault();
+          point(undefined);
+          onPlace?.(world(local(e)));
+        }}
         onPointerCancel={() => {
           drag.current = null;
           setLive(undefined);
@@ -1186,6 +1207,16 @@ export function Plan({
       >
         {finishView && (
           <FinishOutlines {...finishView} selected={selected} />
+        )}
+        {furniture && !settings?.ceilingPlan && (
+          <PlanItems
+            furniture={furniture}
+            interactive={furnish && !mini && tool === "select"}
+            ghost={furnish ? cursor : undefined}
+            screen={screen}
+            toPlan={(e) => world(local(e))}
+            mm={mm}
+          />
         )}
         {issue && (
           <span

@@ -59,7 +59,7 @@ test("browse, preview and persist floor and wall finishes in the unified workspa
   await category("Side tables").click();
   await expect(items).toHaveCount(1);
   await expect(items).toContainText("450 × 600 × 600 mm");
-  await expect(items.getByRole("button")).toBeDisabled();
+  await expect(items.getByRole("button")).toBeEnabled();
   const model = await request.get(
     "/api/v1/scan-design/catalogue/lv-st-001/1/model",
   );

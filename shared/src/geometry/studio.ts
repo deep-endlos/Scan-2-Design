@@ -133,35 +133,36 @@ export function footprint(f: PlanFixture) {
     fixturePoint(f, -w, d),
   ];
 }
-export function floorHost(level: Level, f: PlanFixture) {
-  const ring = footprint(f);
-  function intersects(other: Point[]) {
-    const local = other.map((p) =>
-      fixturePoint(
-        { ...f, center: { x: 0, y: 0 }, rotationDeg: -f.rotationDeg },
-        p.x - f.center.x,
-        p.y - f.center.y,
-      ),
-    );
-    return local.some((p, i) => {
-      const q = local[(i + 1) % local.length]!;
-      let lo = 0,
-        hi = 1;
-      for (const axis of ["x", "y"] as const) {
-        const half = (axis === "x" ? f.widthMm : f.depthMm) / 2;
-        const v = q[axis] - p[axis];
-        if (!v) {
-          if (Math.abs(p[axis]) > half) return false;
-          continue;
-        }
-        const u = (-half - p[axis]) / v,
-          t = (half - p[axis]) / v;
-        lo = Math.max(lo, Math.min(u, t));
-        hi = Math.min(hi, Math.max(u, t));
+/** True when an edge of the ring touches or enters the fixture's rectangle. */
+export function boxTouches(f: PlanFixture, other: Point[]) {
+  const local = other.map((p) =>
+    fixturePoint(
+      { ...f, center: { x: 0, y: 0 }, rotationDeg: -f.rotationDeg },
+      p.x - f.center.x,
+      p.y - f.center.y,
+    ),
+  );
+  return local.some((p, i) => {
+    const q = local[(i + 1) % local.length]!;
+    let lo = 0,
+      hi = 1;
+    for (const axis of ["x", "y"] as const) {
+      const half = (axis === "x" ? f.widthMm : f.depthMm) / 2;
+      const v = q[axis] - p[axis];
+      if (!v) {
+        if (Math.abs(p[axis]) > half) return false;
+        continue;
       }
-      return lo <= hi;
-    });
-  }
+      const u = (-half - p[axis]) / v,
+        t = (half - p[axis]) / v;
+      lo = Math.max(lo, Math.min(u, t));
+      hi = Math.min(hi, Math.max(u, t));
+    }
+    return lo <= hi;
+  });
+}
+export function floorHost(level: Level, f: PlanFixture) {
+  const intersects = (other: Point[]) => boxTouches(f, other);
   if (
     level.fixtures?.some(
       (g) =>

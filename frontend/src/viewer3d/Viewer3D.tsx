@@ -9,16 +9,19 @@ import type {
   SceneSelection,
   SectionMode,
 } from "@scan-design/shared/contracts";
+import { itemFootprint } from "@scan-design/shared/geometry";
 import { applySceneModel, type MaterialByRole } from "./applySceneModel.js";
-import { makeViewerRuntime } from "./runtime.js";
 import { makeRenovator } from "./renovation/controller";
 import type { Renovation } from "./renovation/config";
+import { makeViewerRuntime, type FurnitureEvents } from "./runtime.js";
 import "./viewer3d.css";
 
 export interface Viewer3DProps {
   design?: import("@scan-design/shared").DesignState | undefined;
   /** The finish just picked, to play the worker for. Null turns the worker off. */
   renovation?: Renovation | null | undefined;
+  /** Selecting, dragging and placing the design's furniture. */
+  furniture?: FurnitureEvents;
   studio?: boolean;
   isolate?: boolean;
   preset?: { mode: "orbit" | "top" | "walk" };
@@ -41,6 +44,7 @@ export interface Viewer3DProps {
 export function Viewer3D({
   design,
   renovation,
+  furniture,
   isolate,
   studio = false,
   preset,
@@ -66,7 +70,7 @@ export function Viewer3D({
   const played = useRef(renovation);
   const animate = !!design && renovation !== null;
   const fitted = useRef(false);
-  const events = useRef({ onPick, onReady });
+  const events = useRef({ onPick, onReady, furniture });
   const requestedHideCeilings = sectionMode?.hideCeilings ?? true;
   const [localHideCeilings, setLocalHideCeilings] = useState(
     requestedHideCeilings,
@@ -80,8 +84,8 @@ export function Viewer3D({
   const maxLevelIndex = sectionMode?.maxLevelIndex;
 
   useEffect(() => {
-    events.current = { onPick, onReady };
-  }, [onPick, onReady]);
+    events.current = { onPick, onReady, furniture };
+  }, [onPick, onReady, furniture]);
 
   useEffect(() => {
     setLocalHideCeilings(requestedHideCeilings);
@@ -98,6 +102,7 @@ export function Viewer3D({
         overlay.current!,
         studio,
         control,
+        () => events.current.furniture,
       );
     } catch {
       setFailed(true);
@@ -142,8 +147,49 @@ export function Viewer3D({
       materials,
       design,
     );
-    if (work && before) renovator.current?.run(work, scene, before);
+    if (work && before) {
+      // Placed furniture is in the worker's way.
+      const items = (design?.items ?? []).flatMap((item) => {
+        const asset = design?.assets.find(
+          (a) => a.assetId === item.assetId && a.revision === item.revision,
+        );
+        return asset && item.levelId === work.levelId
+          ? [itemFootprint(item, asset.dimensions)]
+          : [];
+      });
+      renovator.current?.run(work, scene, before, items);
+    }
   }, [attempt, scene, materials, studio, design, renovation]);
+
+  const selectedItem = furniture?.selected;
+  useEffect(() => {
+    runtime.current?.items.sync(
+      design?.items ?? [],
+      design?.assets ?? [],
+      new Map(
+        scene.levels
+          .filter(
+            (l) => maxLevelIndex === undefined || l.index <= maxLevelIndex,
+          )
+          .map((l) => [l.id, l.elevationMm]),
+      ),
+      {
+        selected: selectedItem,
+        hidden: !!display.hidden.furniture,
+        faded: !!isolate,
+      },
+    );
+  }, [
+    attempt,
+    design,
+    scene,
+    selectedItem,
+    display,
+    isolate,
+    maxLevelIndex,
+    studio,
+    control,
+  ]);
 
   useEffect(() => {
     if (camera || studio)
@@ -221,6 +267,15 @@ export function Viewer3D({
     <section
       className={["sd-viewer3d", className].filter(Boolean).join(" ")}
       aria-label="3D floorplan"
+      onDragOver={(e) => {
+        if (furniture?.interactive && furniture.placing) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!furniture?.interactive || !furniture.placing) return;
+        e.preventDefault();
+        const at = runtime.current?.floorAt(e.clientX, e.clientY);
+        if (at) furniture.onPlace(at);
+      }}
     >
       <div
         className="sd-viewer3d__toolbar"

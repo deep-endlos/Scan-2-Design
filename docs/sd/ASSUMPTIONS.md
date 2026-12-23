@@ -121,3 +121,10 @@ Recorded 2026-12-11. User-directed: integrate a learned detector to improve reco
 - A floor-level passage borrows the floor finish on the positive wall side when available, falling back to the opposite room. This affects rendering only. The daylight preset uses a fixed Garden Nook environment and the interactive viewport retains its existing lights.
 - Straight interior wall bases use 80 by 12 mm painted skirting as visual trim. The daylight direction is an artistic preset, with no assumed geographic location or time of day.
 - Daylight stills favour a well lit room over physical accuracy: softened sun, invisible ceiling fill and automatic exposure. The watermark reads NestLIKE, matching the product name, and is part of every stored image. Night lighting and 360 degree panoramas are deferred.
+
+## Furniture placement
+
+- The user approved furniture placement on 2026-12-22, ahead of the Phase 3A scope in AGENTS.md. Material editing, wall snapping, wall-mounted items and stacking are not included.
+- Items that cross a wall or overlap something are flagged, not rejected. Door swings are not checked. Overlap uses the rectangular footprint, also for round items.
+- Furniture belongs to a design revision and its approved floorplan version, like finishes. A new floorplan version starts without it.
+- `@babylonjs/loaders` (Apache-2.0, same release as the engine) reads GLB files. The browser fetches it only when a design contains furniture.

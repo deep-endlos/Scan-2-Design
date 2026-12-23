@@ -86,6 +86,7 @@ export function placeWorker(
   work: Renovation,
   reach: number,
   eye?: { x: number; y: number; z: number; dx?: number; dz?: number },
+  furniture: readonly { x: number; y: number }[][] = [],
 ): Placement | undefined {
   const floor =
     (model.levels.find((l) => l.id === work.levelId)?.elevationMm ?? 0) / 1000;
@@ -102,7 +103,9 @@ export function placeWorker(
         ]
       : [],
   );
-  const obstacles: P[][] = [],
+  const obstacles = furniture.map((ring) =>
+      ring.map((p): P => [p.x / 1000, p.y / 1000]),
+    ),
     doors: P[][] = [];
   for (const m of own) {
     const { kind } = m.metadata;

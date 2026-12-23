@@ -247,3 +247,86 @@
     grid-template: auto minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr);
   }
 }
+
+.fp-items {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.fp-item polygon {
+  fill: #ffffffd9;
+  stroke: #46566b;
+  stroke-width: 1.3;
+  pointer-events: all;
+  cursor: move;
+  outline: none;
+}
+.fp-items--still :is(polygon, circle) {
+  pointer-events: none;
+}
+.fp-item :is(line, path) {
+  stroke: #46566b;
+  stroke-width: 3;
+}
+.fp-item path {
+  stroke-width: 1;
+}
+.fp-item circle {
+  fill: white;
+  stroke: var(--accent);
+  stroke-width: 2;
+  pointer-events: all;
+  cursor: grab;
+}
+.fp-item :is(polygon:hover, polygon:focus-visible),
+.fp-item--active :is(polygon, line, path) {
+  stroke: var(--accent);
+}
+.fp-item--active polygon {
+  fill: #dbe9ffe6;
+  stroke-width: 2;
+}
+.fp-item--issue :is(polygon, line) {
+  stroke: #c11928;
+}
+.fp-item--issue polygon {
+  fill: #fde4e4e6;
+}
+/* A room name must not block the furniture under it. */
+.finish-studio .fp-label {
+  pointer-events: none;
+}
+.finish-actions .finish-model {
+  height: 150px;
+  object-fit: contain;
+  background: #f1f2f4;
+}
+.finish-actions label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.finish-actions label input {
+  width: 84px;
+  padding: 7px;
+  border: 1px solid #dbe3eb;
+  border-radius: 6px;
+}
+.finish-actions .finish-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff0ed;
+  color: #a3301f;
+}
+.finish-actions label {
+  white-space: nowrap;
+  gap: 12px;
+}
+.finish-actions kbd {
+  margin-left: 6px;
+  color: #708097;
+  font-size: 11px;
+}

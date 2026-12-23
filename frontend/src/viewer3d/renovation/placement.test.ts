@@ -124,3 +124,19 @@ test("stands where a walking viewer is looking", () => {
   expect(at(1, 0)[0]).toBeGreaterThan(1.8);
   expect(at(0.3, -1)[1]).toBeLessThan(1.3);
 });
+test("keeps clear of placed furniture", () => {
+  const table = [
+    { x: 1100, y: 0 },
+    { x: 1900, y: 0 },
+    { x: 1900, y: 800 },
+    { x: 1100, y: 800 },
+  ];
+  const p = placeWorker(
+    model(room(3000, 3000), wall),
+    onWall,
+    0.44,
+    undefined,
+    [table],
+  )!;
+  expect(Math.abs(p.at[0] - 1.5)).toBeGreaterThan(0.65);
+});

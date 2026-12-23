@@ -3,6 +3,7 @@ import json
 import math
 import os
 import resource
+import struct
 import time
 from pathlib import Path
 
@@ -133,6 +134,68 @@ for obj in scene.objects:
     if mat not in seen:
         translate(mat, role, obj["finish"])
         seen.add(mat)
+
+
+def core_materials(path):
+    """Drop the retired specular-glossiness extension from a job's GLB copy.
+
+    Blender prefers it to the core values, which the Studio viewer uses.
+    """
+    name = "KHR_materials_pbrSpecularGlossiness"
+    data = path.read_bytes()
+    size = struct.unpack_from("<I", data, 12)[0]
+    gltf = json.loads(data[20:20 + size])
+    if name not in gltf.get("extensionsUsed", []):
+        return
+    for mat in gltf.get("materials", []):
+        if "pbrMetallicRoughness" in mat:
+            mat.get("extensions", {}).pop(name, None)
+    body = json.dumps(gltf).encode()
+    body += b" " * (-len(body) % 4)
+    rest = data[20 + size:]
+    path.write_bytes(struct.pack("<4sIIII", b"glTF", 2, 20 + len(body) + len(rest), len(body), 0x4E4F534A) + body + rest)
+
+
+def add_furniture():
+    """Stand each placed GLB on its floor, centred on its footprint."""
+    path = Path("furniture.json")
+    if not path.exists():
+        return
+    clay = None
+    if cfg["preset"] == "clay":
+        clay = bpy.data.materials.new("Furniture clay")
+        clay.use_nodes = True
+        inputs = next(n for n in clay.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs
+        inputs["Base Color"].default_value = (.67, .65, .61, 1)
+        inputs["Roughness"].default_value = .88
+    for item in json.loads(path.read_text()):
+        model = Path(item["model"])
+        core_materials(model)
+        before = set(scene.objects)
+        bpy.ops.import_scene.gltf(filepath=str(model.resolve()))
+        added = [o for o in scene.objects if o not in before]
+        for obj in [o for o in added if o.type in ("LIGHT", "CAMERA")]:
+            added.remove(obj)
+            bpy.data.objects.remove(obj)
+        bpy.context.view_layer.update()
+        meshes = [o for o in added if o.type == "MESH"]
+        points = [o.matrix_world @ v.co for o in meshes for v in o.data.vertices]
+        low, high = [Vector([f(p[i] for p in points) for i in range(3)]) for f in (min, max)]
+        base = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2, low.z))
+        # The plan maps to Blender as (-x, -y), so its zero angle is a half turn.
+        place = (Matrix.Translation(Vector((-item["x"], -item["y"], item["elevationMm"])) / 1000)
+                 @ Matrix.Rotation(math.radians(item["rotationDeg"] + 180), 4, "Z")
+                 @ Matrix.Translation(-base))
+        for obj in [o for o in added if o.parent not in added]:
+            obj.matrix_world = place @ obj.matrix_world
+        for obj in meshes:
+            obj["kind"] = "furniture"
+            if clay:
+                obj.data.materials.clear()
+                obj.data.materials.append(clay)
+
+
+add_furniture()
 print("World bounds (m)", [(min(a), max(a)) for a in zip(*bounds)], flush=True)
 
 

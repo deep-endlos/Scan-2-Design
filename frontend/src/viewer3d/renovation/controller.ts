@@ -1,6 +1,7 @@
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SceneModel } from "@scan-design/shared/contracts";
+import type { Point } from "@scan-design/shared";
 import { loadWorker, type Worker } from "./assets";
 import {
   BUCKET,
@@ -187,7 +188,12 @@ export function makeRenovator(
       );
     },
     /** Call after the new finish is applied, with the result of capture. */
-    run(work: Renovation, model: SceneModel, before: Before) {
+    run(
+      work: Renovation,
+      model: SceneModel,
+      before: Before,
+      furniture: Point[][] = [],
+    ) {
       cancel();
       try {
         const config =
@@ -201,7 +207,7 @@ export function makeRenovator(
           at && look
             ? { x: at.x, y: at.y, z: at.z, dx: look.x, dz: look.z }
             : undefined;
-        const place = placeWorker(model, work, REACH, eye);
+        const place = placeWorker(model, work, REACH, eye, furniture);
         const reveal =
           place &&
           makeReveal(

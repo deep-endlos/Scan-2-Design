@@ -49,4 +49,5 @@ Tool textures go from 2048 to 512 px. `.gitignore` and `.dockerignore` have exce
 
 - The worker stays in one spot; there is no walking clip. On long walls the finish spreads past its reach.
 - New tiled or plank textures need an entry in `CELLS` (`config.ts`), or a 4 × 4 grid is assumed.
+- The worker keeps clear of placed furniture; in a full room the finish simply appears.
 - Outer wall faces have no room to stand in, so they change without the worker.

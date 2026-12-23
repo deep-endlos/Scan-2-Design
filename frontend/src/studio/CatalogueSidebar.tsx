@@ -57,11 +57,18 @@ export function CatalogueSidebar({
   onApply,
   busy,
   current,
+  placing,
+  onPlace,
+  locked,
 }: {
   target: "floor" | "wall" | undefined;
   onApply: (asset: CatalogueAsset) => void;
   busy: boolean;
   current: CatalogueAsset | undefined;
+  /** Furniture waiting for a spot in the room. */
+  placing: CatalogueAsset | undefined;
+  onPlace: (asset: CatalogueAsset | undefined) => void;
+  locked: boolean;
 }) {
   const [filter, set] = useState({
     q: "",
@@ -195,9 +202,11 @@ export function CatalogueSidebar({
       <section aria-label="Items">
         <h3>{title}</h3>
         <p className="finish-hint">
-          {target
-            ? "Applying to the selected " + target
-            : "Select a floor or wall to apply a finish"}
+          {placing
+            ? "Click a floor to place " + placing.name + ". Esc cancels."
+            : target
+              ? "Applying to the selected " + target
+              : "Select a floor or wall to apply a finish, or drag furniture into a room"}
         </p>
         {status ? (
           <p role="status">
@@ -218,6 +227,8 @@ export function CatalogueSidebar({
             <div className="finish-grid">
               {page?.items.map((a) => {
                 const surface = a.type === "pbr";
+                const placeable = a.type === "furniture" && !!a.model;
+                const waiting = placing?.assetId === a.assetId;
                 const compatible =
                   surface && !!target && a.targets.includes(target);
                 const selected =
@@ -232,15 +243,32 @@ export function CatalogueSidebar({
                           ? "finish-incompatible"
                           : undefined
                       }
-                      disabled={!compatible || busy || selected}
-                      aria-pressed={surface ? selected : undefined}
-                      onClick={() => onApply(a)}
+                      disabled={
+                        placeable ? locked : !compatible || busy || selected
+                      }
+                      aria-pressed={
+                        placeable ? waiting : surface ? selected : undefined
+                      }
+                      onClick={() =>
+                        placeable
+                          ? onPlace(waiting ? undefined : a)
+                          : onApply(a)
+                      }
+                      draggable={placeable && !locked}
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = "copy";
+                        e.dataTransfer.setData("text/plain", a.name);
+                        onPlace(a);
+                      }}
+                      // A drop has already cleared this. Otherwise it missed.
+                      onDragEnd={() => onPlace(undefined)}
                     >
                       {a.color ? (
                         <i style={{ background: a.color }} />
                       ) : (
                         <img
                           alt=""
+                          draggable={false}
                           loading="lazy"
                           src={fileUrl(a, "thumbnail")}
                         />

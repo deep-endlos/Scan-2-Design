@@ -4,22 +4,70 @@ import {
   type DesignState,
   type CatalogueAsset,
   type Level,
+  type PlacedItem,
+  type Point,
   type SurfaceFinish,
 } from "@scan-design/shared";
+import {
+  itemFootprint,
+  placementIssue,
+  strictlyInside,
+} from "@scan-design/shared/geometry";
 import { CatalogueSidebar, fileUrl, request } from "./CatalogueSidebar";
 import {
   animationsPreferred,
   preferAnimations,
   type Renovation,
 } from "../viewer3d/renovation/config";
+import { uid } from "./model";
 import "./finishes.css";
 
 type Target = { roomId: string } | { wallId: string; side: "A" | "B" };
-type Change = {
+type SurfaceChange = {
   target: Target;
   before: CatalogueAsset | null;
   after: CatalogueAsset | null;
 };
+type ItemChange = {
+  itemId: string;
+  from: PlacedItem | null;
+  to: PlacedItem | null;
+  asset: CatalogueAsset;
+};
+type Change = SurfaceChange | ItemChange;
+export interface Furniture {
+  items: PlacedItem[];
+  selected: string | undefined;
+  /** Catalogue item waiting for its spot. */
+  placing: CatalogueAsset | undefined;
+  assetOf: (item: PlacedItem) => CatalogueAsset | undefined;
+  issueOf: (item: PlacedItem, asset: CatalogueAsset) => string | undefined;
+  onSelect: (id: string) => void;
+  /** Saves a moved or turned item. False when another save is running. */
+  change: (item: PlacedItem) => boolean;
+}
+const quarter = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+/** The design as it will look once an item change is saved. */
+function withItem(
+  state: DesignState,
+  { itemId, asset }: ItemChange,
+  to: PlacedItem | null,
+) {
+  const known = state.items.some((i) => i.id === itemId);
+  return {
+    ...state,
+    items: known
+      ? state.items.flatMap((i) => (i.id === itemId ? (to ?? []) : i))
+      : to
+        ? [...state.items, to]
+        : state.items,
+    assets: state.assets.some(
+      (a) => a.assetId === asset.assetId && a.revision === asset.revision,
+    )
+      ? state.assets
+      : [...state.assets, asset],
+  };
+}
 function matches(f: SurfaceFinish, t: Target) {
   return "roomId" in t
     ? "roomId" in f && f.roomId === t.roomId
@@ -70,7 +118,10 @@ export function useDesign(
   const [error, fail] = useState("");
   const [past, setPast] = useState<Change[]>([]),
     [future, setFuture] = useState<Change[]>([]);
-  const [draft, setDraft] = useState<Change>();
+  const [draft, setDraft] = useState<SurfaceChange>();
+  // Shows a moved item in its new place while the save is on its way.
+  const [pending, setPending] = useState<DesignState>();
+  const [placing, setPlacing] = useState<CatalogueAsset>();
   // Transient cue for the 3D worker. It is never saved or added to the history.
   const [renovation, setRenovation] = useState<Renovation>();
   const [animations, setAnimations] = useState(animationsPreferred);
@@ -82,6 +133,8 @@ export function useDesign(
     setFuture([]);
     setDraft(undefined);
     setRenovation(undefined);
+    setPending(undefined);
+    setPlacing(undefined);
     fail("");
     if (versionId)
       request<DesignState>(url)
@@ -116,7 +169,13 @@ export function useDesign(
   const display =
     state && draft
       ? preview(state, level.id, draft.target, draft.after)
-      : state;
+      : state && (pending ?? state);
+  const item = display?.items.find((i) => i.id === id);
+  const assetOf = (i: PlacedItem) =>
+    display?.assets.find(
+      (a) => a.assetId === i.assetId && a.revision === i.revision,
+    );
+  const itemAsset = item && assetOf(item);
   const current =
     target &&
     display?.finishes.find((f) => f.levelId === level.id && matches(f, target));
@@ -129,16 +188,37 @@ export function useDesign(
     cue?: Renovation,
   ) {
     if (!state || busy || !change) return;
-    const a = action === "undo" ? change.before : change.after;
+    const undoing = action === "undo";
+    let body;
+    if ("itemId" in change) {
+      const to = undoing ? change.from : change.to;
+      setPending(withItem(state, change, to));
+      body = {
+        levelId: (to ?? change.from ?? change.to)!.levelId,
+        itemId: change.itemId,
+        item: to && {
+          assetId: to.assetId,
+          revision: to.revision,
+          x: to.x,
+          y: to.y,
+          rotationDeg: to.rotationDeg,
+        },
+      };
+    } else {
+      const a = undoing ? change.before : change.after;
+      body = {
+        levelId: level.id,
+        ...change.target,
+        asset: a ? { assetId: a.assetId, revision: a.revision } : null,
+      };
+    }
     setBusy(true);
     fail("");
     try {
       const next = await request<DesignState>(url, {
         versionId,
         baseRevision: state.revision,
-        levelId: level.id,
-        ...change.target,
-        asset: a ? { assetId: a.assetId, revision: a.revision } : null,
+        ...body,
       });
       setSaved(next);
       setRenovation(cue);
@@ -156,6 +236,7 @@ export function useDesign(
     } catch (e) {
       fail(e instanceof Error ? e.message : "Save failed");
     } finally {
+      setPending(undefined);
       setBusy(false);
     }
   }
@@ -169,6 +250,55 @@ export function useDesign(
     } else if (target)
       void save({ target, before: material ?? null, after }, "apply", cue);
   }
+  function changeItem(
+    itemId: string,
+    from: PlacedItem | null,
+    to: PlacedItem | null,
+    asset: CatalogueAsset | undefined,
+  ) {
+    if (!state || busy || draft || !asset) return false;
+    void save({ itemId, from, to, asset });
+    return true;
+  }
+  function add(asset: CatalogueAsset, at: Point, rotationDeg = 0) {
+    const next: PlacedItem = {
+      id: uid("item"),
+      levelId: level.id,
+      assetId: asset.assetId,
+      revision: asset.revision,
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      rotationDeg,
+    };
+    if (changeItem(next.id, null, next, asset)) select(next.id);
+  }
+  const furniture: Furniture = {
+    items: display?.items.filter((i) => i.levelId === level.id) ?? [],
+    selected: item?.id,
+    placing,
+    assetOf,
+    issueOf: (i, asset) =>
+      placementIssue(
+        level,
+        { ...i, levelId: level.id },
+        asset.dimensions,
+        (display?.items ?? []).flatMap((other) => {
+          const size = assetOf(other)?.dimensions;
+          return size ? [{ item: other, size }] : [];
+        }),
+      ),
+    onSelect: select,
+    change: (to) => {
+      const from = state?.items.find((i) => i.id === to.id);
+      return !!from && changeItem(to.id, from, to, assetOf(from));
+    },
+  };
+  const turnBy = (deg: number) =>
+    item &&
+    furniture.change({ ...item, rotationDeg: quarter(item.rotationDeg + deg) });
+  const remove = () =>
+    item && changeItem(item.id, item, null, itemAsset) && select(undefined);
+  const issue = item && itemAsset && furniture.issueOf(item, itemAsset);
   const a = wall && level.nodes.find((n) => n.id === wall.startNodeId),
     b = wall && level.nodes.find((n) => n.id === wall.endNodeId);
   const locked = !!draft || busy;
@@ -176,6 +306,21 @@ export function useDesign(
     display,
     renovation: animations ? renovation : null,
     locked,
+    furniture,
+    /** Puts the waiting catalogue item on the floor. */
+    place: (at: Point) => {
+      if (!placing) return;
+      setPlacing(undefined);
+      add(placing, at);
+    },
+    cancelPlacing: () => setPlacing(undefined),
+    itemAt: (p: Point) =>
+      furniture.items.findLast((i) => {
+        const asset = assetOf(i);
+        return asset && strictlyInside(p, itemFootprint(i, asset.dimensions));
+      })?.id,
+    turn: () => turnBy(90),
+    remove,
     editing: !!draft,
     status: busy
       ? "Saving..."
@@ -198,131 +343,215 @@ export function useDesign(
         current={material}
         busy={busy || !state}
         onApply={apply}
+        placing={placing}
+        onPlace={(asset) => {
+          if (!locked) setPlacing(asset);
+        }}
+        locked={locked || !state}
       />
     ),
-    properties: (
-      <section className="finish-actions">
-        <h2>
-          {draft ? "Edit " : ""}
-          {wall ? "Wall · face " + side : room ? "Floor" : "Surface finishes"}
-        </h2>
-        {error && (
-          <p role="alert">
-            {error} <button onClick={() => location.reload()}>Reload</button>
-          </p>
-        )}
-        {!draft && (
-          <select
-            aria-label="Room floor"
-            value={room?.id ?? ""}
-            onChange={(e) => select(e.target.value || undefined)}
+    properties:
+      item && itemAsset ? (
+        <section className="finish-actions">
+          <h2>Furniture</h2>
+          {error && (
+            <p role="alert">
+              {error} <button onClick={() => location.reload()}>Reload</button>
+            </p>
+          )}
+          <img
+            className="finish-model"
+            src={fileUrl(itemAsset, "thumbnail")}
+            alt=""
+          />
+          <strong>{itemAsset.name}</strong>
+          <span>
+            {itemAsset.dimensions.widthMm} ×{" "}
+            {itemAsset.dimensions.depthMm ?? itemAsset.dimensions.widthMm} ×{" "}
+            {itemAsset.dimensions.heightMm} mm
+          </span>
+          {issue && (
+            <p className="finish-warning" role="status">
+              {issue}
+            </p>
+          )}
+          <label>
+            Rotation (°)
+            <input
+              // Remount so the field follows drags, undo and redo.
+              key={item.id + item.rotationDeg}
+              type="number"
+              min={0}
+              max={359}
+              defaultValue={item.rotationDeg}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+              onBlur={(e) => {
+                const value = quarter(e.target.valueAsNumber || 0);
+                e.target.value = String(value);
+                if (value !== item.rotationDeg)
+                  furniture.change({ ...item, rotationDeg: value });
+              }}
+            />
+          </label>
+          <button disabled={locked} onClick={() => turnBy(90)}>
+            Rotate 90° <kbd>R</kbd>
+          </button>
+          <button
+            disabled={locked}
+            onClick={() => {
+              // Beside the original, on whichever side has room.
+              const gap =
+                Math.max(
+                  itemAsset.dimensions.widthMm,
+                  itemAsset.dimensions.depthMm ?? 0,
+                ) + 100;
+              const spots = [
+                { ...item, id: "copy", x: item.x + gap },
+                { ...item, id: "copy", x: item.x - gap },
+                { ...item, id: "copy", y: item.y - gap },
+                { ...item, id: "copy", y: item.y + gap },
+              ];
+              const spot =
+                spots.find((s) => !furniture.issueOf(s, itemAsset)) ??
+                spots[0]!;
+              add(itemAsset, spot, item.rotationDeg);
+            }}
           >
-            <option value="">Choose a room floor</option>
-            {level.rooms.map((r, i) => (
-              <option key={r.id} value={r.id}>
-                {r.label || "Room " + (i + 1)}
-              </option>
-            ))}
-          </select>
-        )}
-        {room ? (
-          <strong>
-            {room.label || room.type} · {(room.areaSqMm / 1e6).toFixed(2)} m²
-          </strong>
-        ) : wall && a && b ? (
-          <strong>
-            {Math.round(Math.hypot(a.x - b.x, a.y - b.y))} ×{" "}
-            {wall.heightMm ?? level.ceilingHeightMm} mm · {wall.thicknessMm} mm
-            thick
-          </strong>
-        ) : (
-          <p>Select a floor in either view or a wall face in 3D.</p>
-        )}
-        {target && (
-          <>
-            {material ? (
-              <>
-                <img src={fileUrl(material, "thumbnail")} alt={material.name} />
-                <strong>{material.name}</strong>
-                {material.color ? (
-                  <span>Solid colour · {material.color.toUpperCase()}</span>
-                ) : (
-                  <span>
-                    {material.dimensions.estimated ? "≈ " : ""}
-                    {material.dimensions.widthMm} ×{" "}
-                    {material.dimensions.heightMm} mm repeat
-                  </span>
-                )}
-                {material.source.url && (
-                  <small>
-                    <a
-                      href={material.source.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {material.source.creator}
-                    </a>{" "}
-                    ·{" "}
-                    <a
-                      href={material.source.licenseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {material.source.license}
-                    </a>
-                  </small>
-                )}
-                <button disabled={busy} onClick={() => apply(null)}>
-                  Remove finish
-                </button>
-              </>
-            ) : (
-              <span>No finish</span>
-            )}
-            {draft ? (
-              <>
-                <p>Choose a finish to preview on this surface.</p>
+            Duplicate
+          </button>
+          <button disabled={locked} onClick={remove}>
+            Remove <kbd>Del</kbd>
+          </button>
+          <p>Drag it in the plan or the 3D view to move it.</p>
+        </section>
+      ) : (
+        <section className="finish-actions">
+          <h2>
+            {draft ? "Edit " : ""}
+            {wall ? "Wall · face " + side : room ? "Floor" : "Surface finishes"}
+          </h2>
+          {error && (
+            <p role="alert">
+              {error} <button onClick={() => location.reload()}>Reload</button>
+            </p>
+          )}
+          {!draft && (
+            <select
+              aria-label="Room floor"
+              value={room?.id ?? ""}
+              onChange={(e) => select(e.target.value || undefined)}
+            >
+              <option value="">Choose a room floor</option>
+              {level.rooms.map((r, i) => (
+                <option key={r.id} value={r.id}>
+                  {r.label || "Room " + (i + 1)}
+                </option>
+              ))}
+            </select>
+          )}
+          {room ? (
+            <strong>
+              {room.label || room.type} · {(room.areaSqMm / 1e6).toFixed(2)} m²
+            </strong>
+          ) : wall && a && b ? (
+            <strong>
+              {Math.round(Math.hypot(a.x - b.x, a.y - b.y))} ×{" "}
+              {wall.heightMm ?? level.ceilingHeightMm} mm · {wall.thicknessMm}{" "}
+              mm thick
+            </strong>
+          ) : (
+            <p>Select a floor in either view or a wall face in 3D.</p>
+          )}
+          {target && (
+            <>
+              {material ? (
+                <>
+                  <img
+                    src={fileUrl(material, "thumbnail")}
+                    alt={material.name}
+                  />
+                  <strong>{material.name}</strong>
+                  {material.color ? (
+                    <span>Solid colour · {material.color.toUpperCase()}</span>
+                  ) : (
+                    <span>
+                      {material.dimensions.estimated ? "≈ " : ""}
+                      {material.dimensions.widthMm} ×{" "}
+                      {material.dimensions.heightMm} mm repeat
+                    </span>
+                  )}
+                  {material.source.url && (
+                    <small>
+                      <a
+                        href={material.source.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {material.source.creator}
+                      </a>{" "}
+                      ·{" "}
+                      <a
+                        href={material.source.licenseUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {material.source.license}
+                      </a>
+                    </small>
+                  )}
+                  <button disabled={busy} onClick={() => apply(null)}>
+                    Remove finish
+                  </button>
+                </>
+              ) : (
+                <span>No finish</span>
+              )}
+              {draft ? (
+                <>
+                  <p>Choose a finish to preview on this surface.</p>
+                  <button
+                    className="fp-review"
+                    disabled={busy || draft.before === draft.after}
+                    onClick={() => void save(draft)}
+                  >
+                    Apply
+                  </button>
+                  <button disabled={busy} onClick={() => setDraft(undefined)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
                 <button
                   className="fp-review"
-                  disabled={busy || draft.before === draft.after}
-                  onClick={() => void save(draft)}
+                  disabled={!state || busy}
+                  onClick={() =>
+                    setDraft({
+                      target,
+                      before: material ?? null,
+                      after: material ?? null,
+                    })
+                  }
                 >
-                  Apply
+                  Edit {wall ? "Wall" : "Floor"}
                 </button>
-                <button disabled={busy} onClick={() => setDraft(undefined)}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                className="fp-review"
-                disabled={!state || busy}
-                onClick={() =>
-                  setDraft({
-                    target,
-                    before: material ?? null,
-                    after: material ?? null,
-                  })
-                }
-              >
-                Edit {wall ? "Wall" : "Floor"}
-              </button>
-            )}
-          </>
-        )}
-        <label className="finish-animations">
-          <input
-            type="checkbox"
-            checked={animations}
-            onChange={(e) => {
-              preferAnimations(e.target.checked);
-              setRenovation(undefined);
-              setAnimations(e.target.checked);
-            }}
-          />
-          Renovation animations
-        </label>
-      </section>
-    ),
+              )}
+            </>
+          )}
+          <label className="finish-animations">
+            <input
+              type="checkbox"
+              checked={animations}
+              onChange={(e) => {
+                preferAnimations(e.target.checked);
+                setRenovation(undefined);
+                setAnimations(e.target.checked);
+              }}
+            />
+            Renovation animations
+          </label>
+        </section>
+      ),
   };
 }

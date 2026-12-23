@@ -69,9 +69,20 @@ export interface WallFinish extends AssetRef {
   side: "A" | "B";
 }
 export type SurfaceFinish = FloorFinish | WallFinish;
+/** Furniture standing on a level's floor. Its asset supplies the real size. */
+export interface PlacedItem extends AssetRef {
+  id: string;
+  levelId: string;
+  /** Centre of the footprint in plan millimetres. */
+  x: number;
+  y: number;
+  /** Counter-clockwise on the plan. At 0 the front faces down the plan (-y). */
+  rotationDeg: number;
+}
 export interface DesignState {
   versionId: string;
   revision: number;
   finishes: SurfaceFinish[];
+  items: PlacedItem[];
   assets: CatalogueAsset[];
 }

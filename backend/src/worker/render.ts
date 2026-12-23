@@ -8,6 +8,7 @@ import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { createConnection } from "mongoose";
 import { z } from "zod";
+import type { FloorplanDocument } from "@scan-design/shared";
 import { catalogue, fileKey } from "../catalogue.js";
 import { readConfig } from "../config.js";
 import { renders, renderQueue, imageKey } from "../render.js";
@@ -40,37 +41,61 @@ const worker = new Worker<{ id: string }>(
         .db!.collection<{
           _id: string;
           projectId: string;
-          document: unknown;
+          document: FloorplanDocument;
           cadV3?: { draft: unknown };
         }>("sd_floorplan_versions")
         .findOne({ _id: versionId, projectId });
       const design = revision
         ? await db.designs.findOne({ projectId, versionId, revision })
-        : { finishes: [] };
+        : { finishes: [], items: [] };
       if (!plan || !design) throw Error("snapshot");
-      const assets = design.finishes.length
+      const items = design.items ?? [];
+      const refs = [...design.finishes, ...items];
+      const assets = refs.length
         ? await db.assets
             .find({
-              $or: design.finishes.map(({ assetId, revision }) => ({
+              $or: refs.map(({ assetId, revision }) => ({
                 assetId,
                 revision,
               })),
             })
             .toArray()
         : [];
+      const store = async (name: string, hash: string) => {
+        const stream = await storage.readObject(
+          fileKey(config.S3_OBJECT_PREFIX, hash),
+        );
+        await writeFile(
+          join(cwd!, name),
+          new Uint8Array(await new Response(stream).arrayBuffer()),
+        );
+      };
       for (const [i, asset] of assets.entries()) {
+        if (asset.model) await store(i + "-model.glb", asset.model.sha256);
         for (const key of ["color", "normalGL", "roughness"] as const) {
           const map = asset.maps[key];
           if (!map || settings.preset === "clay") continue;
-          const stream = await storage.readObject(
-            fileKey(config.S3_OBJECT_PREFIX, map.sha256),
-          );
-          await writeFile(
-            join(cwd, i + "-" + key + ".jpg"),
-            new Uint8Array(await new Response(stream).arrayBuffer()),
-          );
+          await store(i + "-" + key + ".jpg", map.sha256);
         }
       }
+      await writeFile(
+        join(cwd, "furniture.json"),
+        JSON.stringify(
+          items.map(({ id, levelId, x, y, rotationDeg, ...ref }) => ({
+            id,
+            x,
+            y,
+            rotationDeg,
+            elevationMm:
+              plan.document.levels.find((l) => l.id === levelId)?.elevationMm ??
+              0,
+            model:
+              assets.findIndex(
+                (a) => a.assetId === ref.assetId && a.revision === ref.revision,
+              ) + "-model.glb",
+          })),
+        ),
+      );
       await writeFile(
         join(cwd, "snapshot.json"),
         JSON.stringify({

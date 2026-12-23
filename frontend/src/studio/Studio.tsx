@@ -247,10 +247,13 @@ export default function Studio({
   const [face, setFace] = useState<{ id: string; side: "A" | "B" }>();
   const side = face?.id === id ? face?.side : undefined;
   const design = useDesign(projectId, approvedVersion, l, id, side, select);
+  // Furniture is for arranging, except while framing a render.
+  const furnish = designing && !rendering && !design.editing;
   function mode(next: boolean) {
     if (design.locked || next === designing) return;
+    const item = design.furniture.selected;
     choose("select");
-    select(id);
+    select(item ? undefined : id);
     setReviewing(false);
     setSourceOnly(false);
     setCeilingPlan(false);
@@ -259,6 +262,20 @@ export default function Studio({
     switchMode(next);
     setRendering(false);
   }
+  const itemEvents = {
+    interactive: furnish && tool === "select",
+    placing: !!design.furniture.placing,
+    selected: designing ? design.furniture.selected : undefined,
+    onSelect: (key: string) => {
+      setFace(undefined);
+      select(key);
+    },
+    onMove: (key: string, to: Point) => {
+      const item = design.furniture.items.find((i) => i.id === key);
+      return !!item && design.furniture.change({ ...item, ...to });
+    },
+    onPlace: design.place,
+  };
   const [error, warn] = useState("");
   const [undo, past] = useState<Drawing[]>([]),
     [redo, future] = useState<Drawing[]>([]);
@@ -309,6 +326,7 @@ export default function Studio({
     return hit;
   }, [id, model, designing,side]);
   function choose(t: Tool) {
+    design.cancelPlacing();
     setTool(t);
     mark(undefined);
     setWidth("");
@@ -407,7 +425,13 @@ export default function Studio({
   }
   function click(p: Point, r: number) {
     if (designing) {
-      if (tool === "select") select(l.rooms.find(room => insideRoom(room,p))?.id);
+      if (tool !== "select") return;
+      if (furnish && design.furniture.placing) design.place(p);
+      else
+        select(
+          (furnish ? design.itemAt(p) : undefined) ??
+            l.rooms.find((room) => insideRoom(room, p))?.id,
+        );
       return;
     }
     attempt(() => {
@@ -568,6 +592,17 @@ export default function Studio({
           history(key === "z" && !e.shiftKey);
         }
         if (e.key === "Escape") choose("select");
+        if (
+          furnish &&
+          design.furniture.selected &&
+          !e.repeat &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey
+        ) {
+          if (e.key === "Delete") design.remove();
+          if (key === "r") design.turn();
+        }
         return;
       }
       if (e.key === "Escape") {
@@ -730,6 +765,7 @@ export default function Studio({
           </small>
         </div>
         {designing && <button className="fp-review" aria-pressed={rendering} disabled={design.locked} onClick={()=>{
+          design.cancelPlacing();
           if(!rendering && !three){swap(true);setPreset({mode:"walk"});}
           setRendering(!rendering);
         }}>{rendering?"Back to finishes":"Render"}</button>}
@@ -866,6 +902,9 @@ export default function Studio({
         <Plan
           design={design.display}
           readOnly={designing}
+          furniture={design.furniture}
+          furnish={furnish}
+          onPlace={design.place}
           level={
             draftPreview
               ? {
@@ -936,6 +975,7 @@ export default function Studio({
             studio
             design={design.display}
             renovation={designing?design.renovation:null}
+            furniture={itemEvents}
             isolate={design.editing}
             preset={preset}
             control={viewControl}

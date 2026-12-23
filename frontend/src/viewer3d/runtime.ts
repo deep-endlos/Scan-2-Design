@@ -1,3 +1,4 @@
+import { furniture } from "./furniture";
 import { navigation } from "./navigation";
 import { measurement } from "./measurement";
 import type { ViewControl } from "./pose";
@@ -45,12 +46,25 @@ function isSelected(
   );
 }
 
+export interface FurnitureEvents {
+  /** False while the design is saving or not being edited. */
+  interactive: boolean;
+  /** A catalogue item is waiting for its spot. */
+  placing: boolean;
+  selected: string | undefined;
+  onSelect: (id: string) => void;
+  /** Returns false when the move was not accepted. */
+  onMove: (id: string, to: { x: number; y: number }) => boolean;
+  onPlace: (at: { x: number; y: number }) => void;
+}
+
 export function makeViewerRuntime(
   canvas: HTMLCanvasElement,
   onPick: (pick: ScenePick) => void,
   overlay: SVGSVGElement,
   studio = false,
   control?: ViewControl,
+  itemEvents?: () => FurnitureEvents | undefined,
 ) {
   const engine = new Engine(canvas, true);
   let disposeResize: (() => void) | undefined;
@@ -95,13 +109,27 @@ export function makeViewerRuntime(
 
     const nav = navigation(canvas, camera, studio);
     control?.attach((at) => nav.place(at));
-    if(control) control.capture=()=>{
-      const active=scene.activeCamera!;
-      const p=active.globalPosition;
-      const t=p.add(active.getDirection(Vector3.Forward()));
-      return {position:[p.x,p.y,p.z],target:[t.x,t.y,t.z],verticalFov:active.fov};
-    };
+    if (control)
+      control.capture = () => {
+        const active = scene.activeCamera!;
+        const p = active.globalPosition;
+        const t = p.add(active.getDirection(Vector3.Forward()));
+        return {
+          position: [p.x, p.y, p.z],
+          target: [t.x, t.y, t.z],
+          verticalFov: active.fov,
+        };
+      };
     const measure = measurement(scene, overlay);
+    const items = furniture(scene);
+    let grabbed: ReturnType<typeof items.grab>;
+    let grabbedId = "";
+    function release() {
+      const to = grabbed?.moved();
+      if (to && !itemEvents?.()?.onMove(grabbedId, to)) grabbed?.cancel();
+      if (grabbed) nav.hold(false);
+      grabbed = undefined;
+    }
     let display = defaultDisplay;
     const ambient = new HemisphericLight(
       "scan-design:ambient",
@@ -167,17 +195,57 @@ export function makeViewerRuntime(
       updateHighlights();
     }
 
+    /** Room floor under a page position, in plan millimetres. */
+    function floorAt(clientX: number, clientY: number) {
+      const rect = canvas.getBoundingClientRect();
+      const p = scene.pick(
+        clientX - rect.left,
+        clientY - rect.top,
+        (mesh) =>
+          mesh.isEnabled() &&
+          meshes.get(mesh.id) === mesh &&
+          pickMetadata(mesh)?.kind === "floor",
+      )?.pickedPoint;
+      return p && { x: Math.round(p.x * 1000), y: Math.round(p.z * 1000) };
+    }
+    const cancelGrab = () => {
+      grabbed?.cancel();
+      if (grabbed) nav.hold(false);
+      grabbed = undefined;
+    };
+    canvas.addEventListener("pointercancel", cancelGrab);
     scene.pointerMovePredicate = (mesh) =>
       mesh.isPickable &&
       mesh.isVisible &&
       mesh.isEnabled() &&
-      meshes.get(mesh.id) === mesh;
+      (meshes.get(mesh.id) === mesh || !!items.idOf(mesh));
     scene.onPointerObservable.add(
       ({ type, pickInfo, event }) => {
         const picked = pickInfo?.pickedMesh;
         const mesh = picked ? meshes.get(picked.id) : undefined;
         const current = mesh === picked ? mesh : undefined;
+        const item = items.idOf(picked);
+        const events = itemEvents?.();
+        if (type === PointerEventTypes.POINTERUP) return release();
+        if (type === PointerEventTypes.POINTERDOWN) {
+          // Select first, then drag. The camera can still start on furniture.
+          if (
+            item &&
+            events?.interactive &&
+            !events.placing &&
+            item === events.selected &&
+            "button" in event &&
+            event.button === 0 &&
+            pickInfo?.pickedPoint
+          ) {
+            grabbed = items.grab(item, pickInfo.pickedPoint);
+            grabbedId = item;
+            if (grabbed) nav.hold(true);
+          }
+          return;
+        }
         if (type === PointerEventTypes.POINTERMOVE) {
+          if (grabbed) return grabbed.move();
           const next =
             "buttons" in event && event.buttons ? undefined : current;
           if (next === hover) return;
@@ -185,13 +253,20 @@ export function makeViewerRuntime(
           updateHighlights();
         } else if (!("button" in event) || event.button === 0) {
           const pick = pickMetadata(current);
-          if (pick) {
+          if (events?.interactive && events.placing) {
+            const at = floorAt(event.clientX, event.clientY);
+            if (at) events.onPlace(at);
+          } else if (item) {
+            if (events?.interactive) events.onSelect(item);
+          } else if (pick) {
             measure.pick(pick, meshes);
             onPick({ ...pick });
           }
         }
       },
-      PointerEventTypes.POINTERMOVE |
+      PointerEventTypes.POINTERDOWN |
+        PointerEventTypes.POINTERUP |
+        PointerEventTypes.POINTERMOVE |
         PointerEventTypes.POINTERTAP |
         PointerEventTypes.POINTERDOUBLETAP,
     );
@@ -232,6 +307,8 @@ export function makeViewerRuntime(
     return {
       scene,
       nav,
+      items,
+      floorAt,
       update(
         next: ReadonlyMap<string, Mesh>,
         selected: SceneSelection | null | undefined,
@@ -293,9 +370,10 @@ export function makeViewerRuntime(
       dispose() {
         disposeResize?.();
         canvas.removeEventListener("pointerleave", clearHover);
+        canvas.removeEventListener("pointercancel", cancelGrab);
         engine.stopRenderLoop(render);
         control?.attach(undefined);
-        if(control) delete control.capture;
+        if (control) delete control.capture;
         control?.publish(undefined);
         camera.detachControl();
         scene.dispose();
