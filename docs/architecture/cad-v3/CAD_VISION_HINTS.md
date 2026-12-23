@@ -40,7 +40,8 @@ Measured on CPU:
 ## Deployment
 
 ```
-docker compose -f compose.yaml -f compose.vision.yaml up -d --build   # CAD_VISION_MODEL_DIR=<folder with the .onnx>
+docker build --platform linux/amd64 --target cad-worker --build-arg CAD_VISION=true -f deploy/backend.Dockerfile .
+# then mount the folder with the .onnx at /models and set CAD_VISION_MODEL=/models/floorplan-dfine-str.onnx
 ```
 
 - The image build argument `CAD_VISION=true` adds ONNX Runtime 1.32.0 (MIT, about 80 MB) and its hash-pinned dependencies from `cad-engine/requirements-vision.txt`: flatbuffers (Apache-2.0), packaging (Apache-2.0 or BSD-2-Clause) and protobuf (BSD-3-Clause).

@@ -2,7 +2,6 @@
 .env
 .env.*
 !.env.example
-!.env.compose.example
 
 # Dependencies, builds, test output and caches
 **/node_modules/
@@ -59,3 +58,6 @@ ngrok-policy.yml
 
 # Local third-party material source packs (CC0 ambientCG); seeded via backend catalogue:seed
 /assets/
+
+# Asset bundle shared outside version control
+/scan-design-assets.zip

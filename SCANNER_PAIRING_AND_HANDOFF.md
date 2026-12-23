@@ -9,7 +9,7 @@ This is the build sheet for the iPhone/iPad scanner app: screens, sign-in, QR de
 ## 0. Start here
 
 1. **Do this first.** Capture a real house with Apple's RoomPlan sample app, encode it with `JSONEncoder`, and import that file in the web app (Scan → "Import a scan file"). The server's reading of Apple's export has only been tested with made-up data. If it is rejected, fix the [adapter](backend/src/scan/captured-room.ts) before building upload screens.
-2. Run the stack with [compose.auth.yaml](compose.auth.yaml). Redemption and scanning exist only with local accounts.
+2. Run the stack with local accounts, which [compose.yaml](compose.yaml) enables by default. Redemption and scanning exist only with local accounts.
 3. Sign in (email and password, or a QR code) and use `Authorization: Bearer <accessToken>` for every API call.
 4. Read the QR code **inside the app**. That needs no Apple entitlement. Add Universal Links afterwards.
 5. Upload Apple's export unchanged and call `ingest-native` with `autoPublish: true`. That ends the app's job: the server publishes and the web shows the result. No DTO mapping in Swift is needed.
@@ -102,7 +102,7 @@ Terms: a **pairing code** is the one-time secret in the QR code. A **scan** is o
 | Mode | Enabled by | Scanner app support |
 |---|---|---|
 | Local accounts | `AUTH_JWT_SECRET` ([local auth](backend/src/api/local-auth.ts)) | Full. **Use this.** |
-| Delegated NestLIKE session | `NESTLIKE_AUTH_ORIGIN` ([adapter](backend/src/api/nestlike-auth.ts), [overlay](compose.nestlike.yaml)) | Issues pairing codes only. No app sign-in, no scan upload. |
+| Delegated NestLIKE session | `NESTLIKE_AUTH_ORIGIN` ([adapter](backend/src/api/nestlike-auth.ts), [settings](.env.example)) | Issues pairing codes only. No app sign-in, no scan upload. |
 | Neither | | Local prototype without sign-in. **Never expose it through a tunnel.** |
 
 Local accounts use NestLIKE's `User`, `AuthSession` and `S2dOtpChallenge` [schemas](backend/src/repositories/account-models.ts) and collection names, in this service's own database. They are **separate from real NestLIKE accounts**.
@@ -542,7 +542,7 @@ flowchart LR
     N --> R[object storage]
 ```
 
-**You need:** Docker, ngrok 3 with your authtoken, your ngrok dev domain (dashboard → Domains), and an `.env.compose` with `AUTH_JWT_SECRET` (32+ characters) and `AUTH_CODE_DELIVERY=console`.
+**You need:** Docker, ngrok 3 with your authtoken, your ngrok dev domain (dashboard → Domains), and your own passwords in `.env` (see [.env.example](.env.example)).
 
 1. Create `.env.ngrok` (ignored by git):
    ```ini
@@ -555,7 +555,7 @@ flowchart LR
    Leave `CORS_ORIGIN` as localhost only.
 2. Start the stack (add `-p <name>` if you already run it under a project name):
    ```bash
-   docker compose --env-file .env.compose --env-file .env.ngrok -f compose.yaml -f compose.auth.yaml up -d --build --wait
+   docker compose --env-file .env --env-file .env.ngrok up -d --build --wait
    ```
 3. Start the tunnel to the web port (`WEB_PORT`, default 8080):
    ```bash

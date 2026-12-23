@@ -23,17 +23,15 @@ Put it in an `.xcconfig` per build configuration and read it through `Info.plist
 
 ### Run a server
 
-In the repository, copy `.env.compose.example` to `.env.compose`, fill in the empty values and add:
+Follow [the setup steps](../../../README.md#run-it-on-a-new-computer). For scanner testing, create `.env` with:
 
 ```ini
-AUTH_JWT_SECRET=<32 or more random characters>
-AUTH_CODE_DELIVERY=console
 AUTH_COOKIE_SECURE=false
 SCANNER_HANDOFF_ORIGIN=https://scanner.example.invalid
 ```
 
 ```bash
-docker compose --env-file .env.compose -f compose.yaml -f compose.auth.yaml up -d --build --wait
+docker compose up -d --build --wait
 ```
 
 For a physical iPhone, follow section 8 of the handoff sheet.

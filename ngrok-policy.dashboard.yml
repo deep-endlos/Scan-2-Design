@@ -1,4 +1,4 @@
-# Use with compose.auth.yaml, SCANNER_DASHBOARD_ENABLED=true and the HTTPS
+# Use with local accounts on, SCANNER_DASHBOARD_ENABLED=true and the HTTPS
 # SCANNER_HANDOFF_ORIGIN. Keep the scanner's Bearer header intact.
 # ngrok http 127.0.0.1:8098 --url=<host> --traffic-policy-file ngrok-policy.dashboard.yml
 on_http_request:
