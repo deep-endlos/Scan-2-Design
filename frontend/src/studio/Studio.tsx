@@ -216,7 +216,6 @@ export default function Studio({
   const trace=overlay&&!designing;
   const [dimensions, setDimensions] = useState(true);
   const [names, setNames] = useState(true);
-  const [ceiling, setCeiling] = useState(false);
   const [ceilingPlan, setCeilingPlan] = useState(false);
   const planLevel = useMemo(
     () =>
@@ -240,6 +239,13 @@ export default function Studio({
   const [preset, setPreset] = useState<{ mode: "orbit" | "top" | "walk" }>({
     mode: "orbit",
   });
+  // Overviews look into the rooms from above. Inside a room, and while framing
+  // a render, the ceiling shows as it will in the image.
+  const [ceilings, setCeilings] = useState({ overview: false, inside: true });
+  const inside = rendering || preset.mode === "walk";
+  const ceiling = inside ? ceilings.inside : ceilings.overview;
+  const setCeiling = (value: boolean) =>
+    setCeilings({ ...ceilings, [inside ? "inside" : "overview"]: value });
   // The 3D camera as seen from the small plan: it shows the camera and can move it.
   const viewControl = useMemo(createViewControl, []);
   const [tool, setTool] = useState<Tool>("select");
@@ -778,6 +784,8 @@ export default function Studio({
         {designing && <button className="fp-review" aria-pressed={rendering} disabled={design.locked} onClick={()=>{
           design.cancelPlacing();
           if(!rendering && !three){swap(true);setPreset({mode:"walk"});}
+          // Cycles always includes ceilings, so start with them shown.
+          if(!rendering)setCeilings({...ceilings,inside:true});
           setRendering(!rendering);
         }}>{rendering?"Back to finishes":"Render"}</button>}
         {!designing&&<button

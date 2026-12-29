@@ -69,6 +69,9 @@ const COLORS: Record<SceneMaterialRole, string> = {
   paving: "#CFC8BC",
 };
 
+// Measured against the average wall. Less blue, as light from below is cool.
+const CEILING_LIFT = new Color3(0.28, 0.275, 0.26);
+
 interface ModelState {
   finishes: Map<string, PBRMetallicRoughnessMaterial>;
   meshes: Map<string, { mesh: Mesh; descriptor: SceneMesh; signature: string }>;
@@ -99,6 +102,7 @@ function materialFor(
   const palette: Partial<Record<SceneMaterialRole, string>> = studio
     ? {
         wall: "#f2f2f1",
+        ceiling: "#f2f2f1",
         column: "#efefed",
         beam: "#ededeb",
         floor: "#d7c6af",
@@ -112,6 +116,10 @@ function materialFor(
   ).toLinearSpace();
   material.metallic = 0;
   material.roughness = role === "window" ? 0.66 : 0.86;
+  // Studio lights a downward face less than a wall. Make up the difference so
+  // the same paint looks the same. Cycles lights the room itself.
+  if (role === "ceiling" && studio && !offline)
+    material.emissiveColor = material.baseColor.multiply(CEILING_LIFT);
   // Seen from above when enabled. Wall sides stay single-sided for picking.
   material.backFaceCulling = role !== "ceiling";
   if (role === "glass") {
