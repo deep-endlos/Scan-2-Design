@@ -99,7 +99,13 @@ describe("arch openings", () => {
     sillHeightMm: 0,
   };
   it("follows a smooth semicircle from both springing points over the crown", () => {
-    const curve = archCurve({ opening, start: 500, end: 1500, bottom: 0, top: 2100 })!;
+    const curve = archCurve({
+      opening,
+      start: 500,
+      end: 1500,
+      bottom: 0,
+      top: 2100,
+    })!;
     expect(curve.length).toBeGreaterThanOrEqual(48);
     expect(curve[0]).toEqual([500, 1600]);
     expect(curve.at(-1)).toEqual([1500, 1600]);
@@ -110,13 +116,25 @@ describe("arch openings", () => {
       expect(Math.hypot(along - 1000, height - 1600)).toBeCloseTo(500);
   });
   it("uses a segmental arc when the opening is lower than half its width", () => {
-    const curve = archCurve({ opening, start: 0, end: 2000, bottom: 0, top: 600 })!;
+    const curve = archCurve({
+      opening,
+      start: 0,
+      end: 2000,
+      bottom: 0,
+      top: 600,
+    })!;
     expect(curve[0]).toEqual([0, 0]);
     expect(Math.max(...curve.map(([, height]) => height))).toBeCloseTo(600);
   });
   it("leaves doors and windows rectangular", () => {
     expect(
-      archCurve({ opening: { ...opening, kind: "door" }, start: 0, end: 900, bottom: 0, top: 2100 }),
+      archCurve({
+        opening: { ...opening, kind: "door" },
+        start: 0,
+        end: 900,
+        bottom: 0,
+        top: 2100,
+      }),
     ).toBeUndefined();
   });
   it("builds a valid scene with a smooth curved underside", () => {
@@ -139,7 +157,9 @@ describe("arch openings", () => {
     const top = Math.max(...strip!.outer.map(({ y }) => y));
     const t = strip!.triangles;
     for (let i = 0; i < t.length; i += 3) {
-      const [a, b, c] = [t[i]!, t[i + 1]!, t[i + 2]!].map((k) => strip!.outer[k]!);
+      const [a, b, c] = [t[i]!, t[i + 1]!, t[i + 2]!].map(
+        (k) => strip!.outer[k]!,
+      );
       const u = { x: b!.x - a!.x, y: b!.y - a!.y, z: b!.z - a!.z };
       const v = { x: c!.x - a!.x, y: c!.y - a!.y, z: c!.z - a!.z };
       const ny = u.z * v.x - u.x * v.z;
@@ -231,7 +251,9 @@ describe("buildSceneModel", () => {
     doc.levels[0]!.elevationMm = 3100;
     const boards = buildSceneModel(doc).meshes.filter(
       (m): m is SceneBox =>
-        m.geometry === "box" && m.metadata.id === "wall_1" && m.material === "skirting",
+        m.geometry === "box" &&
+        m.metadata.id === "wall_1" &&
+        m.material === "skirting",
     );
     expect(boards).toHaveLength(2);
     for (const board of boards) {
@@ -239,10 +261,17 @@ describe("buildSceneModel", () => {
       expect(board.center).toMatchObject({ y: 3140, z: 81 });
       expect(board.size).toMatchObject({ y: 80, z: 12 });
     }
-    expect(boards.map(({ center, size }) => [
-      center.x - size.x / 2,
-      center.x + size.x / 2,
-    ])).toEqual(expect.arrayContaining([[75, 350], [1300, 4525]]));
+    expect(
+      boards.map(({ center, size }) => [
+        center.x - size.x / 2,
+        center.x + size.x / 2,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [75, 350],
+        [1300, 4525],
+      ]),
+    );
   });
 
   it.each(["arch", "opening", "door"] as const)(
@@ -264,7 +293,8 @@ describe("buildSceneModel", () => {
       if (mesh?.geometry !== "surface") throw Error("Missing threshold");
       expect(mesh.outer.every((p) => p.y === 3100)).toBe(true);
       for (const [a, b, c] of triangles(mesh)) {
-        const up = (b!.z - a!.z) * (c!.x - a!.x) - (b!.x - a!.x) * (c!.z - a!.z);
+        const up =
+          (b!.z - a!.z) * (c!.x - a!.x) - (b!.x - a!.x) * (c!.z - a!.z);
         expect(up).toBeGreaterThan(0);
       }
       cut.sillHeightMm = 100;
@@ -494,8 +524,9 @@ describe("buildSceneModel", () => {
       );
       leaves.forEach(({ yawDeg, center, size }, i) => {
         expect(center.y).toBe(1050);
-        const rad = yawDeg * Math.PI / 180;
-        const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+        const rad = (yawDeg * Math.PI) / 180;
+        const c = Math.abs(Math.cos(rad)),
+          s = Math.abs(Math.sin(rad));
         const halfSpan = (size.x * c + size.z * s) / 2;
         const halfReach = (size.x * s + size.z * c) / 2;
         expect(Math.abs(center.z) + halfReach).toBeLessThan(100);
@@ -659,13 +690,13 @@ describe("buildSceneModel", () => {
       status: "dismissed",
     });
     const model = buildSceneModel(document, { includeCeilings: false });
-    expect(
-      model.meshes.find(({ name }) => name === "column:column_center"),
-    ).toMatchObject({
-      geometry: "box",
-      center: { y: 5550 },
-      size: { y: 2700 },
-    });
+    // This column stands on a wall, so its sides are separate surfaces.
+    const column = model.meshes.flatMap((m) =>
+      m.name === "column:column_center" && m.geometry === "surface"
+        ? m.outer.map((p) => p.y)
+        : [],
+    );
+    expect([Math.min(...column), Math.max(...column)]).toEqual([4200, 6900]);
     expect(
       model.meshes.find(({ name }) => name === "beam:beam_entry"),
     ).toMatchObject({ geometry: "box", size: { x: 4525, y: 300, z: 250 } });
@@ -734,7 +765,9 @@ describe("continuous arc walls", () => {
     level.nodes.push({ id: "tail", x: 2000, y: -3000 });
     level.walls.push(wall("wall_tail", "node_0", "tail"));
     const model = buildSceneModel(doc);
-    expect(model.meshes.some((mesh) => mesh.metadata.id === "wall_tail")).toBe(true);
+    expect(model.meshes.some((mesh) => mesh.metadata.id === "wall_tail")).toBe(
+      true,
+    );
     const jointFaces = model.meshes.filter(
       (mesh) =>
         mesh.geometry === "surface" &&
@@ -836,7 +869,14 @@ describe("one-sided wall niches", () => {
 describe("finishes at wall junctions", () => {
   const build = (nodes: Level["nodes"], walls: Wall[]) =>
     buildSceneModel(
-      plan({ id: "level_a", nodes, walls, openings: [], rooms: [], structural: [] }),
+      plan({
+        id: "level_a",
+        nodes,
+        walls,
+        openings: [],
+        rooms: [],
+        structural: [],
+      }),
     );
   const upright = (model: SceneModel) =>
     model.meshes.filter(
@@ -921,9 +961,9 @@ describe("finishes at wall junctions", () => {
     );
     // Only the free tip is left; both long faces stay.
     expect(sides(model).sort()).toEqual(["A", "B", "end"]);
-    expect(
-      upright(model).some((m) => m.outer.every((p) => p.x === 2000)),
-    ).toBe(false);
+    expect(upright(model).some((m) => m.outer.every((p) => p.x === 2000))).toBe(
+      false,
+    );
   });
   it("lets a short stub continue the wall it runs into", () => {
     const model = build(
@@ -951,13 +991,208 @@ describe("finishes at wall junctions", () => {
     // Same plane first, although the side wall touches it as well.
     const others = [on("side", "blue"), on("long", "red")];
     expect(finishFor(face, others, next)?.assetId).toBe("red");
-    expect(
-      finishFor(face, [...others, on("stub", "own")], next)?.assetId,
-    ).toBe("own");
-    expect(new Set([...next.keys()].map((id) => id.slice(0, 9)))).toEqual(
-      new Set(["wall:stub"]),
+    expect(finishFor(face, [...others, on("stub", "own")], next)?.assetId).toBe(
+      "own",
     );
+    // Besides the stub, only the bare wall tips continue another face.
+    const sided = upright(model).filter(
+      (m) =>
+        next.has(m.meshId) &&
+        m.metadata.kind === "wall" &&
+        m.metadata.side !== "end",
+    );
+    expect(new Set(sided.map((m) => m.metadata.id))).toEqual(new Set(["stub"]));
   });
+  const paint = (wallId: string, side: "A" | "B", assetId: string) => ({
+    levelId: "level_test",
+    wallId,
+    side,
+    assetId,
+    revision: 1,
+  });
+  // Two rooms share wall "mid". Room "left" sees mid:A, room "right" mid:B.
+  const twoRooms = (
+    columns: { id: string; x: number; y: number; size?: number }[],
+    rotationDeg = 0,
+  ) =>
+    buildSceneModel(
+      plan({
+        nodes: [
+          { id: "a", x: 0, y: 0 },
+          { id: "b", x: 4000, y: 0 },
+          { id: "c", x: 8000, y: 0 },
+          { id: "d", x: 8000, y: 3000 },
+          { id: "e", x: 4000, y: 3000 },
+          { id: "f", x: 0, y: 3000 },
+        ],
+        walls: [
+          wall("s1", "a", "b"),
+          wall("s2", "b", "c"),
+          wall("east", "c", "d"),
+          wall("n2", "d", "e"),
+          wall("n1", "e", "f"),
+          wall("west", "f", "a"),
+          wall("mid", "b", "e"),
+        ],
+        rooms: [
+          ["left", 100, 3900],
+          ["right", 4100, 7900],
+        ].map(([id, x0, x1]) => ({
+          id: String(id),
+          type: null,
+          label: String(id),
+          polygon: [
+            { x: Number(x0), y: 100 },
+            { x: Number(x1), y: 100 },
+            { x: Number(x1), y: 2900 },
+            { x: Number(x0), y: 2900 },
+          ],
+          areaSqMm: 1,
+          boundaryWallIds: [],
+        })),
+        structural: columns.map(({ id, x, y, size = 300 }) => ({
+          id,
+          kind: "column" as const,
+          geometry: {
+            shape: "rect" as const,
+            center: { x, y },
+            widthMm: size,
+            depthMm: size,
+            rotationDeg,
+          },
+          elevation: { bottomMm: 0, topMm: 2700 },
+          status: "confirmed" as const,
+          detectedBy: "user" as const,
+          confidence: 1,
+        })),
+      }),
+    );
+  const pink = [
+    paint("s1", "A", "pink"),
+    paint("mid", "A", "pink"),
+    paint("n1", "A", "pink"),
+    paint("west", "A", "pink"),
+  ];
+  /** Colours of the upright column parts whose outside lies in a room. */
+  const columnColours = (
+    model: SceneModel,
+    finishes: Parameters<typeof finishFor>[1],
+    room: "left" | "right",
+  ) => {
+    const [from, to] = room === "left" ? [100, 3900] : [4100, 7900];
+    const next = wallContinuations(model);
+    return model.meshes.flatMap((m) => {
+      if (m.material !== "column" || m.geometry !== "surface") return [];
+      if (new Set(m.outer.map((p) => p.y)).size < 2) return [];
+      const mean = (key: "x" | "z") =>
+        m.outer.reduce((sum, p) => sum + p[key], 0) / m.outer.length;
+      const x = mean("x"),
+        z = mean("z");
+      return x > from! && x < to! && z > 100 && z < 2900
+        ? [finishFor(m, finishes, next)?.assetId]
+        : [];
+    });
+  };
+
+  it.each([0, 1.5])(
+    "paints a column in a corner like the walls around it, at %s degrees",
+    (rotation) => {
+      const model = twoRooms([{ id: "c", x: 0, y: 0 }], rotation);
+      expect(sceneModelSchema.safeParse(model).success).toBe(true);
+      expect(columnColours(model, pink, "left")).toEqual(["pink", "pink"]);
+      expect(columnColours(model, [], "left")).toEqual([undefined, undefined]);
+      // Its own finish still wins.
+      const own = {
+        levelId: "level_test",
+        columnId: "c",
+        assetId: "red",
+        revision: 1,
+      };
+      expect(columnColours(model, [...pink, own], "left")).toEqual([
+        "red",
+        "red",
+      ]);
+    },
+  );
+  it("shows each room its own colour on a shared column", () => {
+    const blue = [
+      paint("s2", "A", "blue"),
+      paint("mid", "B", "blue"),
+      paint("n2", "A", "blue"),
+    ];
+    for (const y of [0, 1500]) {
+      const model = twoRooms([{ id: "c", x: 4000, y }]);
+      const left = columnColours(model, [...pink, ...blue], "left");
+      const right = columnColours(model, [...pink, ...blue], "right");
+      expect(left.length).toBeGreaterThan(1);
+      expect(new Set(left)).toEqual(new Set(["pink"]));
+      expect(right.length).toBeGreaterThan(1);
+      expect(new Set(right)).toEqual(new Set(["blue"]));
+      // An unpainted room stays unpainted.
+      expect(new Set(columnColours(model, pink, "right"))).toEqual(
+        new Set([undefined]),
+      );
+    }
+  });
+  it("changes colour once where two colours meet in a corner", () => {
+    const model = twoRooms([{ id: "c", x: 0, y: 0 }]);
+    const colours = columnColours(
+      model,
+      [paint("s1", "A", "pink"), paint("west", "A", "blue")],
+      "left",
+    );
+    expect(colours.toSorted()).toEqual(["blue", "pink"]);
+  });
+  it("reaches a column drawn slightly off the wall, but not a free one", () => {
+    const near = twoRooms([{ id: "c", x: 1500, y: 255 }]);
+    expect(new Set(columnColours(near, pink, "left"))).toEqual(
+      new Set(["pink"]),
+    );
+    const free = twoRooms([{ id: "c", x: 1500, y: 1500 }]);
+    const column = free.meshes.find((m) => m.name === "column:c")!;
+    expect(column.geometry).toBe("box");
+    expect(finishFor(column, pink, wallContinuations(free))).toBeUndefined();
+  });
+  it("runs the skirting around a column in a corner", () => {
+    const model = twoRooms([{ id: "c", x: 0, y: 0 }]);
+    const runs = model.meshes.filter(
+      (m): m is SceneBox => m.geometry === "box" && m.metadata.id === "c",
+    );
+    // 50 mm shows on each side. One run also covers the outer corner.
+    expect(runs.map((m) => m.size.x).toSorted()).toEqual([50, 62]);
+  });
+  it.each([
+    [100, 280, true],
+    [100, 900, false],
+    [250, 600, true],
+    [250, 1500, false],
+  ])(
+    "judges a piece by the walls it joins: %s mm walls, %s mm piece",
+    (thickness, length, continues) => {
+      const model = build(
+        [
+          { id: "a", x: 0, y: 0 },
+          { id: "b", x: 0, y: 3000 },
+          { id: "c", x: length, y: 3000 },
+          { id: "d", x: length, y: 0 },
+        ],
+        [
+          wall("one", "a", "b", thickness),
+          wall("piece", "b", "c", thickness),
+          wall("two", "c", "d", thickness),
+        ],
+      );
+      // Both long walls are painted. A real wall between them stays as it is.
+      const face = upright(model).find((m) => m.name === "wall:piece:B")!;
+      const finishes = ["one", "two"].map((id) => ({
+        ...paint(id, "B", "pink"),
+        levelId: "level_a",
+      }));
+      expect(finishFor(face, finishes, wallContinuations(model))?.assetId).toBe(
+        continues ? "pink" : undefined,
+      );
+    },
+  );
   it("continues a finish around a bare wall tip and onto columns", () => {
     const model = build(
       [

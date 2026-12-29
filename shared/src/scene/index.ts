@@ -1,4 +1,5 @@
 import { alignWallEndpoints } from "../geometry/wall-graph.js";
+import { DEFAULT_SNAP_TOLERANCE_MM } from "../contracts/geometry.js";
 import { strictlyInside } from "../geometry/math.js";
 import {
   structuralElevation,
@@ -21,6 +22,8 @@ import type {
   SceneModel,
   ScenePoint,
 } from "../contracts/scene.js";
+import type { Pair } from "./clipping.js";
+import { planSegments, segmentDistance, type PlanSegment } from "./finishes.js";
 import { triangulateSurface } from "./surfaces.js";
 import { wallGeometry } from "./walls.js";
 import {
@@ -173,6 +176,118 @@ function hiddenByColumn(points: ScenePoint[], solids: Solid[]) {
   );
 }
 
+/** Where the walls meet one side of a column, as fractions of its length. */
+function wallContacts(walls: readonly PlanSegment[], a: Pair, b: Pair) {
+  const dx = b[0] - a[0],
+    dy = b[1] - a[1];
+  const size = dx * dx + dy * dy;
+  const at = (p: readonly [number, number]) =>
+    ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / size;
+  const near = (
+    p: readonly [number, number],
+    s: Pick<PlanSegment, "a" | "b">,
+  ) => segmentDistance(p, s) < DEFAULT_SNAP_TOLERANCE_MM;
+  return walls.flatMap((wall) => {
+    const contacts = [
+      ...[wall.a, wall.b].filter((p) => near(p, { a, b })).map(at),
+      ...(near(a, wall) ? [0] : []),
+      ...(near(b, wall) ? [1] : []),
+    ];
+    const ex = wall.b[0] - wall.a[0],
+      ey = wall.b[1] - wall.a[1];
+    const cross = dx * ey - dy * ex;
+    if (Math.abs(cross) > 1e-6 * Math.sqrt(size) * Math.hypot(ex, ey)) {
+      const ox = wall.a[0] - a[0],
+        oy = wall.a[1] - a[1];
+      const t = (ox * ey - oy * ex) / cross,
+        u = (ox * dy - oy * dx) / cross;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) contacts.push(t);
+    }
+    return contacts;
+  });
+}
+
+const SKIRTING = { heightMm: 80, depthMm: 12 };
+/**
+ * A rectangular column that meets a wall. Its sides are separate surfaces,
+ * divided where the walls meet them, so each room can show its own colour. The
+ * skirting of the room runs around it. Undefined for a free-standing column.
+ */
+function builtInColumn(
+  level: Level,
+  box: SceneBox,
+  outline: Point[],
+  walls: readonly PlanSegment[],
+): SceneMesh[] | undefined {
+  const contacts = (a: Pair, b: Pair) => wallContacts(walls, a, b);
+  const ring = outline.map(({ x, y }): Pair => [x, y]);
+  if (!ring.some((a, i) => contacts(a, ring[(i + 1) % ring.length]!).length))
+    return;
+  const { id } = box.metadata;
+  const bottom = box.center.y - box.size.y / 2;
+  const top = box.center.y + box.size.y / 2;
+  const meshes = cadPolygonMeshes(
+    { shape: "polygon", outline, holes: [] },
+    id,
+    "column",
+    level.id,
+    bottom,
+    top,
+    contacts,
+  );
+  if (
+    Math.abs(bottom - level.elevationMm) > 1 ||
+    top - bottom < SKIRTING.heightMm
+  )
+    return meshes;
+  const { heightMm, depthMm } = SKIRTING;
+  const isCorner = ([x, y]: readonly [number, number]) =>
+    ring.some((p) => Math.hypot(p[0] - x, p[1] - y) < 1);
+  const skirting = meshes.flatMap((mesh): SceneMesh[] => {
+    const [side] = mesh.geometry === "surface" ? planSegments(mesh) : [];
+    if (!side) return [];
+    const { n } = side;
+    const length = Math.hypot(side.b[0] - side.a[0], side.b[1] - side.a[1]);
+    const out = {
+      x: (side.a[0] + side.b[0]) / 2 + (n[0] * depthMm) / 2,
+      y: (side.a[1] + side.b[1]) / 2 + (n[1] * depthMm) / 2,
+    };
+    if (length < depthMm || !inRoom(level, out)) return [];
+    // One of the two runs at an outer corner covers it. Overlapping runs would
+    // share planes and render as black patches.
+    const cover = isCorner(side.b) ? depthMm : 0;
+    const ux = (side.b[0] - side.a[0]) / length,
+      uy = (side.b[1] - side.a[1]) / length;
+    const name = `skirting:${mesh.meshId}`;
+    return [
+      {
+        meshId: name,
+        name,
+        metadata: mesh.metadata,
+        geometry: "box",
+        material: "skirting",
+        center: {
+          x: out.x + (ux * cover) / 2,
+          y: level.elevationMm + heightMm / 2,
+          z: out.y + (uy * cover) / 2,
+        },
+        size: { x: length + cover, y: heightMm, z: depthMm },
+        yawDeg: (-Math.atan2(uy, ux) * 180) / Math.PI,
+      },
+    ];
+  });
+  return [...meshes, ...skirting];
+}
+
+function inRoom(level: Level, p: Point) {
+  return level.rooms.some(
+    (room) =>
+      room.type !== "outdoor" &&
+      strictlyInside(p, room.polygon) &&
+      !room.holes?.some((hole) => strictlyInside(p, hole)),
+  );
+}
+
 function boundsOf(meshes: SceneMesh[]): SceneModel["bounds"] {
   if (!meshes.length) return null;
   const min = { x: Infinity, y: Infinity, z: Infinity };
@@ -242,6 +357,22 @@ function buildScene(
       level,
       cadLevel?.id === level.id ? cadLevel : undefined,
     );
+    const wallSegments = surfaces.flatMap((surface) =>
+      surface.metadata.kind === "wall"
+        ? planSegments({ ...surface, meshId: surface.name })
+        : [],
+    );
+    const contacts = (a: Pair, b: Pair) => wallContacts(wallSegments, a, b);
+    const addStructure = (
+      item: Parameters<typeof structureOutline>[0],
+      box: SceneBox | undefined,
+    ) => {
+      if (!box) return;
+      const parts =
+        item.kind === "column" &&
+        builtInColumn(level, box, structureOutline(item), wallSegments);
+      meshes.push(...(parts || [box]));
+    };
     for (const surface of surfaces) {
       if (solids.length && hiddenByColumn(surface.outer, solids)) continue;
       const count = counts.get(surface.name) ?? 0;
@@ -290,15 +421,7 @@ function buildScene(
         const x = (a.x + b.x) / 2 + dx * 6;
         const z = (a.z + b.z) / 2 + dz * 6;
         const sample = { x, y: z };
-        if (
-          !level.rooms.some(
-            (room) =>
-              room.type !== "outdoor" &&
-              strictlyInside(sample, room.polygon) &&
-              !room.holes?.some((hole) => strictlyInside(sample, hole)),
-          )
-        )
-          continue;
+        if (!inRoom(level, sample)) continue;
         const name = `skirting:${meshId}:${i}`;
         meshes.push({
           meshId: name,
@@ -306,8 +429,8 @@ function buildScene(
           metadata: pick,
           geometry: "box",
           material: "skirting",
-          center: { x, y: level.elevationMm + 40, z },
-          size: { x: length, y: 80, z: 12 },
+          center: { x, y: level.elevationMm + SKIRTING.heightMm / 2, z },
+          size: { x: length, y: SKIRTING.heightMm, z: SKIRTING.depthMm },
           yawDeg: (-yaw * 180) / Math.PI,
         });
       }
@@ -335,6 +458,7 @@ function buildScene(
           level.id,
           y,
           y + f.heightMm,
+          contacts,
         ))
           meshes.push({ ...mesh, metadata, name });
       }
@@ -427,13 +551,8 @@ function buildScene(
     }
 
     if (cadLevel?.id === level.id) {
-      for (const {
-        geometry,
-        vertical,
-        id,
-        kind,
-        status,
-      } of cadLevel.structural) {
+      for (const item of cadLevel.structural) {
+        const { geometry, vertical, id, kind, status } = item;
         if (
           status === "dismissed" ||
           vertical.status === "unknown" ||
@@ -443,7 +562,15 @@ function buildScene(
         const { bottomMm, topMm } = vertical;
         if (geometry.shape === "polygon") {
           meshes.push(
-            ...cadPolygonMeshes(geometry, id, kind, level.id, bottomMm, topMm),
+            ...cadPolygonMeshes(
+              geometry,
+              id,
+              kind,
+              level.id,
+              bottomMm,
+              topMm,
+              kind === "column" ? contacts : undefined,
+            ),
           );
         } else {
           const elevation = { bottomMm, topMm };
@@ -452,13 +579,12 @@ function buildScene(
             { geometry, id, kind, status, elevation },
             elevation,
           );
-          if (box) meshes.push(box);
+          addStructure(item, box);
         }
       }
     } else {
       for (const element of level.structural) {
-        const box = structuralBox(level, element);
-        if (box) meshes.push(box);
+        addStructure(element, structuralBox(level, element));
       }
     }
   }

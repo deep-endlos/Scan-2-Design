@@ -68,7 +68,8 @@ def translate(mat, role, finish):
             # the base still uses the original roughness and normal maps.
             inputs["Coat Weight"].default_value = .23
             inputs["Coat Roughness"].default_value = .28
-        elif role == "wall":
+        elif role in ("wall", "column"):
+            # Columns in a junction continue the wall paint around them.
             inputs["Sheen Weight"].default_value = .08
             inputs["Sheen Roughness"].default_value = .65
         for key, socket in (("color", "Base Color"), ("normalGL", "Normal"), ("roughness", "Roughness")):
