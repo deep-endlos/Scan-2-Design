@@ -332,6 +332,8 @@ export function cadPolygonMeshes(
   levelId: string,
   bottomMm: number,
   topMm: number,
+  /** Where to divide a side, as fractions of its length. */
+  splits: (a: Pair, b: Pair) => number[] = () => [],
 ): SceneMesh[] {
   const rings = supportedRings(geometry);
   if (!rings) throw new Error("Unsupported CAD structural footprint.");
@@ -354,24 +356,34 @@ export function cadPolygonMeshes(
     ring.forEach(([x, z], j) => {
       const [nextX, nextZ] = ring[(j + 1) % ring.length]!;
       const span = Math.hypot(nextX - x, nextZ - z);
-      const mesh = triangulateSurface(
-        fields,
-        [
+      const stops = [0, span];
+      for (const t of splits([x, z], [nextX, nextZ]))
+        if (stops.every((s) => Math.abs(s - t * span) > 1))
+          stops.push(t * span);
+      stops.sort((p, q) => p - q);
+      for (const [k, start] of stops.slice(0, -1).entries()) {
+        const end = stops[k + 1]!;
+        const mesh = triangulateSurface(
+          fields,
           [
-            [0, bottomMm],
-            [span, bottomMm],
-            [span, topMm],
-            [0, topMm],
+            [
+              [start, bottomMm],
+              [end, bottomMm],
+              [end, topMm],
+              [start, topMm],
+            ],
           ],
-        ],
-        ([s, y]) => ({
-          x: x + ((nextX - x) * s) / span,
-          y,
-          z: z + ((nextZ - z) * s) / span,
-        }),
-        { x: nextZ - z, y: 0, z: x - nextX },
-      );
-      if (mesh) meshes.push({ ...mesh, meshId: `${name}:side:${i}:${j}` });
+          ([s, y]) => ({
+            x: x + ((nextX - x) * s) / span,
+            y,
+            z: z + ((nextZ - z) * s) / span,
+          }),
+          { x: nextZ - z, y: 0, z: x - nextX },
+        );
+        const part = k ? `:${k}` : "";
+        if (mesh)
+          meshes.push({ ...mesh, meshId: `${name}:side:${i}:${j}${part}` });
+      }
     });
   }
   return meshes;

@@ -354,3 +354,45 @@ test("furniture stays in its room in the walk view", async ({
   await field.press("Enter");
   await expect.poll(y).toBeGreaterThan(3700);
 });
+
+test("ceilings show inside rooms and while framing a render", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.setTimeout(120000);
+  page.setDefaultTimeout(15000);
+  const url = await approved(request, "Ceiling acceptance");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(
+    "/scan-design/projects/" + url.split("/").at(-1) + "/design-studio",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const ceiling = page
+    .locator(".fp-main .sd-viewer3d__toolbar")
+    .getByRole("button", { name: "Ceiling" });
+  const shown = (value: boolean) =>
+    expect(ceiling).toHaveAttribute("aria-pressed", String(value));
+
+  // Render from the plan opens the walk view with the ceiling on.
+  await button("Render").click();
+  await expect(button("Reset walk")).toBeVisible();
+  await shown(true);
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: testInfo.outputPath("ceiling.png") });
+  // Furnishing in the walk view keeps it, and it can still be hidden.
+  await button("Back to finishes").click();
+  await shown(true);
+  await ceiling.click();
+  await shown(false);
+  // Framing a render brings it back.
+  await button("Render").click();
+  await shown(true);
+  await button("Back to finishes").click();
+  // The overview stays open from above, except while framing a render.
+  await page.keyboard.press("3");
+  await expect(button("Fit to model")).toBeVisible();
+  await shown(false);
+  await button("Render").click();
+  await shown(true);
+});

@@ -1,6 +1,6 @@
 # Renderer V1
 
-Open an approved project in Design Studio and choose **Render**. In 2D the button enters the interior walk camera. From 3D it keeps the current camera. Drag to look around and use WASD to move. Check the 16∶9 composition, choose Daylight or Neutral clay, adjust exposure in stops and select draft or standard. Select **Render current view**. You can leave the project and return to the gallery. Select a completed image to open the PNG.
+Open an approved project in Design Studio and choose **Render**. In 2D the button enters the interior walk camera. From 3D it keeps the current camera. Ceilings appear in the walk view and whenever you frame a render, as they do in the image. The Ceiling button hides them in the live view only. Drag to look around and use WASD to move. Check the 16∶9 composition, choose Daylight or Neutral clay, adjust exposure in stops and select draft or standard. Select **Render current view**. You can leave the project and return to the gallery. Select a completed image to open the PNG.
 
 ## Data flow
 

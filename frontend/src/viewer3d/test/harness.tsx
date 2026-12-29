@@ -414,6 +414,49 @@ export const viewerTest = {
     );
     return { x: screen.x, y: screen.y };
   },
+  /** Mean displayed RGB of each plain wall face and ceiling around the walk camera. */
+  async surfaceColours() {
+    const scene = active();
+    await scene.whenReadyAsync();
+    const engine = scene.getEngine();
+    const eye = scene.activeCamera as unknown as { rotation: Vector3 };
+    const width = engine.getRenderWidth();
+    const height = engine.getRenderHeight();
+    const sums = new Map<string, number[]>();
+    for (let turn = 0; turn < 8; turn++) {
+      eye.rotation.set(-0.35, (turn * Math.PI) / 4, 0);
+      scene.render();
+      const pixels = (await engine.readPixels(0, 0, width, height)) as Uint8Array;
+      for (let i = 1; i < 12; i++)
+        for (let j = 1; j < 9; j++) {
+          const x = Math.round((width * i) / 12);
+          const y = Math.round((height * j) / 9);
+          const hit = scene.pick(
+            x * engine.getHardwareScalingLevel(),
+            y * engine.getHardwareScalingLevel(),
+          );
+          const mesh = hit?.pickedMesh;
+          const role = mesh?.material?.name.split(":")[1];
+          if (role !== "wall" && role !== "ceiling") continue;
+          const n = hit!.getNormal(true)!;
+          const key =
+            role === "ceiling"
+              ? role
+              : `wall ${Math.round(n.x)},${Math.round(n.y)},${Math.round(n.z)}`;
+          const sum = sums.get(key) ?? [0, 0, 0, 0];
+          const at = 4 * ((height - 1 - y) * width + x);
+          for (let c = 0; c < 3; c++) sum[c]! += pixels[at + c]!;
+          sum[3]!++;
+          sums.set(key, sum);
+        }
+    }
+    return Object.fromEntries(
+      [...sums].map(([key, [r, g, b, n]]) => [
+        key,
+        [r! / n!, g! / n!, b! / n!],
+      ]),
+    );
+  },
   visibleCeilings: () =>
     active().meshes.filter(
       (mesh) => mesh.isEnabled() && mesh.metadata?.kind === "ceiling",

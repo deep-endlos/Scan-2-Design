@@ -458,3 +458,25 @@ test("asks for heights and structural decisions before relying on the room count
   await expect(page.getByRole("heading",{name:/Rooms .* 1/})).toBeVisible();
   await expect(page.locator(".fp-pending")).toHaveCount(0);
 });
+
+test("the ceiling looks the same colour as the walls inside a room", async ({
+  page,
+}) => {
+  await openHarness(page);
+  await page.evaluate(() => window.viewerTest.studio());
+  await page.keyboard.press("4");
+  await expect
+    .poll(() => page.evaluate(() => window.viewerTest.state().type))
+    .toBe("UniversalCamera");
+  const { ceiling, ...walls } = await page.evaluate(() =>
+    window.viewerTest.surfaceColours(),
+  );
+  const faces = Object.values(walls);
+  expect(faces.length).toBeGreaterThan(2);
+  // Walls differ slightly by the way they face. The ceiling stays among them.
+  for (const c of [0, 1, 2]) {
+    const values = faces.map((face) => face[c]!);
+    expect(ceiling![c]).toBeGreaterThan(Math.min(...values) - 4);
+    expect(ceiling![c]).toBeLessThan(Math.max(...values) + 4);
+  }
+});

@@ -181,11 +181,11 @@ export function makeRenovator(
       const continuations = wallContinuations(model);
       return remember(
         model.meshes.flatMap((m) => {
-          // A stub that continues the wall changes along with it.
-          const next = continuations.get(m.meshId);
+          // Junction pieces that continue the wall change along with it.
+          const next = continuations.get(m.meshId) ?? [];
           const mesh =
             targets(m, work) ||
-            (next && targets({ ...m, metadata: next }, work))
+            next.some((metadata) => targets({ ...m, metadata }, work))
               ? meshes.get(m.meshId)
               : undefined;
           return mesh ? [mesh] : [];
