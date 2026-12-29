@@ -1,4 +1,10 @@
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import {
   propertyTypeSchema,
   type ListProjectsResponse,
@@ -11,6 +17,7 @@ import { projectPath } from "./routes";
 import { statusLabel } from "../flow/status";
 import { ProjectThumbnail } from "./ProjectThumbnail";
 import { ScannerDialog } from "../flow/ScannerHandoff";
+import "./dashboard.css";
 
 const labels: Record<PropertyType, string> = {
   apartment: "Apartment",
@@ -19,6 +26,36 @@ const labels: Record<PropertyType, string> = {
   office: "Office",
 };
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+type Filter = "all" | "progress" | "attention" | "ready";
+type Sort = "recent" | "name";
+const stages = ["Upload", "Review", "3D model", "Design"] as const;
+// How many of the four stages are done for each status.
+const doneStages: Record<Project["status"], number> = {
+  draft: 0,
+  source_uploaded: 1,
+  processing: 1,
+  source_review: 1,
+  layout_review: 2,
+  model_review: 3,
+  validation_failed: 3,
+  ready_for_design: 4,
+};
+const filterOf = (project: Project): Filter =>
+  project.status === "ready_for_design"
+    ? "ready"
+    : project.status === "validation_failed"
+      ? "attention"
+      : "progress";
+const ago = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+function since(value: string) {
+  const minutes = Math.round((new Date(value).getTime() - Date.now()) / 60000);
+  if (Math.abs(minutes) < 60) return ago.format(minutes, "minute");
+  if (Math.abs(minutes) < 1440) return ago.format(Math.round(minutes / 60), "hour");
+  if (Math.abs(minutes) < 43200)
+    return ago.format(Math.round(minutes / 1440), "day");
+  return date.format(new Date(value));
+}
 
 export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
   const [page, setPage] = useState(1);
@@ -34,11 +71,30 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
   const [authNeeded, setAuthNeeded] = useState(false);
   const [formError, setFormError] = useState<string>();
   const [scanProject, setScanProject] = useState<Project>();
+  const [prefill, setPrefill] = useState("");
+  const [scanIntent, setScanIntent] = useState(false);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("recent");
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
+
+  // Links from the NestLIKE site open the matching start: ?start=draw|upload|scan&name=...
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const start = params.get("start");
+    if (start !== "draw" && start !== "upload" && start !== "scan") return;
+    setPrefill((params.get("name") ?? "").trim().slice(0, 120));
+    setStarter(start === "draw" ? "rectangle" : "upload");
+    setDrawShortcut(start === "draw");
+    setFormError(undefined);
+    setForm("new");
+    history.replaceState(null, "", location.pathname);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     void request("listProjects", {
-      query: { page, pageSize: 12 },
+      query: { page, pageSize: 48 },
       signal: controller.signal,
     })
       .then((projects) => {
@@ -85,6 +141,31 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
       document.removeEventListener("visibilitychange", recheck);
     };
   }, [authNeeded]);
+
+  const counts = useMemo(() => {
+    const items = result?.items ?? [];
+    return {
+      all: items.length,
+      progress: items.filter((p) => filterOf(p) === "progress").length,
+      attention: items.filter((p) => filterOf(p) === "attention").length,
+      ready: items.filter((p) => filterOf(p) === "ready").length,
+    };
+  }, [result]);
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (result?.items ?? [])
+      .filter(
+        (p) =>
+          (filter === "all" || filterOf(p) === filter) &&
+          (!needle ||
+            `${p.name} ${labels[p.propertyType]}`.toLowerCase().includes(needle)),
+      )
+      .sort((a, b) =>
+        sort === "name"
+          ? a.name.localeCompare(b.name)
+          : b.updatedAt.localeCompare(a.updatedAt),
+      );
+  }, [result, query, filter, sort]);
 
   function refresh() {
     setListError(undefined);
@@ -155,45 +236,83 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <>
-      <section className="dashboard-hero">
-        <div>
-          <p className="eyebrow">Scan To Design</p>
-          <h1>Your projects</h1>
-          <p>Draw, upload or scan your home to explore it in 3D.</p>
+      <section className="dash-hero" aria-labelledby="dash-title">
+        <div className="dash-head">
+          <div>
+            <p className="eyebrow">Scan To Design</p>
+            <h1 id="dash-title">Your projects</h1>
+            <p>Draw, upload or scan your home, then furnish it in 3D.</p>
+          </div>
           <button
             type="button"
             className="primary"
             disabled={authNeeded}
             onClick={() => {
-              setStarter("rectangle");
-              setDrawShortcut(true);
-              edit("new");
-            }}
-          >
-            Draw floor plan
-          </button>{" "}
-          <button
-            type="button"
-            disabled={authNeeded}
-            onClick={() => {
               setStarter("upload");
               setDrawShortcut(false);
+              setScanIntent(false);
               edit("new");
             }}
           >
             New project
           </button>
         </div>
-        <div className="hero-drawing" aria-hidden="true">
-          <div className="blueprint">
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
-        </div>
+        <ul className="dash-starts">
+          <li>
+            <button
+              type="button"
+              disabled={authNeeded}
+              onClick={() => {
+                setStarter("rectangle");
+                setDrawShortcut(true);
+                setScanIntent(false);
+                edit("new");
+              }}
+            >
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M6 8h36v32H6zM26 8v14m0 6v12M26 25h16M6 20h12" />
+              </svg>
+              <strong>Draw floor plan</strong>
+              <span>Start from a template and set the walls yourself.</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              disabled={authNeeded}
+              onClick={() => {
+                setStarter("upload");
+                setDrawShortcut(false);
+                setScanIntent(false);
+                edit("new");
+              }}
+            >
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M24 32V10m-9 9 9-9 9 9M8 30v8h32v-8" />
+              </svg>
+              <strong>Upload a plan</strong>
+              <span>CAD (DXF), PDF or an image of a drawing.</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              disabled={authNeeded}
+              onClick={() => {
+                setStarter("upload");
+                setDrawShortcut(false);
+                setScanIntent(true);
+                edit("new");
+              }}
+            >
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M6 16V8h8m20 0h8v8M6 32v8h8m20 0h8v-8M14 24h20" />
+              </svg>
+              <strong>Scan your home</strong>
+              <span>Capture rooms with a LiDAR phone.</span>
+            </button>
+          </li>
+        </ul>
       </section>
       {form && (
         <section
@@ -242,6 +361,12 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
               )}
             </div>
           )}
+          {form === "new" && scanIntent && (
+            <p className="dash-hint">
+              Create the project first, then choose <b>Scan house</b> on its
+              card to start the capture.
+            </p>
+          )}
           <form
             onSubmit={(event) => void submit(event)}
             key={form === "new" ? form : form.id}
@@ -253,7 +378,7 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
                 name="name"
                 required
                 maxLength={120}
-                defaultValue={form === "new" ? "" : form.name}
+                defaultValue={form === "new" ? prefill : form.name}
               />
             </label>
             <label>
@@ -302,6 +427,62 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
             </span>
           )}
         </div>
+        {result && result.items.length > 0 && (
+          <div className="dash-bar">
+            <input
+              type="search"
+              className="dash-search"
+              placeholder="Search projects"
+              aria-label="Search projects"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="dash-chips" role="group" aria-label="Filter by stage">
+              {(
+                [
+                  ["all", "All"],
+                  ["progress", "In progress"],
+                  ["attention", "Needs attention"],
+                  ["ready", "Design ready"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={filter === key}
+                  hidden={key === "attention" && counts.attention === 0}
+                  onClick={() => setFilter(key)}
+                >
+                  {label} <small>{counts[key]}</small>
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="Sort projects"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as Sort)}
+            >
+              <option value="recent">Recently updated</option>
+              <option value="name">Name A–Z</option>
+            </select>
+            <div className="dash-view" role="group" aria-label="Layout">
+              <button
+                type="button"
+                aria-pressed={layout === "grid"}
+                onClick={() => setLayout("grid")}
+              >
+                Grid
+              </button>
+              <button
+                type="button"
+                aria-pressed={layout === "list"}
+                onClick={() => setLayout("list")}
+              >
+                List
+              </button>
+            </div>
+          </div>
+        )}
         {!result && !listError && <p role="status">Loading projects…</p>}
         {listError && (
           <div className="notice error" role="alert">
@@ -322,67 +503,109 @@ export function Dashboard({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
         )}
         {result?.items.length === 0 && (
-          <div className="panel empty">
+          <div className="panel empty dash-empty">
             <h3>No projects yet</h3>
-            <p>Choose Draw, Upload or Scan to create a layout.</p>
+            <p>Pick Draw, Upload or Scan above to create your first layout.</p>
           </div>
         )}
-        {!!result?.items.length && (
-          <ul className="project-grid">
-            {result.items.map((project) => (
-              <li key={project.id} className="project-card">
-                <div className="project-card-top">
-                  <ProjectThumbnail project={project} />
-                  <span
-                    className={
-                      project.status === "ready_for_design"
-                        ? "badge good"
-                        : "badge"
-                    }
+        {!!result?.items.length && visible.length === 0 && (
+          <div className="panel empty dash-empty">
+            <h3>No projects match</h3>
+            <p>Try another search or filter.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
+        {visible.length > 0 && (
+          <ul className={`project-grid dash-${layout}`}>
+            {visible.map((project) => {
+              const done = doneStages[project.status];
+              const ready = project.status === "ready_for_design";
+              return (
+                <li key={project.id} className="project-card">
+                  <a
+                    className="project-card-top"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    href={projectPath(project.id)}
+                    onClick={(event) => follow(event, project.id)}
                   >
-                    {statusLabel[project.status]}
-                  </span>
-                </div>
-                <div className="project-card-body">
-                  <div className="eyebrow">{labels[project.propertyType]}</div>
-                  <h3>{project.name}</h3>
-                  <p>
-                    Updated{" "}
-                    <time dateTime={project.updatedAt}>
-                      {date.format(new Date(project.updatedAt))}
-                    </time>
-                  </p>
-                  <div className="actions">
-                    <a
-                      className="button primary"
-                      aria-label={`Open ${project.name}`}
-                      href={projectPath(project.id)}
-                      onClick={(event) => follow(event, project.id)}
+                    <ProjectThumbnail project={project} />
+                    <span
+                      className={
+                        ready
+                          ? "badge good"
+                          : project.status === "validation_failed"
+                            ? "badge bad"
+                            : "badge"
+                      }
                     >
-                      Open project
-                    </a>
-                    {project.status !== "ready_for_design" && (
-                      <button
-                        type="button"
-                        aria-label={`Edit details for ${project.name}`}
-                        onClick={() => edit(project)}
+                      {statusLabel[project.status]}
+                    </span>
+                  </a>
+                  <div className="project-card-body">
+                    <div className="eyebrow">
+                      {labels[project.propertyType]}
+                    </div>
+                    <h3>{project.name}</h3>
+                    <div
+                      className="dash-progress"
+                      role="img"
+                      aria-label={`${done} of ${stages.length} stages done`}
+                    >
+                      {stages.map((stage, index) => (
+                        <i key={stage} data-done={index < done} title={stage} />
+                      ))}
+                    </div>
+                    <p>
+                      {ready ? "Ready to furnish" : `Next: ${stages[Math.min(done, 3)]}`}
+                      {" · "}
+                      <time
+                        dateTime={project.updatedAt}
+                        title={date.format(new Date(project.updatedAt))}
                       >
-                        Edit details
-                      </button>
-                    )}
-                    {project.status !== "draft" && (
-                      <button
-                        type="button"
-                        aria-label={`Scan house for ${project.name}`}
-                        onClick={() => setScanProject(project)}
+                        {since(project.updatedAt)}
+                      </time>
+                    </p>
+                    <div className="actions">
+                      <a
+                        className="button primary"
+                        aria-label={`Open ${project.name}`}
+                        href={projectPath(project.id)}
+                        onClick={(event) => follow(event, project.id)}
                       >
-                        Scan house
-                      </button>
-                    )}
+                        {ready ? "Open design" : "Continue"}
+                      </a>
+                      {!ready && (
+                        <button
+                          type="button"
+                          aria-label={`Edit details for ${project.name}`}
+                          onClick={() => edit(project)}
+                        >
+                          Edit details
+                        </button>
+                      )}
+                      {project.status !== "draft" && (
+                        <button
+                          type="button"
+                          aria-label={`Scan house for ${project.name}`}
+                          onClick={() => setScanProject(project)}
+                        >
+                          Scan house
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
         {result && result.total > result.pageSize && (

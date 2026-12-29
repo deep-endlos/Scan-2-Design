@@ -1,0 +1,8 @@
+services:
+  mongo:
+    networks: [sd, desktop]
+    ports:
+      - "127.0.0.1:27019:27017"
+
+networks:
+  desktop:

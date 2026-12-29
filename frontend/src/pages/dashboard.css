@@ -1,0 +1,279 @@
+/* Project dashboard: start tiles, search/filter bar, richer project cards. */
+.dash-hero {
+  display: grid;
+  gap: 1.25rem;
+}
+.dash-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.dash-head h1 {
+  margin: 0.2rem 0 0.3rem;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  letter-spacing: -0.02em;
+}
+.dash-head p:last-child {
+  margin: 0;
+  color: var(--muted);
+}
+.dash-starts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.9rem;
+}
+.dash-starts button {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: start;
+  width: 100%;
+  height: 100%;
+  padding: 1.15rem 1.2rem;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: #fff;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    transform 0.15s;
+}
+.dash-starts button:hover:not(:disabled) {
+  border-color: var(--green);
+  box-shadow: 0 10px 26px #d2573022;
+  transform: translateY(-2px);
+}
+.dash-starts svg {
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0.5rem;
+  margin-bottom: 0.45rem;
+  border-radius: 0.7rem;
+  background: var(--pale);
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dash-starts strong {
+  font-size: 1.05rem;
+}
+.dash-starts span {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+.dash-hint {
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.6rem;
+  background: var(--pale);
+  color: #b3441f;
+  font-size: 0.9rem;
+}
+
+.dash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem;
+}
+.dash-search {
+  flex: 1 1 15rem;
+  min-width: 0;
+  border-radius: 2rem;
+  padding-inline: 1.1rem;
+}
+.dash-chips,
+.dash-view {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.dash-chips button,
+.dash-view button {
+  border-radius: 2rem;
+  min-height: 2.3rem;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.86rem;
+}
+.dash-chips small {
+  opacity: 0.7;
+  margin-left: 0.2rem;
+}
+.dash-chips button[aria-pressed="true"],
+.dash-view button[aria-pressed="true"] {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.dash-empty {
+  text-align: center;
+  padding-block: 2.4rem;
+}
+
+.project-grid.dash-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 0.9rem;
+  transition:
+    box-shadow 0.15s,
+    transform 0.15s,
+    border-color 0.15s;
+}
+.project-card:hover {
+  border-color: #e0d5c6;
+  box-shadow: 0 14px 30px #1f242014;
+  transform: translateY(-2px);
+}
+.project-card-top {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 10.5rem;
+  padding: 0.8rem;
+  background:
+    linear-gradient(#e0d5c633 1px, transparent 1px),
+    linear-gradient(90deg, #e0d5c633 1px, transparent 1px), #fdf1ea;
+  background-size:
+    18px 18px,
+    18px 18px,
+    auto;
+}
+.project-card-top .project-thumbnail {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.project-card-top canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.project-card-top .badge {
+  position: absolute;
+  top: 0.7rem;
+  left: 0.7rem;
+  box-shadow: 0 1px 4px #1f24201a;
+}
+.project-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.project-card-body .actions {
+  margin-top: auto;
+}
+.dash-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.25rem;
+  margin: 0.2rem 0 0.55rem;
+}
+.dash-progress i {
+  height: 0.28rem;
+  border-radius: 1rem;
+  background: #e9e3da;
+}
+.dash-progress i[data-done="true"] {
+  background: var(--green);
+}
+
+.project-grid.dash-list {
+  grid-template-columns: 1fr;
+  gap: 0.6rem;
+}
+.dash-list .project-card {
+  flex-direction: row;
+  align-items: stretch;
+}
+.dash-list .project-card-top {
+  flex: 0 0 11rem;
+  height: auto;
+  min-height: 7.5rem;
+}
+.dash-list .project-card-body {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 1rem;
+  padding-block: 0.7rem;
+}
+.dash-list .project-card-body > * {
+  grid-column: 1;
+}
+.dash-list .project-card-body .actions {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  margin: 0;
+}
+.dash-list .project-card-body p {
+  margin-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .dash-list .project-card {
+    flex-direction: column;
+  }
+  .dash-list .project-card-top {
+    flex-basis: auto;
+    height: 8rem;
+  }
+  .dash-list .project-card-body {
+    display: flex;
+  }
+  .dash-view {
+    display: none;
+  }
+}
+
+/* Fixes after first render */
+.dash-bar select {
+  width: auto;
+  min-width: 11rem;
+  border-radius: 2rem;
+}
+.dash-starts button {
+  justify-content: start;
+  color: var(--ink);
+}
+.dash-starts strong {
+  color: var(--ink);
+}
+.project-grid.dash-grid .project-card-body .actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+.project-grid.dash-grid .project-card-body .actions > .primary {
+  grid-column: 1 / -1;
+  justify-content: center;
+  text-align: center;
+}
+.project-grid.dash-grid .project-card-body .actions > button {
+  justify-content: center;
+  padding-inline: 0.5rem;
+}
+.dash-view button,
+.dash-chips button {
+  transition: none;
+}
+.dash-chips button[aria-pressed="true"]:hover:not(:disabled),
+.dash-view button[aria-pressed="true"]:hover:not(:disabled) {
+  background: #b3441f;
+  border-color: #b3441f;
+  color: #fff;
+}

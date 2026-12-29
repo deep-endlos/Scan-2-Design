@@ -1,0 +1,346 @@
+/* Atelier theme: warm neutrals, one teal accent, softer surfaces.
+   Loaded after studio.css and finishes.css. Visual only; no layout changes. */
+.fp-studio {
+  --accent: #d25730;
+  --accent-soft: #fdf1ea;
+  --edge: #e9e3da;
+  --ink: #1f2420;
+  --muted: #6b6a63;
+  --stage: #f4efe6;
+  font-family:
+    Jost, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+}
+.fp-studio > header {
+  border-bottom: 1px solid var(--edge);
+  box-shadow: none;
+  gap: 18px;
+}
+.fp-studio > header a {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+.fp-studio > header a span {
+  color: var(--accent);
+}
+.fp-studio > header small {
+  color: var(--muted);
+}
+.fp-studio button,
+.fp-studio a {
+  border-radius: 10px;
+  color: var(--ink);
+}
+.fp-studio button:hover:not(:disabled),
+.fp-studio button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.fp-studio button.fp-review {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 12px;
+  padding: 10px 16px;
+}
+.fp-studio button.fp-review:hover:not(:disabled) {
+  background: #b3441f;
+  color: #fff;
+}
+.fp-studio button:focus-visible,
+.fp-studio input:focus-visible,
+.fp-studio select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fp-library,
+.fp-side {
+  background: #fff;
+  box-shadow: none;
+}
+.fp-library {
+  border-right: 1px solid var(--edge);
+}
+.fp-side {
+  border-left: 1px solid var(--edge);
+}
+.fp-studio h2 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.fp-view {
+  background: var(--stage);
+}
+.fp-controls {
+  border-radius: 14px;
+  border: 1px solid var(--edge);
+  box-shadow: 0 4px 14px #1f242012;
+}
+.fp-tiles > div > button {
+  background: #f4f2ee;
+  border-radius: 10px;
+}
+
+/* Journey stepper in the top bar */
+.atelier-steps {
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.atelier-steps li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.atelier-steps li:not([role="separator"])::before {
+  content: attr(data-n);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #ddd5c9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+.atelier-steps li[data-state="done"] {
+  color: var(--accent);
+}
+.atelier-steps li[data-state="done"]::before {
+  content: "✓";
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.atelier-steps li[data-state="now"] {
+  color: var(--ink);
+}
+.atelier-steps li[data-state="now"]::before {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.atelier-steps li[role="separator"] {
+  width: 28px;
+  height: 2px;
+  background: #ddd5c9;
+  border-radius: 2px;
+}
+.atelier-steps li[role="separator"][data-done] {
+  background: var(--accent);
+}
+@media (max-width: 1100px) {
+  .atelier-steps {
+    display: none;
+  }
+}
+
+/* ---------- New layout ----------
+   Two rows (bar + workspace). The canvas is one large stage. The second view
+   (3D when you edit the plan, plan when you look around in 3D) floats over
+   it as a picture-in-picture card instead of taking a slice of the side
+   column, so the right panel is full height for properties. */
+@media (min-width: 741px) {
+  .fp-studio {
+    grid-template-rows: 60px minmax(0, 1fr);
+    grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr) clamp(264px, 21vw, 332px);
+    gap: 0;
+  }
+  .fp-studio.finish-studio:has(.finish-browser) {
+    grid-template-columns: clamp(320px, 25vw, 400px) minmax(0, 1fr) clamp(264px, 21vw, 332px);
+  }
+  .fp-library,
+  .fp-studio .finish-browser {
+    grid-area: 2/1/3/2;
+  }
+  .fp-center,
+  .fp-main {
+    grid-area: 2/2/3/3;
+  }
+  .fp-side {
+    grid-area: 2/3/3/4;
+  }
+  .fp-mini {
+    grid-area: 2/2/3/3;
+    justify-self: end;
+    align-self: start;
+    width: clamp(184px, 15vw, 236px);
+    aspect-ratio: 4/3;
+    margin: 70px 14px 0 0;
+    z-index: 4;
+    border: 1px solid var(--edge);
+    border-radius: 16px;
+    box-shadow: 0 10px 30px #1f24202e;
+    background: #fff;
+  }
+  .fp-studio button.fp-expand {
+    left: auto;
+    right: 8px;
+    border-radius: 99px;
+    padding: 4px 11px;
+    box-shadow: 0 2px 8px #1f242033;
+  }
+}
+
+/* ---------- Left library: one column, category chips on top ---------- */
+.fp-studio .finish-browser {
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  border-right: 1px solid var(--edge);
+}
+.fp-studio.finish-studio .finish-browser input[type="search"] {
+  grid-column: 1;
+  border: 1px solid #ddd5c9;
+  border-radius: 12px;
+  height: 42px;
+  padding: 0 14px;
+  background: #fff;
+}
+.fp-studio .finish-browser nav {
+  grid-row: 2;
+  border: 0;
+  max-height: 184px;
+  padding: 0 12px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+}
+.fp-studio .finish-browser nav h3 {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.fp-studio .finish-browser nav ul {
+  display: contents;
+}
+.fp-studio .finish-browser nav li {
+  display: contents;
+}
+.fp-studio .finish-browser nav ul ul {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+}
+.fp-studio .finish-browser nav ul ul li {
+  display: block;
+}
+.fp-studio.finish-studio .finish-browser nav button {
+  width: auto;
+  padding: 5px 11px;
+  gap: 6px;
+  border: 1px solid #e6dfd4;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fff;
+}
+.fp-studio.finish-studio .finish-browser nav button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.fp-studio.finish-studio .finish-browser nav button[aria-pressed="true"] small {
+  color: #ffffffcc;
+}
+.fp-studio .finish-browser nav button[aria-expanded]:after {
+  display: none;
+}
+.fp-studio .finish-browser nav svg {
+  width: 15px;
+  height: 15px;
+}
+.fp-studio .finish-browser nav small {
+  margin-left: 2px;
+}
+.fp-studio .finish-browser section {
+  grid-row: 3;
+  border-top: 1px solid var(--edge);
+  padding: 0 14px;
+}
+.fp-studio .finish-browser section h3 {
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 14px 0 4px;
+}
+.fp-studio .finish-grid {
+  gap: 10px;
+}
+.fp-studio.finish-studio .finish-grid button {
+  background: #fff;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 8px;
+  font-weight: 600;
+}
+.fp-studio.finish-studio .finish-grid button:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow: 0 6px 18px #d2573022;
+  background: #fff;
+}
+.fp-studio.finish-studio .finish-grid button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #d257302e;
+  background: #fff;
+}
+.fp-studio .finish-grid :is(img, i) {
+  border-radius: 9px;
+  background: #f1efea;
+}
+
+/* Floating second view: fold it into a small round button */
+.fp-studio button.fp-pip-toggle {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  background: #ffffffe6;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 8px #1f242033;
+}
+@media (min-width: 741px) {
+  .fp-mini.fp-pip-closed {
+    width: 48px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .fp-mini.fp-pip-closed > :not(.fp-pip-toggle) {
+    visibility: hidden;
+  }
+  .fp-studio .fp-mini.fp-pip-closed button.fp-pip-toggle {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 13px;
+  }
+}
+
+.fp-studio button.atelier-link {
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -1,17 +1,17 @@
 :root {
-  color: #172c26;
-  background: #f5f5ef;
+  color: #1f2420;
+  background: #faf8f6;
   font:
     16px/1.55 "Segoe UI",
     system-ui,
     sans-serif;
   color-scheme: light;
-  --ink: #172c26;
-  --muted: #4d655b;
-  --line: #ccd7cc;
+  --ink: #1f2420;
+  --muted: #6b6a63;
+  --line: #e9e3da;
   --paper: #fff;
-  --green: #174a3b;
-  --pale: #e5eee5;
+  --green: #d25730;
+  --pale: #fdf1ea;
   --error: #862c25;
 }
 
@@ -38,7 +38,7 @@ button,
   justify-content: center;
   min-height: 2.65rem;
   padding: 0.45rem 0.85rem;
-  border: 1px solid #9bb0a2;
+  border: 1px solid #d8cdbf;
   border-radius: 0.42rem;
   color: var(--green);
   background: #fff;
@@ -63,7 +63,7 @@ button:disabled {
 }
 .primary:hover:not(:disabled),
 .button.primary:hover {
-  background: #24624f;
+  background: #b3441f;
 }
 :focus-visible {
   outline: 3px solid #ad552f;
@@ -90,9 +90,9 @@ h3 {
 }
 h1 {
   font:
-    500 clamp(2.25rem, 6vw, 4.4rem)/1.04 Georgia,
-    serif;
-  letter-spacing: -0.045em;
+    600 clamp(2rem, 5vw, 3.4rem)/1.08 "Segoe UI", system-ui, sans-serif;
+  font-family: inherit;
+  letter-spacing: -0.03em;
 }
 h2 {
   font-size: clamp(1.25rem, 2.5vw, 1.6rem);
@@ -111,7 +111,7 @@ input:not([type="checkbox"]):not([type="file"]):not([type="range"]),
 select {
   color: var(--ink);
   background: #fff;
-  border: 1px solid #8fa79b;
+  border: 1px solid #d8cdbf;
   border-radius: 0.35rem;
   min-height: 2.65rem;
   padding: 0.45rem 0.6rem;
@@ -222,8 +222,8 @@ main.shell {
   grid-template-columns: 1.55fr 1fr;
   align-items: center;
   overflow: hidden;
-  background: #e3ebdf;
-  border: 1px solid #c6d4c6;
+  background: #fdf1ea;
+  border: 1px solid #e9e3da;
   border-radius: 0.8rem;
   padding: clamp(1.3rem, 4vw, 3.4rem);
   gap: 1.4rem;
@@ -234,11 +234,11 @@ main.shell {
 .dashboard-hero h1 + p {
   max-width: 35ch;
   margin-block: 1rem 1.35rem;
-  color: #3c5a4c;
+  color: #6b6a63;
   font-size: clamp(1rem, 2vw, 1.2rem);
 }
 .eyebrow {
-  color: #425e51;
+  color: #6b6a63;
   font-size: 0.72rem;
   font-weight: 750;
   letter-spacing: 0.12em;
@@ -257,22 +257,22 @@ main.shell {
   transform: rotate(-12deg);
   pointer-events: none;
   background-image:
-    linear-gradient(#aec3ae55 1px, transparent 1px),
-    linear-gradient(90deg, #aec3ae55 1px, transparent 1px);
+    linear-gradient(#e0d5c655 1px, transparent 1px),
+    linear-gradient(90deg, #e0d5c655 1px, transparent 1px);
   background-size: 17px 17px;
 }
 .blueprint {
   position: relative;
   width: 67%;
   height: 52%;
-  border: 5px double #4b7362;
+  border: 5px double #d25730;
   border-radius: 0.06rem;
   background: #c8dcc542;
 }
 .blueprint i {
   position: absolute;
   display: block;
-  background: #4b7362;
+  background: #d25730;
 }
 .blueprint i:nth-child(1) {
   top: 0;
@@ -303,8 +303,8 @@ main.shell {
   width: 5px;
   height: 5px;
   box-shadow:
-    0 0 0 3px #e3ebdf,
-    0 0 0 4px #4b7362;
+    0 0 0 3px #fdf1ea,
+    0 0 0 4px #d25730;
 }
 .blueprint i:nth-child(5) {
   top: 17%;
@@ -374,7 +374,7 @@ main.shell {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 1rem;
-  background: #e7eee6;
+  background: #fdf1ea;
   min-height: 5.85rem;
 }
 .project-card-body {
@@ -404,11 +404,11 @@ main.shell {
   width: 3rem;
   height: 2.5rem;
   margin-top: 0.25rem;
-  border: 2px solid #517c68;
+  border: 2px solid #d25730;
 }
 .plan-icon i:first-child {
   position: absolute;
-  background: #517c68;
+  background: #d25730;
   top: 0;
   bottom: 28%;
   left: 47%;
@@ -416,7 +416,7 @@ main.shell {
 }
 .plan-icon i:last-child {
   position: absolute;
-  background: #517c68;
+  background: #d25730;
   top: 52%;
   left: 47%;
   right: 0;
@@ -427,8 +427,8 @@ main.shell {
   align-items: center;
   border-radius: 2rem;
   padding: 0.24rem 0.7rem;
-  background: #e7eee6;
-  color: #294f3f;
+  background: #fdf1ea;
+  color: #b3441f;
   font-weight: 700;
   font-size: 0.78rem;
   white-space: nowrap;
@@ -500,11 +500,11 @@ main.shell {
 .workflow li[aria-current="step"] > span {
   color: var(--green);
   border-color: var(--green);
-  background: #e5eee5;
+  background: #fdf1ea;
 }
 .workflow li > :is(span, button) > span {
   font-weight: 750;
-  color: #416553;
+  color: #b3441f;
   font-variant-numeric: tabular-nums;
   font-size: 0.75rem;
 }
@@ -516,22 +516,22 @@ main.shell {
   justify-items: center;
   text-align: center;
   gap: 0.35rem;
-  background: #f3f7f1;
-  border: 1px dashed #769a86;
+  background: #faf8f6;
+  border: 1px dashed #d25730;
   border-radius: 0.55rem;
   margin-block: 1rem;
   padding: 1.35rem 0.65rem;
 }
 .upload-panel > .drop-area.dragging {
-  background: #d9ecda;
-  border-color: #255b45;
+  background: #fdf1ea;
+  border-color: #d25730;
 }
 .upload-icon {
   display: grid;
   place-items: center;
   width: 2.3rem;
   height: 2.3rem;
-  background: #dceadd;
+  background: #fdf1ea;
   border-radius: 0.55rem;
   font-size: 1.4rem;
   font-weight: 700;
@@ -544,7 +544,7 @@ main.shell {
   max-width: 100%;
 }
 .file-field input::file-selector-button {
-  border: 1px solid #819d90;
+  border: 1px solid #d8cdbf;
   padding: 0.44rem 0.7rem;
   margin-right: 0.65rem;
   border-radius: 0.35rem;
@@ -559,7 +559,7 @@ main.shell {
 }
 .notice {
   padding: 0.8rem 1rem;
-  border: 1px solid #a8c3b1;
+  border: 1px solid #ecd3c6;
   border-radius: 0.5rem;
   background: #eef5ed;
 }
@@ -576,7 +576,7 @@ main.shell {
 .cad-origin {
   display: inline-block;
   padding: 0.05rem 0.45rem;
-  border: 1px solid #8fa79a;
+  border: 1px solid #d8cdbf;
   border-radius: 999px;
   font-size: 0.82em;
   font-weight: 600;
@@ -609,7 +609,7 @@ main.shell {
 }
 .save-bar {
   justify-self: start;
-  color: #2b5845;
+  color: #b3441f;
   font-size: 0.89rem;
   font-weight: 700;
 }
@@ -738,7 +738,7 @@ main.shell {
 .cad-region-candidate,
 .cad-region-drag {
   position: absolute;
-  border: 2px dashed #2f6b4f;
+  border: 2px dashed #d25730;
   border-radius: 0.25rem;
 }
 .cad-region-candidate {
@@ -760,7 +760,7 @@ main.shell {
   left: 0.25rem;
   padding: 0.05rem 0.4rem;
   border-radius: 0.25rem;
-  background: #2f6b4f;
+  background: #d25730;
   color: #fff;
   font-size: 0.8rem;
   font-weight: 600;
@@ -837,13 +837,13 @@ main.shell {
 .cad-comparison .panel { padding: 1rem; }
 .cad-comparison .sd2d-actions button { font-size: .84rem; min-height: 2rem; padding: .35rem .55rem; }
 .cad-comparison .sd2d-actions { gap: .35rem; }
-.cad-comparison .sd2d-actions button[aria-pressed=true] { background:#166562; color:white; }
+.cad-comparison .sd2d-actions button[aria-pressed=true] { background:#d25730; color:white; }
 .cad-comparison .sd2d-inspector { padding:.75rem; }
 .cad-comparison .editor-panel > p { font-size:.83rem; margin:.35rem 0; }
 .cad-comparison .cad-link { margin:.3rem 0; }
 .cad-comparison .sd2d-view .sd2d-actions { padding-block:.6rem; border-block:1px solid var(--line); }
 .cad-comparison .sd2d-view label { font-size:.85rem; }
-.cad-comparison .sd2d-view input[type=range] { accent-color:#166562; }
+.cad-comparison .sd2d-view input[type=range] { accent-color:#d25730; }
 .cad-source__drawing .sd2d-canvas[data-overlay] {
   position:absolute;
   inset:0;
