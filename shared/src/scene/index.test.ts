@@ -384,8 +384,10 @@ describe("buildSceneModel", () => {
       metadata: { kind: "opening", id: "door" },
     });
     if (leaf?.geometry === "box") {
-      expect(leaf.yawDeg).toBeLessThan(0);
-      expect(leaf.yawDeg).toBeGreaterThanOrEqual(-20.001);
+      // Closed: flush in the wall plane, spanning the clear opening.
+      expect(leaf.yawDeg).toBeCloseTo(0);
+      expect(leaf.size.x).toBeGreaterThan(900 - 2 * 48 - 10);
+      expect(leaf.size.x).toBeLessThan(900 - 2 * 48);
     }
     const glass = model.meshes.find(({ material }) => material === "glass");
     expect(glass).toMatchObject({
@@ -393,10 +395,10 @@ describe("buildSceneModel", () => {
       material: "glass",
       metadata: { kind: "opening", id: "window" },
       outer: [
-        { x: 2732, y: 1032, z: 0 },
-        { x: 3868, y: 1032, z: 0 },
-        { x: 3868, y: 1868, z: 0 },
-        { x: 2732, y: 1868, z: 0 },
+        { x: 2756, y: 1056, z: 0 },
+        { x: 3844, y: 1056, z: 0 },
+        { x: 3844, y: 1844, z: 0 },
+        { x: 2756, y: 1844, z: 0 },
       ],
     });
     expect(sceneModelSchema.safeParse(model).success).toBe(true);
@@ -471,13 +473,51 @@ describe("buildSceneModel", () => {
     });
   });
 
+  it("fits a window with a mullion, casing, sill board and a half-lowered blind panel", () => {
+    const model = buildSceneModel(
+      plan({
+        nodes: [
+          { id: "a", x: 0, y: 0 },
+          { id: "b", x: 4000, y: 0 },
+        ],
+        walls: [wall("wall", "a", "b")],
+        openings: [
+          {
+            id: "win",
+            kind: "window",
+            wallId: "wall",
+            offsetMm: 1000,
+            widthMm: 1500,
+            heightMm: 1300,
+            sillHeightMm: 900,
+          },
+        ],
+      }),
+    );
+    const boxes = model.meshes.filter(
+      (mesh): mesh is SceneBox =>
+        mesh.geometry === "box" && mesh.metadata.id === "win",
+    );
+    const ids = boxes.map(({ meshId }) => JSON.parse(meshId.slice(9))[1] as string);
+    for (const part of ["mullion", "casing-start", "casing-end", "casing-head", "casing-sill", "blind-rail", "blind-bar"])
+      expect(ids).toContain(part);
+    const blind = boxes.find(({ meshId }) => meshId.endsWith('"blind"]'))!;
+    expect(blind).toBeDefined();
+    // The blind hangs from the head and stops about halfway down the glass.
+    const bottom = blind.center.y - blind.size.y / 2;
+    expect(bottom).toBeGreaterThan(900 + 1300 / 2 - 100);
+    expect(bottom).toBeLessThan(900 + 1300 - 56 - 100);
+    expect(blind.size.x).toBeLessThan(1500 - 2 * 56);
+    expect(sceneModelSchema.safeParse(model).success).toBe(true);
+  });
+
   it.each([
     ["left", ["leaf-start"]],
     ["right", ["leaf-end"]],
     ["double", ["leaf-start", "leaf-end"]],
     ["sliding", ["leaf-end"]],
   ] as const)(
-    "renders a %s door open with the room on the negative side",
+    "renders a %s door closed between its jambs with a handle on the free edge",
     (swing, parts) => {
       const model = buildSceneModel(
         plan({
@@ -486,21 +526,6 @@ describe("buildSceneModel", () => {
             { id: "b", x: 3500, y: 0 },
           ],
           walls: [wall("wall", "a", "b")],
-          rooms: [
-            {
-              id: "room",
-              type: "other",
-              label: "",
-              areaSqMm: 7_000_000,
-              boundaryWallIds: ["wall"],
-              polygon: [
-                { x: 0, y: -2100 },
-                { x: 3500, y: -2100 },
-                { x: 3500, y: -100 },
-                { x: 0, y: -100 },
-              ],
-            },
-          ],
           openings: [
             {
               id: "door",
@@ -515,29 +540,48 @@ describe("buildSceneModel", () => {
           ],
         }),
       );
-      const leaves = model.meshes.filter(
+      const doorBoxes = model.meshes.filter(
         (mesh): mesh is SceneBox =>
           mesh.geometry === "box" && mesh.metadata.id === "door",
       );
-      expect(leaves.map(({ meshId }) => meshId)).toEqual(
-        parts.map((part) => `aperture:${JSON.stringify(["door", part])}`),
+      const part = (name: string) =>
+        doorBoxes.filter(({ meshId }) => meshId.includes(name));
+      expect(part("frame").map(({ meshId }) => meshId)).toEqual(
+        ["frame-start", "frame-end", "frame-head"].map(
+          (name) => `aperture:${JSON.stringify(["door", name])}`,
+        ),
       );
-      leaves.forEach(({ yawDeg, center, size }, i) => {
+      const leaves = part("leaf");
+      expect(leaves.map(({ meshId }) => meshId)).toEqual(
+        parts.map((name) => `aperture:${JSON.stringify(["door", name])}`),
+      );
+      // Every leaf is flat in the wall plane, sits inside the jambs and does
+      // not overlap its neighbour.
+      for (const { yawDeg, center, size } of leaves) {
+        expect(yawDeg).toBeCloseTo(0);
         expect(center.y).toBe(1050);
-        const rad = (yawDeg * Math.PI) / 180;
-        const c = Math.abs(Math.cos(rad)),
-          s = Math.abs(Math.sin(rad));
-        const halfSpan = (size.x * c + size.z * s) / 2;
-        const halfReach = (size.x * s + size.z * c) / 2;
-        expect(Math.abs(center.z) + halfReach).toBeLessThan(100);
-        const start = swing === "double" && i === 1 ? 1050 : 600;
-        const end = swing === "double" && i === 0 ? 1050 : 1500;
-        expect(center.x - halfSpan).toBeGreaterThan(start);
-        expect(center.x + halfSpan).toBeLessThan(end);
-        expect(2 * halfSpan).toBeLessThan((end - start) * 0.75);
-        if (swing === "sliding") expect(yawDeg).toBeCloseTo(0);
-        else if (parts[i] === "leaf-start") expect(yawDeg).toBeGreaterThan(0);
-        else expect(yawDeg).toBeGreaterThan(159);
+        expect(center.z).toBeCloseTo(0);
+        expect(center.x - size.x / 2).toBeGreaterThan(600 + 48 - 0.001);
+        expect(center.x + size.x / 2).toBeLessThan(1500 - 48 + 0.001);
+      }
+      if (leaves.length === 2) {
+        const [first, second] = leaves as [SceneBox, SceneBox];
+        expect(first.center.x + first.size.x / 2).toBeLessThanOrEqual(
+          second.center.x - second.size.x / 2,
+        );
+      }
+      // Hinged leaves carry a handle near the edge away from the hinge.
+      const handles = part("handle");
+      expect(handles).toHaveLength(swing === "sliding" ? 0 : leaves.length);
+      handles.forEach((handle, i) => {
+        const leaf = leaves[i]!;
+        const hingeOnStart = leaf.meshId.includes("leaf-start");
+        const edge = leaf.center.x + (hingeOnStart ? 1 : -1) * (leaf.size.x / 2);
+        expect(Math.abs(handle.center.x - edge)).toBeLessThan(130);
+        expect(Math.sign(handle.center.x - leaf.center.x)).toBe(hingeOnStart ? 1 : -1);
+        expect(handle.center.z).toBeCloseTo(0);
+        expect(handle.center.y).toBeGreaterThan(900);
+        expect(handle.size.z).toBeGreaterThan(leaf.size.z);
       });
     },
   );

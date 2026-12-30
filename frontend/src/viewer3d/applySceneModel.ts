@@ -1,4 +1,5 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import {
   API_BASE_PATH,
@@ -16,6 +17,7 @@ import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMetallicRoughnessMaterial } from "@babylonjs/core/Materials/PBR/pbrMetallicRoughnessMaterial.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type {
@@ -52,6 +54,73 @@ function finishMaterial(scene: Scene, asset: CatalogueAsset, offline: boolean) {
   return material;
 }
 
+/** Fine vertical oak grain, drawn once and shared by every door in a scene. */
+function woodGrain(scene: Scene): DynamicTexture | undefined {
+  if (typeof document === "undefined") return undefined;
+  const texture = new DynamicTexture(
+    "scan-design:door-grain",
+    { width: 256, height: 512 },
+    scene,
+    true,
+  );
+  const context = texture.getContext();
+  context.fillStyle = "#6a5d4c";
+  context.fillRect(0, 0, 256, 512);
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < 520; i++) {
+    const x = random() * 256;
+    const dark = random() < 0.55;
+    context.strokeStyle = dark
+      ? `rgba(38, 30, 22, ${0.05 + random() * 0.13})`
+      : `rgba(150, 134, 112, ${0.04 + random() * 0.1})`;
+    context.lineWidth = 0.6 + random() * 1.6;
+    context.beginPath();
+    context.moveTo(x, 0);
+    const drift = (random() - 0.5) * 8;
+    context.lineTo(x + drift, 170);
+    context.lineTo(x - drift, 340);
+    context.lineTo(x + drift / 2, 512);
+    context.stroke();
+  }
+  texture.update();
+  texture.anisotropicFilteringLevel = 8;
+  return texture;
+}
+
+/** Venetian-blind slats: a light panel with a fine shaded line per slat. */
+function blindMaterial(scene: Scene, state: ModelState, offline: boolean) {
+  if (state.blind) return state.blind;
+  const material = new PBRMetallicRoughnessMaterial("scan-design:blind", scene);
+  material.metallic = 0;
+  material.roughness = 0.8;
+  material.baseColor = Color3.FromHexString("#f4f4f2").toLinearSpace();
+  if (!offline && typeof document !== "undefined") {
+    const texture = new DynamicTexture(
+      "scan-design:blind-slats",
+      { width: 64, height: 64 },
+      scene,
+      true,
+    );
+    const context = texture.getContext();
+    context.fillStyle = "#f6f6f4";
+    context.fillRect(0, 0, 64, 64);
+    context.fillStyle = "#c9c9c6";
+    context.fillRect(0, 50, 64, 14);
+    context.fillStyle = "#9a9a97";
+    context.fillRect(0, 60, 64, 4);
+    texture.update(true);
+    texture.wrapU = Texture.WRAP_ADDRESSMODE;
+    texture.wrapV = Texture.WRAP_ADDRESSMODE;
+    texture.anisotropicFilteringLevel = 8;
+    material.baseTexture = texture;
+    material.baseColor = Color3.White();
+  }
+  material.freeze();
+  state.blind = material;
+  return material;
+}
+
 export type MaterialByRole = Partial<Record<SceneMaterialRole, Material>>;
 
 const COLORS: Record<SceneMaterialRole, string> = {
@@ -76,6 +145,7 @@ interface ModelState {
   finishes: Map<string, PBRMetallicRoughnessMaterial>;
   meshes: Map<string, { mesh: Mesh; descriptor: SceneMesh; signature: string }>;
   defaults: Map<SceneMaterialRole, Material>;
+  blind?: Material;
 }
 
 const states = new WeakMap<Scene, ModelState>();
@@ -106,8 +176,8 @@ function materialFor(
         column: "#efefed",
         beam: "#ededeb",
         floor: "#d7c6af",
-        door: "#3a3f45",
-        window: "#3a3f45",
+        door: "#6a5d4c",
+        window: "#1b1c1e",
         glass: "#d3e6ee",
       }
     : {};
@@ -115,11 +185,19 @@ function materialFor(
     palette[role] ?? COLORS[role],
   ).toLinearSpace();
   material.metallic = 0;
-  material.roughness = role === "window" ? 0.66 : 0.86;
+  material.roughness = role === "window" ? 0.66 : role === "door" ? 0.62 : 0.86;
   // Studio lights a downward face less than a wall. Make up the difference so
   // the same paint looks the same. Cycles lights the room itself.
-  if (role === "ceiling" && studio && !offline)
+  if (role === "ceiling" && studio && !offline) {
     material.emissiveColor = material.baseColor.multiply(CEILING_LIFT);
+  }
+  if (role === "door" && studio && !offline) {
+    const grain = woodGrain(scene);
+    if (grain) {
+      material.baseTexture = grain;
+      material.baseColor = Color3.White();
+    }
+  }
   // Seen from above when enabled. Wall sides stay single-sided for picking.
   material.backFaceCulling = role !== "ceiling";
   if (role === "glass") {
@@ -148,6 +226,15 @@ function createMesh(scene: Scene, descriptor: SceneMesh): Mesh {
     );
     mesh.position.copyFrom(metres(descriptor.center));
     mesh.rotation.y = (descriptor.yawDeg * Math.PI) / 180;
+    if (descriptor.meshId.endsWith('"blind"]')) {
+      // One texture repeat per 38 mm slat along the panel height.
+      const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
+      if (uvs) {
+        const repeats = Math.max(1, Math.round(descriptor.size.y / 38));
+        for (let i = 1; i < uvs.length; i += 2) uvs[i] = uvs[i]! * repeats;
+        mesh.setVerticesData(VertexBuffer.UVKind, uvs);
+      }
+    }
     if (isColumnSurface(descriptor)) {
       // Texture scales expect metres, as on walls, measured from the floor.
       const p = mesh.getVerticesData("position")!;
@@ -237,9 +324,10 @@ export function applySceneModel(
     }
     mesh.name = descriptor.name;
     mesh.metadata = { ...descriptor.metadata } satisfies ScenePick;
-    mesh.material =
-      materials[descriptor.material] ??
-      materialFor(scene, state, descriptor.material, offline);
+    mesh.material = descriptor.meshId.endsWith('"blind"]')
+      ? blindMaterial(scene, state, offline)
+      : (materials[descriptor.material] ??
+        materialFor(scene, state, descriptor.material, offline));
     const f = design && finishFor(descriptor, design.finishes, continuations);
     const asset =
       f &&

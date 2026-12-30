@@ -70,6 +70,8 @@ import {
   type Drawing,
 } from "./model";
 import "./studio.css";
+import "./atelier.css";
+import { DesignSummary, QuoteRequest } from "./DesignSummary";
 import {useDesign} from "./DesignStudio";
 import {insideRoom} from "./dimensions";
 
@@ -91,6 +93,18 @@ type Props = {
   sync: (cam: CadPlanCamera) => void;
   lines: Segment[];
 };
+function PipToggle({ open, set, label }: { open: boolean; set: (open: boolean) => void; label: string }) {
+  return (
+    <button
+      className="fp-pip-toggle"
+      aria-expanded={open}
+      aria-label={(open ? "Hide " : "Show ") + label + " preview"}
+      onClick={() => set(!open)}
+    >
+      {open ? "–" : label}
+    </button>
+  );
+}
 export default function Studio({
   projectId,
   approvedVersion,
@@ -210,6 +224,9 @@ export default function Studio({
       : planCad;
 
   const [three, setThree] = useState(false);
+  /** The second view floats over the stage and can fold into a small button. */
+  const [pip, setPip] = useState(true);
+  const [quoting, setQuoting] = useState(false);
   const [rendering,setRendering]=useState(false);
   const [sourceOnly, setSourceOnly] = useState(false);
   const [overlay, setTrace] = useState(!!source && !approvedVersion);
@@ -749,6 +766,7 @@ export default function Studio({
           {!pending.ceiling && pending.alerts > 0 && structureControls}
         </RoomReview>
       )}
+      {quoting && <QuoteRequest design={design.display} rooms={l.rooms} projectName={name} close={() => setQuoting(false)} />}
       <header>
         <a href={dashboardPath} title="All projects">
           ‹ &nbsp; Nest<span>LIKE</span>
@@ -758,6 +776,15 @@ export default function Studio({
           <button aria-pressed={!designing} disabled={design.locked} onClick={()=>mode(false)}>Floor Plan</button>
           <button aria-pressed={designing} title={approvedVersion?"Design Studio":"Complete final validation first"} disabled={!approvedVersion||!!correction||blank||repairing||design.locked} onClick={()=>mode(true)}>Design Studio</button>
         </nav>
+        <ol className="atelier-steps" aria-label="Project journey">
+          <li data-n="1" data-state="done">Layout</li>
+          <li role="separator" data-done="" aria-hidden="true" />
+          <li data-n="2" data-state={designing ? "done" : "now"}>Floor plan</li>
+          <li role="separator" data-done={designing ? "" : undefined} aria-hidden="true" />
+          <li data-n="3" data-state={designing ? "now" : undefined} aria-current={designing ? "step" : undefined}>Design</li>
+          <li role="separator" aria-hidden="true" />
+          <li data-n="4">{designing ? <button className="atelier-link" onClick={() => setQuoting(true)}>Quote</button> : "Quote"}</li>
+        </ol>
         <div>
           <button disabled={designing?!design.undo:!undo.length} onClick={() => history(true)}>
             ↶ Undo
@@ -905,12 +932,14 @@ export default function Studio({
         className={
           "fp-view " +
           (three ? "fp-mini" : "fp-main") +
+          (three && !pip ? " fp-pip-closed" : "") +
           (repairing ? " fp-repairing" : "") +
           (sourceOnly && !three ? " fp-source-only" : "") +
           (dimensions ? "" : " fp-no-dims") +
           (names ? "" : " fp-no-names")
         }
       >
+        {three && <PipToggle open={pip} set={setPip} label="2D" />}
         {trace && !three && (
           <div
             className="fp-source"
@@ -988,7 +1017,8 @@ export default function Studio({
           </button>
         )}
       </div>
-      <div inert={design.editing} className={"fp-view " + (!three ? "fp-mini" : "fp-main")}>
+      <div inert={design.editing} className={"fp-view " + (!three ? "fp-mini" : "fp-main") + (!three && !pip ? " fp-pip-closed" : "")}>
+        {!three && <PipToggle open={pip} set={setPip} label="3D" />}
         {model.scene ? (
           <Viewer3D
             studio
@@ -1034,7 +1064,7 @@ export default function Studio({
         )}
       </div>
       <div className="fp-side" key={designing?"design":reviewing ? "review" : "properties"}>
-        {designing&&rendering?<RenderPanel projectId={projectId} control={viewControl} design={design.display} ready={three&&!design.locked}/>:designing?design.properties:<>
+        {designing&&rendering?<RenderPanel projectId={projectId} control={viewControl} design={design.display} ready={three&&!design.locked}/>:designing?<>{design.properties}<DesignSummary design={design.display} rooms={l.rooms} onQuote={() => setQuoting(true)} /></>:<>
         {!showPrompt && !reviewing && pending.total>0 && !correction && (
           <button className="fp-pending" onClick={()=>setPrompt(true)}>
             <strong>Review heights &amp; alerts ({pending.total})</strong>
